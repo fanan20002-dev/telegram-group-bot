@@ -426,6 +426,18 @@ db.execute("""CREATE TABLE IF NOT EXISTS automatic_mutes(
     PRIMARY KEY(chat_id,user_id)
 )""")
 db.execute("CREATE INDEX IF NOT EXISTS idx_automatic_mutes_due ON automatic_mutes(status,muted_until)")
+db.execute("""CREATE TABLE IF NOT EXISTS automatic_role_suspensions(
+    chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, source TEXT NOT NULL,
+    payload_json TEXT NOT NULL DEFAULT '{}', restore_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
+    PRIMARY KEY(chat_id,user_id,source)
+)""")
+db.execute("""CREATE TABLE IF NOT EXISTS warning_weekly_reports(
+    chat_id INTEGER NOT NULL, week_start TEXT NOT NULL, sent_at TEXT NOT NULL,
+    PRIMARY KEY(chat_id,week_start)
+)""")
+_mute_cols = {r[1] for r in db.execute("PRAGMA table_info(automatic_mutes)").fetchall()}
+if "original_permissions_json" not in _mute_cols:
+    db.execute("ALTER TABLE automatic_mutes ADD COLUMN original_permissions_json TEXT DEFAULT ''")
 _violation_cols = {r[1] for r in db.execute("PRAGMA table_info(member_violations)").fetchall()}
 if "abuse_count" not in _violation_cols:
     db.execute("ALTER TABLE member_violations ADD COLUMN abuse_count INTEGER NOT NULL DEFAULT 0")
@@ -1704,26 +1716,55 @@ def _mute_permissions():
         can_add_web_page_previews=False)
 
 
-async def register_warning_and_enforce(context, chat, user, reason, abusive=False):
-    """Record a violation, publish an interactive warning card, and persist a 3-day mute at warning 3."""
+async def register_warning_and_enforce(context, chat, user, reason, abusive=False, force_penalty=False):
+    """Record a group-local violation; apply a 14-day restriction at warning 3 or immediately for a prohibited member link."""
     warning_count, abuse_count = record_member_violation(chat.id, user, reason, abusive=abusive)
     muted_until = None
     already_active = db.execute("SELECT muted_until,status FROM automatic_mutes WHERE chat_id=? AND user_id=?", (chat.id, user.id)).fetchone()
-    if warning_count >= 3 and not (already_active and already_active[1] == 'active'):
-        until_dt = datetime.now(timezone.utc) + timedelta(days=3)
+    penalty_due = bool(force_penalty or warning_count >= 3)
+    original_permissions_json = ""
+    penalty_applied = False
+    if penalty_due and not (already_active and already_active[1] == 'active'):
+        until_dt = datetime.now(timezone.utc) + timedelta(days=14)
         muted_until = until_dt.isoformat(timespec='seconds')
         try:
+            # Suspend permissions granted inside this bot for this group; restore them after 14 days.
+            local_role = db.execute("SELECT role,granted_by,granted_at FROM group_roles WHERE chat_id=? AND user_id=?", (chat.id,user.id)).fetchone()
+            if local_role:
+                db.execute("INSERT OR REPLACE INTO automatic_role_suspensions(chat_id,user_id,source,payload_json,restore_at,status) VALUES(?,?,?,?,?,'active')",
+                    (chat.id,user.id,"group_roles",json.dumps({"role":local_role[0],"granted_by":local_role[1],"granted_at":local_role[2]},ensure_ascii=False),muted_until))
+                db.execute("DELETE FROM group_roles WHERE chat_id=? AND user_id=?", (chat.id,user.id))
+            ext_staff = db.execute("SELECT owner_id,role,display_name,granted_at FROM external_owner_staff WHERE chat_id=? AND user_id=? AND active=1", (chat.id,user.id)).fetchone()
+            if ext_staff:
+                db.execute("INSERT OR REPLACE INTO automatic_role_suspensions(chat_id,user_id,source,payload_json,restore_at,status) VALUES(?,?,?,?,?,'active')",
+                    (chat.id,user.id,"external_owner_staff",json.dumps({"owner_id":ext_staff[0],"role":ext_staff[1],"display_name":ext_staff[2],"granted_at":ext_staff[3]},ensure_ascii=False),muted_until))
+                db.execute("UPDATE external_owner_staff SET active=0 WHERE owner_id=? AND user_id=? AND chat_id=?", (ext_staff[0],user.id,chat.id))
+            db.commit()
+            # Preserve the member's pre-existing Telegram restrictions so expiry does not grant extra rights.
+            member_state = await context.bot.get_chat_member(chat.id, user.id)
+            if getattr(member_state, "status", "") in ("creator", "administrator"):
+                raise RuntimeError("Telegram administrators/creator cannot be restricted through this member-restriction path")
+            current_permissions = getattr(member_state, "permissions", None)
+            if current_permissions is None:
+                chat_info = await context.bot.get_chat(chat.id)
+                current_permissions = getattr(chat_info, "permissions", None)
+            if current_permissions is not None:
+                try:
+                    original_permissions_json = json.dumps(current_permissions.to_dict(), ensure_ascii=False)
+                except Exception:
+                    original_permissions_json = ""
             await context.bot.restrict_chat_member(chat_id=chat.id, user_id=user.id,
                 permissions=_mute_permissions(), until_date=until_dt)
-            db.execute("""INSERT INTO automatic_mutes(chat_id,user_id,muted_until,reason,warning_count,status,created_at,updated_at)
-                VALUES(?,?,?,?,?,'active',?,?) ON CONFLICT(chat_id,user_id) DO UPDATE SET
+            db.execute("""INSERT INTO automatic_mutes(chat_id,user_id,muted_until,reason,warning_count,status,created_at,updated_at,original_permissions_json)
+                VALUES(?,?,?,?,?,'active',?,?,?) ON CONFLICT(chat_id,user_id) DO UPDATE SET
                 muted_until=excluded.muted_until,reason=excluded.reason,warning_count=excluded.warning_count,
-                status='active',updated_at=excluded.updated_at""",
-                (chat.id,user.id,muted_until,reason[:200],warning_count,now(),now()))
+                status='active',updated_at=excluded.updated_at,original_permissions_json=excluded.original_permissions_json""",
+                (chat.id,user.id,muted_until,reason[:200],warning_count,now(),now(),original_permissions_json))
             db.commit()
-            log_action(chat.id, user.id, 'automatic_mute_3_days', f'warning_count={warning_count}; until={muted_until}; reason={reason[:150]}')
+            penalty_applied = True
+            log_action(chat.id, user.id, 'automatic_restriction_14_days', f'warning_count={warning_count}; until={muted_until}; reason={reason[:150]}')
         except Exception as exc:
-            log.warning("Automatic 3-day mute failed chat=%s user=%s (%s)", chat.id, user.id, type(exc).__name__)
+            log.warning("Automatic 14-day restriction failed chat=%s user=%s (%s)", chat.id, user.id, type(exc).__name__)
             muted_until = None
     buttons = [
         [InlineKeyboardButton("🔎 مراجعة المخالفة", callback_data=f"warnreview:{chat.id}:{user.id}")],
@@ -1735,18 +1776,32 @@ async def register_warning_and_enforce(context, chat, user, reason, abusive=Fals
         buttons = []
     body = (f"⚠️ <b>كرت إنذار رسمي</b>\n\n👤 العضو: {format_public_user(user)}\n"
             f"📝 السبب: {html.escape(reason[:250])}\n🔢 عدد الإنذارات المسجلة: <b>{warning_count}</b>\n")
-    if warning_count >= 3:
-        if muted_until:
-            body += "\n🔇 <b>تم كتم العضو لمدة 3 أيام</b> بعد الإنذار الثالث.\n⏳ سيتم فك الكتم تلقائيًا عند انتهاء المدة."
+    if penalty_due:
+        if penalty_applied:
+            body += "\n🔒 <b>تم إيقاف العضو عن الكتابة وقفل صلاحياته لمدة 14 يومًا.</b>"
         elif already_active and already_active[1] == 'active':
-            body += "\n🔇 العضو مكتوم حاليًا؛ لم تُمدد مدة الكتم تلقائيًا."
+            body += "\n🔒 العضو خاضع لعقوبة إيقاف نشطة؛ لم تُمدد المدة تلقائيًا."
         else:
-            body += "\n⚠️ تعذر تنفيذ الكتم تلقائيًا؛ تم تسجيل المخالفة ويجب مراجعة صلاحيات البوت."
+            body += "\n⚠️ تعذر تنفيذ الإيقاف تلقائيًا؛ تحقق من صلاحيات البوت ورتبة العضو في Telegram."
     try:
         await context.bot.send_message(chat_id=chat.id, text=body, parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup(buttons) if buttons else None, disable_web_page_preview=True)
     except Exception as exc:
         log.warning("Warning card send failed chat=%s user=%s (%s)", chat.id, user.id, type(exc).__name__)
+    # Public notice requested by the group owner: name, reason and the exact 14-day action.
+    if penalty_applied:
+        if force_penalty and warning_count < 3:
+            public_reason = f"نشر رابط مخالف: {reason[:180]}"
+        else:
+            public_reason = "استنفاد الإنذارات الثلاثة والإخلال بقوانين القروب"
+        notice = (f"🔒 <b>إشعار إداري | تنفيذ العقوبة</b>\n\n"
+                  f"👤 العضو: {format_public_user(user)}\n"
+                  f"📌 السبب: {html.escape(public_reason)}\n\n"
+                  "تم إيقاف العضو عن الكتابة وقفل صلاحياته لمدة <b>14 يومًا</b> وفق قوانين القروب.")
+        try:
+            await context.bot.send_message(chat_id=chat.id, text=notice, parse_mode="HTML", disable_web_page_preview=True)
+        except Exception as exc:
+            log.warning("Public penalty notice failed chat=%s user=%s (%s)", chat.id, user.id, type(exc).__name__)
     return warning_count, abuse_count, bool(muted_until)
 
 
@@ -1848,26 +1903,54 @@ async def automatic_unmute_worker(app):
     """Unmute due members after restarts using persisted UTC deadlines."""
     while True:
         try:
-            due = db.execute("SELECT chat_id,user_id,muted_until FROM automatic_mutes WHERE status='active' AND muted_until<=? ORDER BY muted_until LIMIT 100",
+            due = db.execute("SELECT chat_id,user_id,muted_until,original_permissions_json FROM automatic_mutes WHERE status='active' AND muted_until<=? ORDER BY muted_until LIMIT 100",
                              (datetime.now(timezone.utc).isoformat(timespec='seconds'),)).fetchall()
-            for chat_id, user_id, muted_until in due:
+            for chat_id, user_id, muted_until, original_permissions_json in due:
                 try:
-                    await app.bot.restrict_chat_member(chat_id=chat_id, user_id=user_id,
-                        permissions=ChatPermissions(can_send_messages=True, can_send_audios=True, can_send_documents=True,
+                    restore_permissions = None
+                    if original_permissions_json:
+                        try:
+                            restore_permissions = ChatPermissions(**json.loads(original_permissions_json))
+                        except Exception:
+                            restore_permissions = None
+                    if restore_permissions is None:
+                        chat_info = await app.bot.get_chat(chat_id)
+                        restore_permissions = getattr(chat_info, "permissions", None)
+                    if restore_permissions is None:
+                        restore_permissions = ChatPermissions(can_send_messages=True, can_send_audios=True, can_send_documents=True,
                             can_send_photos=True, can_send_videos=True, can_send_video_notes=True,
                             can_send_voice_notes=True, can_send_polls=True, can_send_other_messages=True,
-                            can_add_web_page_previews=True))
+                            can_add_web_page_previews=True)
+                    await app.bot.restrict_chat_member(chat_id=chat_id, user_id=user_id,
+                        permissions=restore_permissions)
                     db.execute("UPDATE automatic_mutes SET status='completed',updated_at=? WHERE chat_id=? AND user_id=? AND status='active'",
                                (now(),chat_id,user_id))
                     db.commit()
-                    log_action(chat_id,user_id,'automatic_unmute_3_days',f'until={muted_until}')
+                    log_action(chat_id,user_id,'automatic_unrestrict_14_days',f'until={muted_until}')
                     try:
                         await app.bot.send_message(chat_id=chat_id,
-                            text=f"🔊 <b>إشعار إداري | فك الكتم تلقائيًا</b>\n\nتم فك الكتم عن العضو <a href=\"tg://user?id={user_id}\">{user_id}</a> بعد انتهاء مدة الكتم المحددة بثلاثة أيام.\n\nنأمل الالتزام بتعليمات المجموعة.", parse_mode='HTML')
+                            text=f"🔊 <b>إشعار إداري | انتهاء مدة الإيقاف</b>\n\nانتهت مدة إيقاف الكتابة عن العضو <a href=\"tg://user?id={user_id}\">{user_id}</a>، وتمت إعادة صلاحياته السابقة.\n\nنأمل الالتزام بتعليمات المجموعة.", parse_mode='HTML')
                     except Exception as exc:
                         log.info("Unmute announcement failed chat=%s user=%s (%s)",chat_id,user_id,type(exc).__name__)
                 except Exception as exc:
                     log.warning("Automatic unmute failed chat=%s user=%s (%s); will retry",chat_id,user_id,type(exc).__name__)
+            role_due = db.execute("SELECT chat_id,user_id,source,payload_json FROM automatic_role_suspensions WHERE status='active' AND restore_at<=? ORDER BY restore_at LIMIT 100",
+                (datetime.now(timezone.utc).isoformat(timespec='seconds'),)).fetchall()
+            for role_chat_id, role_user_id, source, payload_json in role_due:
+                try:
+                    payload = json.loads(payload_json or "{}")
+                    if source == "group_roles":
+                        db.execute("INSERT OR REPLACE INTO group_roles(chat_id,user_id,role,granted_by,granted_at) VALUES(?,?,?,?,?)",
+                            (role_chat_id,role_user_id,payload.get("role","مشرف"),payload.get("granted_by",0),payload.get("granted_at") or now()))
+                    elif source == "external_owner_staff":
+                        db.execute("UPDATE external_owner_staff SET active=1 WHERE owner_id=? AND user_id=? AND chat_id=?",
+                            (payload.get("owner_id",0),role_user_id,role_chat_id))
+                    db.execute("UPDATE automatic_role_suspensions SET status='completed' WHERE chat_id=? AND user_id=? AND source=?",
+                        (role_chat_id,role_user_id,source))
+                    db.commit()
+                    log_action(role_chat_id,role_user_id,"automatic_group_role_restored",f"source={source}")
+                except Exception as role_exc:
+                    log.warning("Automatic role restoration failed chat=%s user=%s source=%s (%s)",role_chat_id,role_user_id,source,type(role_exc).__name__)
             await asyncio.sleep(30)
         except asyncio.CancelledError:
             raise
@@ -2555,6 +2638,10 @@ def external_owner_group_markup(uid, chat_id):
             rows.append([InlineKeyboardButton("🔗 إنشاء/تجديد رابط دخول مباشر",callback_data=f"xowner_join_link:{chat_id}")])
     if owner_view or external_owner_can(uid,chat_id,"tag"):
         rows.append([InlineKeyboardButton("📣 استدعاء التاق للأعضاء",callback_data=f"xowner_tag_group:{chat_id}")])
+    if owner_view or external_owner_can(uid,chat_id,"members"):
+        rows.append([InlineKeyboardButton("⚠️ الإنذارات والمخالفات لهذا القروب",callback_data=f"external_violators:{chat_id}")])
+    if owner_view or external_owner_can(uid,chat_id,"members"):
+        rows.append([InlineKeyboardButton("⚠️ الإنذارات والمخالفات لهذا القروب",callback_data=f"external_violators:{chat_id}")])
     if owner_view or external_owner_can(uid,chat_id,"publish"):
         rows.append([InlineKeyboardButton("📢 النشر والإعلانات",callback_data="xowner_campaigns")])
     insight_rows=[]
@@ -5567,8 +5654,9 @@ async def message_filter(update, context):
 
     # مالك البوت والطاقم المخوّل ومشرفو Telegram الفعليون معفيون من فلاتر الحذف التلقائي.
     # يمنع هذا حذف روابط/صور/فيديو المشرفين المعتمدين، مع بقاء الأعضاء العاديين تحت الحماية.
-    if (is_manager(uid) or is_delegated_owner(uid) or is_protection_manager(uid)
+    if (is_manager(uid) or is_delegated_owner(uid) or is_deputy_owner(uid) or is_protection_manager(uid)
             or can_use_capability(uid, "protection", chat.id)
+            or external_owner_can(uid, chat.id, "protection") or external_owner_can(uid, chat.id, "members")
             or group_role(chat.id, uid) in ("مشرف", "مشرف عام", "مدير", "مدير عام")):
         return
     if msg.from_user and not msg.from_user.is_bot:
@@ -5587,7 +5675,7 @@ async def message_filter(update, context):
             await msg.delete()
         except Exception as exc:
             log.info("Link deletion failed chat=%s user=%s: %s", chat.id, uid, exc)
-        await register_warning_and_enforce(context, chat, msg.from_user, "إرسال رابط أثناء قفل الروابط")
+        await register_warning_and_enforce(context, chat, msg.from_user, "إرسال رابط أثناء قفل الروابط", force_penalty=True)
         log_action(chat.id, uid, "link_warning", "تم تسجيل إنذار للرابط المخالف")
         return
     if s.get("flood", 0) and msg.from_user and not msg.from_user.is_bot:
@@ -15247,22 +15335,29 @@ async def _callback_impl(update, context):
     if data == "warnings_group_list":
         if not (is_owner(uid) or is_delegated_owner(uid) or is_general_manager(uid) or is_protection_manager(uid) or can_use_capability(uid,"protection")):
             await safe_callback_answer(q,"ليس لديك صلاحية عرض المخالفين.",show_alert=True); return
-        groups=db.execute("SELECT chat_id,title FROM watched_groups ORDER BY title LIMIT 100").fetchall()
-        if not (is_owner(uid) or is_delegated_owner(uid) or is_general_manager(uid) or is_protection_manager(uid)):
-            groups=[(chat_id,title) for chat_id,title in groups if can_use_capability(uid,"protection",chat_id)]
+        groups=db.execute("SELECT chat_id,title FROM watched_groups UNION SELECT chat_id,title FROM external_group_control WHERE is_external=1 AND is_member=1 AND enabled=1 ORDER BY title LIMIT 200").fetchall()
+        if not is_owner(uid):
+            groups=[(chat_id,title) for chat_id,title in groups if can_use_capability(uid,"protection",chat_id) or external_owner_can(uid,chat_id,"protection")]
         rows=[[InlineKeyboardButton(f"⚠️ {title or chat_id}",callback_data=f"warnings_group:{chat_id}")] for chat_id,title in groups[:60]]
         rows.append([InlineKeyboardButton("⬅️ مركز الإنذارات",callback_data="warnings_center")])
         await q.edit_message_text("اختر القروب لعرض أعلى الأعضاء في سجل المخالفات.",reply_markup=InlineKeyboardMarkup(rows)); return
     if data.startswith("warnings_group:"):
         try: target_chat=int(data.split(":",1)[1])
         except ValueError: await safe_callback_answer(q,"معرّف القروب غير صحيح.",show_alert=True); return
-        if not (is_owner(uid) or is_delegated_owner(uid) or is_general_manager(uid) or is_protection_manager(uid) or can_use_capability(uid,"protection",target_chat)):
+        if not (is_owner(uid) or is_delegated_owner(uid) or is_general_manager(uid) or is_protection_manager(uid) or can_use_capability(uid,"protection",target_chat) or external_owner_can(uid,target_chat,"protection") or external_owner_can(uid,target_chat,"members")):
             await safe_callback_answer(q,"لا تملك صلاحية هذا القروب.",show_alert=True); return
-        rows=db.execute("SELECT user_id,display_name,warning_count,last_reason FROM member_violations WHERE chat_id=? ORDER BY warning_count DESC,last_at DESC LIMIT 15",(target_chat,)).fetchall()
-        body=[f"⚠️ سجل مخالفات القروب {target_chat}"]
-        body.extend([f"• {name or 'عضو'} — ID: {target} — إنذارات: {count} — السبب: {(reason or 'غير محدد')[:100]}" for target,name,count,reason in rows])
+        rows=db.execute("SELECT user_id,display_name,warning_count,last_reason FROM member_violations WHERE chat_id=? ORDER BY warning_count DESC,last_at DESC LIMIT 12",(target_chat,)).fetchall()
+        title_row=db.execute("SELECT title FROM watched_groups WHERE chat_id=?",(target_chat,)).fetchone()
+        ext_title=db.execute("SELECT title FROM external_group_control WHERE chat_id=?",(target_chat,)).fetchone()
+        group_title=(title_row[0] if title_row and title_row[0] else (ext_title[0] if ext_title else str(target_chat)))
+        body=[f"⚠️ سجل إنذارات القروب: {group_title}",""]
+        buttons=[]
+        for target,name,count,reason in rows:
+            body.append(f"👤 {name or 'عضو'} | ID: {target} | الإنذارات: {count}\n📝 السبب: {(reason or 'غير محدد')[:100]}")
+            buttons.append([InlineKeyboardButton(f"↩️ إزالة آخر إنذار — {(name or str(target))[:22]}",callback_data=f"warnremove_last:{target_chat}:{target}"),InlineKeyboardButton("🧹 تصفير",callback_data=f"warnclear:{target_chat}:{target}")])
         if not rows: body.append("لا توجد مخالفات مسجلة.")
-        await q.edit_message_text("\n".join(body)[:3900],reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ مركز الإنذارات",callback_data="warnings_center")]])); return
+        buttons.append([InlineKeyboardButton("⬅️ مركز الإنذارات",callback_data="warnings_center")])
+        await q.edit_message_text("\n\n".join(body)[:3900],reply_markup=InlineKeyboardMarkup(buttons)); return
 
     if data == "archive_search":
         if not (is_owner(uid) or capability_group_ids(uid, "archive")):
@@ -15287,7 +15382,7 @@ async def _callback_impl(update, context):
             "<b>من الخاص مع البوت:</b> أرسل:\n"
             "<code>/warn CHAT_ID USER_ID سبب المخالفة</code>\n\n"
             "يسجل البوت الإنذار في سجل العضو، وينشر كرتًا تفاعليًا في القروب. "
-            "عند الإنذار الثالث يحاول كتم العضو 3 أيام، ثم يفك الكتم تلقائيًا عند انتهاء المدة.\n\n"
+            "عند الإنذار الثالث تُطبق عقوبة إيقاف الكتابة وقفل الصلاحيات لمدة 14 يومًا. كما تطبق العقوبة مباشرة على العضو العادي عند نشر رابط مخالف. ويعلن البوت تنفيذ العقوبة في القروب بالاسم والسبب.\n\n"
             "تأكد من امتلاك البوت صلاحية تقييد الأعضاء، ومن امتلاكك صلاحية الإنذارات في القروب المستهدف."
         )
         buttons = [
@@ -15307,7 +15402,7 @@ async def _callback_impl(update, context):
     if data.startswith("warnreview:"):
         try: _, raw_chat, raw_user = data.split(":", 2); target_chat=int(raw_chat); target_user=int(raw_user)
         except (ValueError, TypeError): await safe_callback_answer(q,"بيانات المخالفة غير صحيحة.",show_alert=True); return
-        authorized = is_owner(uid) or is_delegated_owner(uid) or is_manager(uid) or is_protection_manager(uid) or can_use_capability(uid,"protection",target_chat)
+        authorized = is_owner(uid) or is_delegated_owner(uid) or is_manager(uid) or is_protection_manager(uid) or can_use_capability(uid,"protection",target_chat) or external_owner_can(uid,target_chat,"members") or await can_access_group(context.bot,uid,target_chat)
         if not authorized: await safe_callback_answer(q,"مراجعة المخالفة للإدارة المخوّلة فقط.",show_alert=True); return
         row=db.execute("SELECT display_name,warning_count,abuse_count,last_reason,reasons_json,last_at FROM member_violations WHERE chat_id=? AND user_id=?",(target_chat,target_user)).fetchone()
         if not row: await safe_callback_answer(q,"لا توجد مخالفة مسجلة.",show_alert=True); return
@@ -15321,8 +15416,8 @@ async def _callback_impl(update, context):
     if data.startswith("warnremove_last:"):
         try: _, raw_chat, raw_user = data.split(":", 2); target_chat=int(raw_chat); target_user=int(raw_user)
         except (ValueError, TypeError): await safe_callback_answer(q,"بيانات الإنذار غير صحيحة.",show_alert=True); return
-        authorized = is_owner(uid) or is_delegated_owner(uid) or is_manager(uid) or is_protection_manager(uid) or can_use_capability(uid,"protection",target_chat)
-        if not authorized: await safe_callback_answer(q,"إلغاء الإنذار متاح للإدارة المخوّلة فقط.",show_alert=True); return
+        authorized = is_owner(uid) or is_delegated_owner(uid) or is_manager(uid) or is_protection_manager(uid) or can_use_capability(uid,"protection",target_chat) or external_owner_can(uid,target_chat,"members") or await can_access_group(context.bot,uid,target_chat)
+        if not authorized: await safe_callback_answer(q,"إلغاء الإنذار متاح لمالك القروب أو الإدارة المخوّلة فيه فقط.",show_alert=True); return
         row=db.execute("SELECT warning_count,abuse_count,last_reason,reasons_json FROM member_violations WHERE chat_id=? AND user_id=?",(target_chat,target_user)).fetchone()
         if not row or int(row[0] or 0)<=0: await safe_callback_answer(q,"لا يوجد إنذار لإلغائه.",show_alert=True); return
         count,abuse,last_reason,reasons_json=row
@@ -15347,9 +15442,9 @@ async def _callback_impl(update, context):
             target_chat, target_user = int(raw_chat), int(raw_user)
         except (ValueError, TypeError):
             await safe_callback_answer(q, "بيانات الإنذار غير صحيحة.", show_alert=True); return
-        authorized = is_owner(uid) or is_delegated_owner(uid) or is_manager(uid) or is_protection_manager(uid) or can_use_capability(uid, "protection", target_chat)
+        authorized = is_owner(uid) or is_delegated_owner(uid) or is_manager(uid) or is_protection_manager(uid) or can_use_capability(uid, "protection", target_chat) or external_owner_can(uid,target_chat,"members") or await can_access_group(context.bot,uid,target_chat)
         if not authorized:
-            await safe_callback_answer(q, "إلغاء الإنذارات متاح للإدارة المخوّلة فقط.", show_alert=True); return
+            await safe_callback_answer(q, "إزالة الإنذارات متاحة لمالك القروب أو الإدارة المخوّلة فيه فقط.", show_alert=True); return
         db.execute("UPDATE member_violations SET warning_count=0,abuse_count=0,last_reason='تمت تصفير الإنذارات إداريًا',reasons_json='[]',last_at=? WHERE chat_id=? AND user_id=?", (now(),target_chat,target_user))
         db.commit()
         log_action(target_chat, uid, "member_warnings_cleared", f"target={target_user}")
@@ -15364,9 +15459,9 @@ async def _callback_impl(update, context):
             target_chat, target_user = int(raw_chat), int(raw_user)
         except (ValueError, TypeError):
             await safe_callback_answer(q, "بيانات الإنذار غير صحيحة.", show_alert=True); return
-        authorized = is_owner(uid) or is_delegated_owner(uid) or is_manager(uid) or is_protection_manager(uid) or can_use_capability(uid, "protection", target_chat)
+        authorized = is_owner(uid) or is_delegated_owner(uid) or is_manager(uid) or is_protection_manager(uid) or can_use_capability(uid, "protection", target_chat) or external_owner_can(uid,target_chat,"members") or await can_access_group(context.bot,uid,target_chat)
         if not authorized:
-            await safe_callback_answer(q, "سجل الإنذارات متاح للإدارة المخوّلة فقط.", show_alert=True); return
+            await safe_callback_answer(q, "سجل الإنذارات متاح لمالك القروب أو الإدارة المخوّلة فيه فقط.", show_alert=True); return
         row = db.execute("SELECT display_name,username,warning_count,abuse_count,last_reason,reasons_json,last_at FROM member_violations WHERE chat_id=? AND user_id=?", (target_chat,target_user)).fetchone()
         if not row:
             await safe_callback_answer(q, "لا يوجد سجل إنذارات لهذا العضو.", show_alert=True); return
@@ -15798,18 +15893,23 @@ async def _callback_impl(update, context):
         try: viol_chat_id = int(data.split(":",1)[1])
         except ValueError: await safe_callback_answer(q, "معرّف القروب غير صحيح.", show_alert=True); return
         if external_view:
-            if not is_owner(uid): await safe_callback_answer(q, "للمالك الأساسي فقط.", show_alert=True); return
+            if not (is_owner(uid) or external_owner_can(uid, viol_chat_id, "members")):
+                await safe_callback_answer(q, "هذه القائمة متاحة لمالك القروب الخارجي أو الطاقم المخوّل لهذا القروب فقط.", show_alert=True); return
         elif not await can_access_group(context.bot, uid, viol_chat_id):
             await safe_callback_answer(q, "لا تملك صلاحية هذا القروب.", show_alert=True); return
         rows = db.execute("SELECT user_id,display_name,username,warning_count,abuse_count,last_reason,last_at FROM member_violations WHERE chat_id=? ORDER BY warning_count DESC,last_at DESC LIMIT 25", (viol_chat_id,)).fetchall()
         title_row = db.execute("SELECT title FROM watched_groups WHERE chat_id=?", (viol_chat_id,)).fetchone()
-        text = f"⚠️ قائمة المخالفين — {title_row[0] if title_row else viol_chat_id}\n\n"
+        ext_title_row = db.execute("SELECT title FROM external_group_control WHERE chat_id=?", (viol_chat_id,)).fetchone()
+        group_title = (title_row[0] if title_row and title_row[0] else (ext_title_row[0] if ext_title_row else viol_chat_id))
+        text = f"⚠️ قائمة المخالفين — {group_title}\n\n"
+        buttons=[]
         if not rows: text += "لا توجد مخالفات مسجلة."
-        else:
-            for target_id, name, username, count, abuse_count, reason, when in rows:
-                text += f"• {name or 'عضو'}{' (@'+username+')' if username else ''} — ID: {target_id}\n  الإنذارات: {count} | إنذارات الإساءة: {abuse_count}/3 | السبب: {reason} | آخر مخالفة: {when}\n"
+        for target_id, name, username, count, abuse_count, reason, when in rows:
+                text += f"• {name or 'عضو'}{' (@'+username+')' if username else ''} — ID: {target_id}\n  الإنذارات: {count} | السبب: {reason} | آخر مخالفة: {when}\n"
+                buttons.append([InlineKeyboardButton(f"↩️ إزالة إنذار — {(name or str(target_id))[:22]}",callback_data=f"warnremove_last:{viol_chat_id}:{target_id}"),InlineKeyboardButton("🧹 تصفير",callback_data=f"warnclear:{viol_chat_id}:{target_id}")])
         back = f"external_group:{viol_chat_id}" if external_view else f"group_panel_home:{viol_chat_id}"
-        await q.edit_message_text(text[:3900], reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ رجوع", callback_data=back)]])); return
+        buttons.append([InlineKeyboardButton("⬅️ رجوع", callback_data=back)])
+        await q.edit_message_text(text[:3900], reply_markup=InlineKeyboardMarkup(buttons)); return
 
     if data.startswith("external_massban_start:"):
         try: ext_chat_id = int(data.split(":",1)[1])
@@ -16447,9 +16547,9 @@ async def _callback_impl(update, context):
             await q.edit_message_text(
                 "⚠️ إدارة الإنذارات — هذا القروب فقط\n\n"
                 "لإنذار عضو: رد على رسالته واكتب /warn السبب، أو استخدم /warn ID السبب وفق الصلاحيات المتاحة.\n"
-                "يعرض البوت سجل الإنذارات في بطاقة الإنذار، ويمكن للمخولين إلغاء آخر إنذار أو تصفير السجل من الأزرار المتاحة.\n"
-                "الحد الآلي الحالي: عند الإنذار الثالث قد يُكتم العضو 3 أيام وفق نظام البوت وصلاحياته.",
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ لوحة القروب", callback_data=f"group_panel_home:{group_chat_id}")]])
+                "تعرض القائمة أسماء المخالفين وعدد الإنذارات والأسباب، ويمكن إزالة آخر إنذار أو تصفير السجل من الأزرار.\n"
+                "عند الإنذار الثالث تُطبق عقوبة إيقاف الكتابة وقفل الصلاحيات لمدة 14 يومًا، كما تطبق عقوبة 14 يومًا مباشرة على العضو العادي عند نشر رابط مخالف.",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("👥 عرض الأسماء والأسباب وإزالة الإنذارات", callback_data=f"group_panel_violators:{group_chat_id}")],[InlineKeyboardButton("⬅️ لوحة القروب", callback_data=f"group_panel_home:{group_chat_id}")]])
             )
             return
         if action == "group_panel_staffhelp":
@@ -18907,6 +19007,62 @@ async def publish_campaigns_worker(app):
         await asyncio.sleep(15)
 
 
+async def weekly_warning_report_worker(app):
+    """Publish a group-local weekly summary once after 09:00 Riyadh time in each new week."""
+    while True:
+        try:
+            local_now = _riyadh_now()
+            week_key = _week_start(local_now)
+            if (local_now.hour, local_now.minute) >= (9, 0):
+                groups = db.execute("SELECT chat_id,COALESCE(NULLIF(title,''),CAST(chat_id AS TEXT)) FROM watched_groups "
+                    "UNION SELECT chat_id,COALESCE(NULLIF(title,''),CAST(chat_id AS TEXT)) FROM external_group_control "
+                    "WHERE is_external=1 AND is_member=1 AND enabled=1").fetchall()
+                for chat_id, title in groups:
+                    sent = db.execute("SELECT 1 FROM warning_weekly_reports WHERE chat_id=? AND week_start=?", (int(chat_id), week_key)).fetchone()
+                    if sent:
+                        continue
+                    rows = db.execute("SELECT display_name,user_id,reasons_json FROM member_violations WHERE chat_id=? AND warning_count>0", (int(chat_id),)).fetchall()
+                    entries = []
+                    week_start_dt = datetime.fromisoformat(week_key).replace(tzinfo=ZoneInfo("Asia/Riyadh"))
+                    for display_name, user_id, reasons_json in rows:
+                        try: reasons = json.loads(reasons_json or "[]")
+                        except Exception: reasons = []
+                        recent = []
+                        for item in reasons:
+                            if not isinstance(item, dict):
+                                continue
+                            try:
+                                stamp = datetime.fromisoformat(str(item.get("at", "")).replace("Z", "+00:00"))
+                                if stamp.tzinfo is None:
+                                    stamp = stamp.replace(tzinfo=timezone.utc)
+                                if stamp.astimezone(ZoneInfo("Asia/Riyadh")) >= week_start_dt:
+                                    recent.append(str(item.get("reason", "مخالفة"))[:120])
+                            except Exception:
+                                continue
+                        if recent:
+                            entries.append((display_name or "عضو", int(user_id), recent))
+                    lines = [f"📋 <b>التقرير الأسبوعي للإنذارات</b>", f"👥 القروب: {html.escape(str(title or chat_id))}", f"📅 الأسبوع الذي يبدأ: {week_key}", ""]
+                    if not entries:
+                        lines.append("✅ لا توجد إنذارات مسجلة خلال هذا الأسبوع.")
+                    else:
+                        for name, user_id, reasons in entries[:25]:
+                            lines.append(f"👤 <a href=\"tg://user?id={user_id}\">{html.escape(name[:80])}</a> — {len(reasons)} إنذار")
+                            for reason in reasons[-5:]:
+                                lines.append(f"  • {html.escape(reason)}")
+                    try:
+                        await app.bot.send_message(chat_id=int(chat_id), text="\n".join(lines)[:3900], parse_mode="HTML", disable_web_page_preview=True)
+                        db.execute("INSERT OR IGNORE INTO warning_weekly_reports(chat_id,week_start,sent_at) VALUES(?,?,?)", (int(chat_id), week_key, now()))
+                        db.commit()
+                    except Exception as exc:
+                        log.warning("Weekly warning report failed chat=%s (%s)", chat_id, type(exc).__name__)
+            await asyncio.sleep(300)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Weekly warning report worker failed")
+            await asyncio.sleep(300)
+
+
 async def post_init(app):
     """Start background workers and publish readiness only after Telegram/SQLite checks."""
     global HEALTH_RUNTIME_READY
@@ -18923,6 +19079,7 @@ async def post_init(app):
         (active_group_refresh_worker, "active-group-refresh-worker"),
         (group_link_directory_worker, "group-link-directory-worker"),
         (automatic_unmute_worker, "automatic-unmute-worker"),
+        (weekly_warning_report_worker, "weekly-warning-report-worker"),
         (owner_activity_audit_worker, "owner-activity-audit-worker"),
         (friday_prayer_reminder_worker, "friday-prayer-reminder-worker"),
         (daily_group_ad_worker, "daily-group-ad-worker"),
