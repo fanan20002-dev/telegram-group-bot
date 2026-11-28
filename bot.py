@@ -19008,53 +19008,116 @@ async def publish_campaigns_worker(app):
 
 
 async def weekly_warning_report_worker(app):
-    """Publish a group-local weekly summary once after 09:00 Riyadh time in each new week."""
+    """Publish a group-local weekly warning summary once after 09:00 Riyadh time."""
     while True:
         try:
             local_now = _riyadh_now()
             week_key = _week_start(local_now)
             if (local_now.hour, local_now.minute) >= (9, 0):
-                groups = db.execute("SELECT chat_id,COALESCE(NULLIF(title,''),CAST(chat_id AS TEXT)) FROM watched_groups "
-                    "UNION SELECT chat_id,COALESCE(NULLIF(title,''),CAST(chat_id AS TEXT)) FROM external_group_control "
-                    "WHERE is_external=1 AND is_member=1 AND enabled=1").fetchall()
+                groups = db.execute(
+                    "SELECT chat_id,COALESCE(NULLIF(title,''),CAST(chat_id AS TEXT)) "
+                    "FROM watched_groups "
+                    "UNION SELECT chat_id,COALESCE(NULLIF(title,''),CAST(chat_id AS TEXT)) "
+                    "FROM external_group_control "
+                    "WHERE is_external=1 AND is_member=1 AND enabled=1"
+                ).fetchall()
+
                 for chat_id, title in groups:
-                    sent = db.execute("SELECT 1 FROM warning_weekly_reports WHERE chat_id=? AND week_start=?", (int(chat_id), week_key)).fetchone()
+                    chat_id = int(chat_id)
+                    sent = db.execute(
+                        "SELECT 1 FROM warning_weekly_reports WHERE chat_id=? AND week_start=?",
+                        (chat_id, week_key)
+                    ).fetchone()
                     if sent:
                         continue
-                    rows = db.execute("SELECT display_name,user_id,reasons_json FROM member_violations WHERE chat_id=? AND warning_count>0", (int(chat_id),)).fetchall()
+
+                    rows = db.execute(
+                        "SELECT display_name,user_id,reasons_json FROM member_violations "
+                        "WHERE chat_id=? AND warning_count>0",
+                        (chat_id,)
+                    ).fetchall()
                     entries = []
-                    week_start_dt = datetime.fromisoformat(week_key).replace(tzinfo=ZoneInfo("Asia/Riyadh"))
+                    week_start_dt = datetime.fromisoformat(week_key).replace(
+                        tzinfo=ZoneInfo("Asia/Riyadh")
+                    )
+
                     for display_name, user_id, reasons_json in rows:
-                        try: reasons = json.loads(reasons_json or "[]")
-                        except Exception: reasons = []
+                        try:
+                            reasons = json.loads(reasons_json or "[]")
+                        except (TypeError, ValueError, json.JSONDecodeError):
+                            reasons = []
+
                         recent = []
                         for item in reasons:
                             if not isinstance(item, dict):
                                 continue
                             try:
-                                stamp = datetime.fromisoformat(str(item.get("at", "")).replace("Z", "+00:00"))
+                                stamp = datetime.fromisoformat(
+                                    str(item.get("at", "")).replace("Z", "+00:00")
+                                )
                                 if stamp.tzinfo is None:
                                     stamp = stamp.replace(tzinfo=timezone.utc)
                                 if stamp.astimezone(ZoneInfo("Asia/Riyadh")) >= week_start_dt:
-                                    recent.append(str(item.get("reason", "مخالفة"))[:120])
-                            except Exception:
+                                    reason = " ".join(
+                                        str(item.get("reason") or "مخالفة").split()
+                                    )[:180]
+                                    recent.append(reason or "مخالفة")
+                            except (TypeError, ValueError, OverflowError):
                                 continue
+
                         if recent:
-                            entries.append((display_name or "عضو", int(user_id), recent))
-                    lines = [f"📋 <b>التقرير الأسبوعي للإنذارات</b>", f"👥 القروب: {html.escape(str(title or chat_id))}", f"📅 الأسبوع الذي يبدأ: {week_key}", ""]
+                            safe_name = " ".join(str(display_name or "عضو").split())[:80]
+                            entries.append((safe_name, int(user_id), recent))
+
+                    lines = [
+                        "📋 التقرير الأسبوعي للإنذارات",
+                        f"👥 القروب: {' '.join(str(title or chat_id).split())[:120]}",
+                        f"📅 الأسبوع الذي يبدأ: {week_key}",
+                        ""
+                    ]
                     if not entries:
                         lines.append("✅ لا توجد إنذارات مسجلة خلال هذا الأسبوع.")
                     else:
                         for name, user_id, reasons in entries[:25]:
-                            lines.append(f"👤 <a href=\"tg://user?id={user_id}\">{html.escape(name[:80])}</a> — {len(reasons)} إنذار")
+                            lines.append(f"👤 {name} — {len(reasons)} إنذار")
                             for reason in reasons[-5:]:
-                                lines.append(f"  • {html.escape(reason)}")
+                                lines.append(f"  • {reason}")
+                            lines.append("")
+
+                    # Build bounded plain-text chunks; never truncate markup or split an entity.
+                    chunks = []
+                    current = ""
+                    for line in lines:
+                        candidate = line if not current else current + "\\n" + line
+                        if len(candidate) > 3900 and current:
+                            chunks.append(current)
+                            current = line
+                        else:
+                            current = candidate
+                        if len(current) > 3900:
+                            chunks.append(current[:3900])
+                            current = ""
+                    if current:
+                        chunks.append(current)
+
                     try:
-                        await app.bot.send_message(chat_id=int(chat_id), text="\n".join(lines)[:3900], parse_mode="HTML", disable_web_page_preview=True)
-                        db.execute("INSERT OR IGNORE INTO warning_weekly_reports(chat_id,week_start,sent_at) VALUES(?,?,?)", (int(chat_id), week_key, now()))
+                        for chunk in chunks:
+                            await app.bot.send_message(
+                                chat_id=chat_id,
+                                text=chunk,
+                                disable_web_page_preview=True
+                            )
+                        db.execute(
+                            "INSERT OR IGNORE INTO warning_weekly_reports(chat_id,week_start,sent_at) "
+                            "VALUES(?,?,?)",
+                            (chat_id, week_key, now())
+                        )
                         db.commit()
                     except Exception as exc:
-                        log.warning("Weekly warning report failed chat=%s (%s)", chat_id, type(exc).__name__)
+                        log.warning(
+                            "Weekly warning report failed chat=%s error=%s",
+                            chat_id, str(exc)[:500]
+                        )
             await asyncio.sleep(300)
         except asyncio.CancelledError:
             raise
