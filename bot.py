@@ -435,6 +435,10 @@ db.execute("""CREATE TABLE IF NOT EXISTS warning_weekly_reports(
     chat_id INTEGER NOT NULL, week_start TEXT NOT NULL, sent_at TEXT NOT NULL,
     PRIMARY KEY(chat_id,week_start)
 )""")
+db.execute("""CREATE TABLE IF NOT EXISTS warning_monthly_reports(
+    chat_id INTEGER NOT NULL, month_key TEXT NOT NULL, sent_at TEXT NOT NULL,
+    PRIMARY KEY(chat_id,month_key)
+)""")
 _mute_cols = {r[1] for r in db.execute("PRAGMA table_info(automatic_mutes)").fetchall()}
 if "original_permissions_json" not in _mute_cols:
     db.execute("ALTER TABLE automatic_mutes ADD COLUMN original_permissions_json TEXT DEFAULT ''")
@@ -19007,13 +19011,20 @@ async def publish_campaigns_worker(app):
         await asyncio.sleep(15)
 
 
-async def weekly_warning_report_worker(app):
-    """Publish a group-local weekly warning summary once after 09:00 Riyadh time."""
+async def monthly_warning_report_worker(app):
+    """Send one group-local warning report per month, on the first day after 09:00 Riyadh time."""
     while True:
         try:
             local_now = _riyadh_now()
-            week_key = _week_start(local_now)
+            # The monthly report summarizes the previous full calendar month.
+            # Keep retrying after 09:00 on later days too, so a temporary Telegram
+            # permission/network failure on day 1 does not permanently skip the report.
             if (local_now.hour, local_now.minute) >= (9, 0):
+                previous_month_last_day = local_now.replace(day=1) - timedelta(days=1)
+                month_start = previous_month_last_day.replace(day=1)
+                month_key = month_start.strftime("%Y-%m")
+                month_end = local_now.replace(day=1)
+
                 groups = db.execute(
                     "SELECT chat_id,COALESCE(NULLIF(title,''),CAST(chat_id AS TEXT)) "
                     "FROM watched_groups "
@@ -19024,11 +19035,11 @@ async def weekly_warning_report_worker(app):
 
                 for chat_id, title in groups:
                     chat_id = int(chat_id)
-                    sent = db.execute(
-                        "SELECT 1 FROM warning_weekly_reports WHERE chat_id=? AND week_start=?",
-                        (chat_id, week_key)
+                    already_sent = db.execute(
+                        "SELECT 1 FROM warning_monthly_reports WHERE chat_id=? AND month_key=?",
+                        (chat_id, month_key)
                     ).fetchone()
-                    if sent:
+                    if already_sent:
                         continue
 
                     rows = db.execute(
@@ -19036,11 +19047,8 @@ async def weekly_warning_report_worker(app):
                         "WHERE chat_id=? AND warning_count>0",
                         (chat_id,)
                     ).fetchall()
-                    entries = []
-                    week_start_dt = datetime.fromisoformat(week_key).replace(
-                        tzinfo=ZoneInfo("Asia/Riyadh")
-                    )
 
+                    entries = []
                     for display_name, user_id, reasons_json in rows:
                         try:
                             reasons = json.loads(reasons_json or "[]")
@@ -19057,7 +19065,8 @@ async def weekly_warning_report_worker(app):
                                 )
                                 if stamp.tzinfo is None:
                                     stamp = stamp.replace(tzinfo=timezone.utc)
-                                if stamp.astimezone(ZoneInfo("Asia/Riyadh")) >= week_start_dt:
+                                stamp_local = stamp.astimezone(ZoneInfo("Asia/Riyadh"))
+                                if month_start <= stamp_local < month_end:
                                     reason = " ".join(
                                         str(item.get("reason") or "مخالفة").split()
                                     )[:180]
@@ -19069,34 +19078,44 @@ async def weekly_warning_report_worker(app):
                             safe_name = " ".join(str(display_name or "عضو").split())[:80]
                             entries.append((safe_name, int(user_id), recent))
 
+                    group_title = " ".join(str(title or chat_id).split())[:120]
+                    month_label = month_start.strftime("%Y-%m")
                     lines = [
-                        "📋 التقرير الأسبوعي للإنذارات",
-                        f"👥 القروب: {' '.join(str(title or chat_id).split())[:120]}",
-                        f"📅 الأسبوع الذي يبدأ: {week_key}",
-                        ""
+                        "📋 التقرير الشهري للإنذارات",
+                        f"القروب: {group_title}",
+                        f"الشهر: {month_label}",
+                        f"الفترة: {month_start.strftime('%Y-%m-%d')} إلى "
+                        f"{(month_end - timedelta(days=1)).strftime('%Y-%m-%d')}",
+                        "━━━━━━━━━━━━━━━━━━",
                     ]
                     if not entries:
-                        lines.append("✅ لا توجد إنذارات مسجلة خلال هذا الأسبوع.")
+                        lines.append("✅ لا توجد إنذارات مسجلة خلال هذا الشهر.")
                     else:
-                        for name, user_id, reasons in entries[:25]:
-                            lines.append(f"👤 {name} — {len(reasons)} إنذار")
-                            for reason in reasons[-5:]:
-                                lines.append(f"  • {reason}")
+                        total_warnings = sum(len(item[2]) for item in entries)
+                        lines.append(f"👥 عدد الأعضاء المخالفين: {len(entries)}")
+                        lines.append(f"🔔 إجمالي الإنذارات: {total_warnings}")
+                        lines.append("")
+                        for index, (name, user_id, reasons) in enumerate(entries[:40], 1):
+                            lines.append(f"{index}) {name}")
+                            lines.append(f"عدد الإنذارات: {len(reasons)}")
+                            lines.append("الأسباب:")
+                            for reason in reasons[-10:]:
+                                lines.append(f"• {reason}")
                             lines.append("")
 
-                    # Build bounded plain-text chunks; never truncate markup or split an entity.
+                    # Use real newline characters and keep every Telegram message below its limit.
                     chunks = []
                     current = ""
                     for line in lines:
-                        candidate = line if not current else current + "\\n" + line
-                        if len(candidate) > 3900 and current:
+                        candidate = line if not current else current + "\n" + line
+                        if len(candidate) > 3800 and current:
                             chunks.append(current)
                             current = line
                         else:
                             current = candidate
-                        if len(current) > 3900:
-                            chunks.append(current[:3900])
-                            current = ""
+                        if len(current) > 3800:
+                            chunks.append(current[:3800])
+                            current = current[3800:]
                     if current:
                         chunks.append(current)
 
@@ -19108,21 +19127,21 @@ async def weekly_warning_report_worker(app):
                                 disable_web_page_preview=True
                             )
                         db.execute(
-                            "INSERT OR IGNORE INTO warning_weekly_reports(chat_id,week_start,sent_at) "
+                            "INSERT OR IGNORE INTO warning_monthly_reports(chat_id,month_key,sent_at) "
                             "VALUES(?,?,?)",
-                            (chat_id, week_key, now())
+                            (chat_id, month_key, now())
                         )
                         db.commit()
                     except Exception as exc:
                         log.warning(
-                            "Weekly warning report failed chat=%s error=%s",
+                            "Monthly warning report failed chat=%s error=%s",
                             chat_id, str(exc)[:500]
                         )
             await asyncio.sleep(300)
         except asyncio.CancelledError:
             raise
         except Exception:
-            log.exception("Weekly warning report worker failed")
+            log.exception("Monthly warning report worker failed")
             await asyncio.sleep(300)
 
 
@@ -19142,7 +19161,7 @@ async def post_init(app):
         (active_group_refresh_worker, "active-group-refresh-worker"),
         (group_link_directory_worker, "group-link-directory-worker"),
         (automatic_unmute_worker, "automatic-unmute-worker"),
-        (weekly_warning_report_worker, "weekly-warning-report-worker"),
+        (monthly_warning_report_worker, "monthly-warning-report-worker"),
         (owner_activity_audit_worker, "owner-activity-audit-worker"),
         (friday_prayer_reminder_worker, "friday-prayer-reminder-worker"),
         (daily_group_ad_worker, "daily-group-ad-worker"),
