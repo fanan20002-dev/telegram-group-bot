@@ -1732,18 +1732,6 @@ async def register_warning_and_enforce(context, chat, user, reason, abusive=Fals
         until_dt = datetime.now(timezone.utc) + timedelta(days=14)
         muted_until = until_dt.isoformat(timespec='seconds')
         try:
-            # Suspend permissions granted inside this bot for this group; restore them after 14 days.
-            local_role = db.execute("SELECT role,granted_by,granted_at FROM group_roles WHERE chat_id=? AND user_id=?", (chat.id,user.id)).fetchone()
-            if local_role:
-                db.execute("INSERT OR REPLACE INTO automatic_role_suspensions(chat_id,user_id,source,payload_json,restore_at,status) VALUES(?,?,?,?,?,'active')",
-                    (chat.id,user.id,"group_roles",json.dumps({"role":local_role[0],"granted_by":local_role[1],"granted_at":local_role[2]},ensure_ascii=False),muted_until))
-                db.execute("DELETE FROM group_roles WHERE chat_id=? AND user_id=?", (chat.id,user.id))
-            ext_staff = db.execute("SELECT owner_id,role,display_name,granted_at FROM external_owner_staff WHERE chat_id=? AND user_id=? AND active=1", (chat.id,user.id)).fetchone()
-            if ext_staff:
-                db.execute("INSERT OR REPLACE INTO automatic_role_suspensions(chat_id,user_id,source,payload_json,restore_at,status) VALUES(?,?,?,?,?,'active')",
-                    (chat.id,user.id,"external_owner_staff",json.dumps({"owner_id":ext_staff[0],"role":ext_staff[1],"display_name":ext_staff[2],"granted_at":ext_staff[3]},ensure_ascii=False),muted_until))
-                db.execute("UPDATE external_owner_staff SET active=0 WHERE owner_id=? AND user_id=? AND chat_id=?", (ext_staff[0],user.id,chat.id))
-            db.commit()
             # Preserve the member's pre-existing Telegram restrictions so expiry does not grant extra rights.
             member_state = await context.bot.get_chat_member(chat.id, user.id)
             if getattr(member_state, "status", "") in ("creator", "administrator"):
@@ -1759,6 +1747,17 @@ async def register_warning_and_enforce(context, chat, user, reason, abusive=Fals
                     original_permissions_json = ""
             await context.bot.restrict_chat_member(chat_id=chat.id, user_id=user.id,
                 permissions=_mute_permissions(), until_date=until_dt)
+            # Suspend bot-local roles only after Telegram confirms the restriction.
+            local_role = db.execute("SELECT role,granted_by,granted_at FROM group_roles WHERE chat_id=? AND user_id=?", (chat.id,user.id)).fetchone()
+            if local_role:
+                db.execute("INSERT OR REPLACE INTO automatic_role_suspensions(chat_id,user_id,source,payload_json,restore_at,status) VALUES(?,?,?,?,?,'active')",
+                    (chat.id,user.id,"group_roles",json.dumps({"role":local_role[0],"granted_by":local_role[1],"granted_at":local_role[2]},ensure_ascii=False),muted_until))
+                db.execute("DELETE FROM group_roles WHERE chat_id=? AND user_id=?", (chat.id,user.id))
+            ext_staff = db.execute("SELECT owner_id,role,display_name,granted_at FROM external_owner_staff WHERE chat_id=? AND user_id=? AND active=1", (chat.id,user.id)).fetchone()
+            if ext_staff:
+                db.execute("INSERT OR REPLACE INTO automatic_role_suspensions(chat_id,user_id,source,payload_json,restore_at,status) VALUES(?,?,?,?,?,'active')",
+                    (chat.id,user.id,"external_owner_staff",json.dumps({"owner_id":ext_staff[0],"role":ext_staff[1],"display_name":ext_staff[2],"granted_at":ext_staff[3]},ensure_ascii=False),muted_until))
+                db.execute("UPDATE external_owner_staff SET active=0 WHERE owner_id=? AND user_id=? AND chat_id=?", (ext_staff[0],user.id,chat.id))
             db.execute("""INSERT INTO automatic_mutes(chat_id,user_id,muted_until,reason,warning_count,status,created_at,updated_at,original_permissions_json)
                 VALUES(?,?,?,?,?,'active',?,?,?) ON CONFLICT(chat_id,user_id) DO UPDATE SET
                 muted_until=excluded.muted_until,reason=excluded.reason,warning_count=excluded.warning_count,
@@ -1921,10 +1920,19 @@ async def automatic_unmute_worker(app):
                         chat_info = await app.bot.get_chat(chat_id)
                         restore_permissions = getattr(chat_info, "permissions", None)
                     if restore_permissions is None:
-                        restore_permissions = ChatPermissions(can_send_messages=True, can_send_audios=True, can_send_documents=True,
-                            can_send_photos=True, can_send_videos=True, can_send_video_notes=True,
-                            can_send_voice_notes=True, can_send_polls=True, can_send_other_messages=True,
-                            can_add_web_page_previews=True)
+                        # Never grant broad permissions when the member's original
+                        # permissions were not captured. Chat defaults are the safest
+                        # available fallback; if unavailable, keep the record active
+                        # and retry rather than accidentally escalating privileges.
+                        chat_info = await app.bot.get_chat(chat_id)
+                        restore_permissions = getattr(chat_info, "permissions", None)
+                    if restore_permissions is None:
+                        log.warning(
+                            "Cannot safely restore permissions: no saved member permissions "
+                            "or chat defaults chat=%s user=%s; will retry",
+                            chat_id, user_id
+                        )
+                        continue
                     await app.bot.restrict_chat_member(chat_id=chat_id, user_id=user_id,
                         permissions=restore_permissions)
                     db.execute("UPDATE automatic_mutes SET status='completed',updated_at=? WHERE chat_id=? AND user_id=? AND status='active'",
@@ -5529,54 +5537,97 @@ async def message_filter(update, context):
     # The Bot API cannot read old chat history; retain IDs of messages observed while running.
     recent_message_ids[chat.id].append(msg.message_id)
     if msg.from_user and not msg.from_user.is_bot:
-        current_name = msg.from_user.full_name or "عضو"
-        current_username = msg.from_user.username or ""
+        def _clean_profile_name(value):
+            value = str(value or "عضو").replace("\\n", " ").replace("\\r", " ").strip()
+            # Older records may contain a username appended to the display name.
+            value = re.sub(r"\s*\(@[A-Za-z0-9_]{5,32}\)\s*$", "", value)
+            value = re.sub(r"\.{2,}", " ", value)
+            value = re.sub(r"\s+", " ", value).strip(" .،")
+            return value or "عضو"
+
+        current_name = _clean_profile_name(msg.from_user.full_name or "عضو")
+        current_username = (msg.from_user.username or "").strip().lstrip("@")
+        # Use a dedicated per-group profile snapshot as the source of truth.
+        # Update it before awaiting Telegram so parallel messages cannot duplicate notices.
         previous = db.execute(
-            "SELECT display_name, username FROM member_activity WHERE chat_id=? AND user_id=?",
+            "SELECT display_name, username FROM member_profile_snapshots WHERE chat_id=? AND user_id=?",
             (chat.id, uid)
         ).fetchone()
-        if previous:
-            old_name = previous[0] or "عضو"
-            old_username = previous[1] or ""
-            changed = (old_name != current_name) or (old_username != current_username)
-            if changed:
-                old_user_label = f"@{old_username}" if old_username else "بدون اسم مستخدم"
-                new_user_label = f"@{current_username}" if current_username else "بدون اسم مستخدم"
-                change_text = (
-                    "🔔 تم رصد تغيير في بيانات عضو\n"
-                    f"👥 القروب: {chat.title or chat.id}\n"
-                    f"👤 العضو: {current_name}\n"
-                    f"🆔 المعرّف الثابت: {uid}\n"
-                    f"📝 الاسم السابق: {old_name} ({old_user_label})\n"
-                    f"🆕 الاسم الحالي: {current_name} ({new_user_label})"
-                )
-                # Send one public notice in the same group where the member next
-                # speaks after changing their profile. The cached profile is updated
-                # below, so subsequent messages do not repeat this notice.
-                public_change_text = (
-                    "🔔 تنبيه: تم تحديث بيانات عضو\\n"
-                    f"👤 العضو: {current_name}\\n"
-                    f"📝 الاسم السابق: {old_name} ({old_user_label})\\n"
-                    f"🆕 الاسم الجديد: {current_name} ({new_user_label})"
-                )
-                try:
-                    await context.bot.send_message(
-                        chat_id=chat.id,
-                        text=public_change_text,
-                        disable_web_page_preview=True
-                    )
-                except Exception as public_exc:
-                    log.warning(
-                        "تعذر نشر إشعار تغيير بيانات العضو داخل القروب chat=%s user=%s: %s",
-                        chat.id, uid, public_exc
-                    )
+        if previous is None:
+            previous = db.execute(
+                "SELECT display_name, username FROM member_activity WHERE chat_id=? AND user_id=?",
+                (chat.id, uid)
+            ).fetchone()
+        old_name = _clean_profile_name(previous[0]) if previous else current_name
+        old_username = (previous[1] or "").strip().lstrip("@") if previous else current_username
+        name_changed = old_name != current_name
+        username_changed = old_username != current_username
+        profile_changed = bool(previous) and (name_changed or username_changed)
 
-                # Preserve the existing private administrative notification.
-                ext_profile_row=db.execute("SELECT is_external FROM external_group_control WHERE chat_id=?",(int(chat.id),)).fetchone()
-                if ext_profile_row and int(ext_profile_row[0] or 0)==1:
-                    await notify_external_group_owner(context,chat.id,change_text)
-                else:
-                    await notify_owners(context,change_text,"membership")
+        # Persist the latest profile atomically before sending any notice.
+        db.execute(
+            "INSERT INTO member_profile_snapshots(chat_id,user_id,display_name,username,updated_at) "
+            "VALUES(?,?,?,?,?) ON CONFLICT(chat_id,user_id) DO UPDATE SET "
+            "display_name=excluded.display_name, username=excluded.username, updated_at=excluded.updated_at",
+            (int(chat.id), int(uid), current_name[:250], current_username[:100], now())
+        )
+        db.commit()
+
+        if profile_changed:
+            old_user_label = f"@{old_username}" if old_username else "بدون اسم مستخدم"
+            new_user_label = f"@{current_username}" if current_username else "بدون اسم مستخدم"
+            change_lines = [
+                "🔔 تنبيه: تم تحديث بيانات عضو",
+                f"👤 العضو: {current_name}",
+                "",
+            ]
+            if name_changed:
+                change_lines.extend([f"📝 الاسم السابق: {old_name}", f"🆕 الاسم الجديد: {current_name}"])
+            if username_changed:
+                if name_changed:
+                    change_lines.append("")
+                change_lines.extend([
+                    f"🔹 اسم المستخدم السابق: {old_user_label}",
+                    f"🔹 اسم المستخدم الجديد: {new_user_label}",
+                ])
+            public_change_text = "\n".join(change_lines)
+            try:
+                await context.bot.send_message(
+                    chat_id=chat.id,
+                    text=public_change_text,
+                    disable_web_page_preview=True
+                )
+            except Exception as public_exc:
+                log.warning(
+                    "تعذر نشر إشعار تغيير بيانات العضو داخل القروب chat=%s user=%s: %s",
+                    chat.id, uid, public_exc
+                )
+
+            # Keep the detailed notification private to the relevant administration.
+            private_lines = [
+                "🔔 تم رصد تغيير في بيانات عضو",
+                f"👥 القروب: {chat.title or chat.id}",
+                f"👤 العضو: {current_name}",
+                f"🆔 المعرّف الثابت: {uid}",
+            ]
+            if name_changed:
+                private_lines.extend([
+                    f"📝 الاسم السابق: {old_name}",
+                    f"🆕 الاسم الجديد: {current_name}",
+                ])
+            if username_changed:
+                private_lines.extend([
+                    f"🔹 اسم المستخدم السابق: {old_user_label}",
+                    f"🔹 اسم المستخدم الجديد: {new_user_label}",
+                ])
+            private_change_text = "\n".join(private_lines)
+            ext_profile_row = db.execute(
+                "SELECT is_external FROM external_group_control WHERE chat_id=?", (int(chat.id),)
+            ).fetchone()
+            if ext_profile_row and int(ext_profile_row[0] or 0) == 1:
+                await notify_external_group_owner(context, chat.id, private_change_text)
+            else:
+                await notify_owners(context, private_change_text, "membership")
         if analytics_enabled:
             # Increment the statistical message counters only while statistics are enabled.
             db.execute(
@@ -18698,9 +18749,9 @@ async def friday_prayer_reminder_worker(app):
     retry_interval_seconds = 5 * 60
     poll_interval_seconds = 60
     reminder_text = (
-        "🕌 تذكير صلاة الجمعة\\n\\n"
-        "قال الله تعالى: ﴿يَا أَيُّهَا الَّذِينَ آمَنُوا إِذَا نُودِيَ لِلصَّلَاةِ مِنْ يَوْمِ الْجُمُعَةِ فَاسْعَوْا إِلَىٰ ذِكْرِ اللَّهِ وَذَرُوا الْبَيْعَ﴾\\n"
-        "نسأل الله أن يتقبل منا ومنكم، وأن يجعل جمعتكم مباركة.\\n"
+        "🕌 تذكير صلاة الجمعة\n\n"
+        "قال الله تعالى: ﴿يَا أَيُّهَا الَّذِينَ آمَنُوا إِذَا نُودِيَ لِلصَّلَاةِ مِنْ يَوْمِ الْجُمُعَةِ فَاسْعَوْا إِلَىٰ ذِكْرِ اللَّهِ وَذَرُوا الْبَيْعَ﴾\n"
+        "نسأل الله أن يتقبل منا ومنكم، وأن يجعل جمعتكم مباركة.\n"
         "لا تنسوا التبكير إلى الصلاة والإنصات للخطبة."
     )
     while True:
@@ -18851,8 +18902,8 @@ async def global_ban_enforcement_worker(app):
             await asyncio.sleep(60)
 
 
-async def daily_group_ad_worker(app):
-    """Internal groups: daily at 22:00; external groups: every 3 days at 22:00 Riyadh time."""
+async def weekly_group_ad_worker(app):
+    """Send one bot advertisement every Monday at 22:00 Riyadh time to active internal and external groups."""
     tz = ZoneInfo("Asia/Riyadh")
     ad_text = (
         "🔰 بوت حماية ومساعدة القروبات\n\n"
@@ -18862,58 +18913,48 @@ async def daily_group_ad_worker(app):
     while True:
         try:
             current = datetime.now(tz)
-            target = current.replace(hour=22, minute=0, second=0, microsecond=0)
+            days_until_monday = (0 - current.weekday()) % 7
+            target_date = current.date() + timedelta(days=days_until_monday)
+            target = datetime.combine(target_date, datetime.min.time(), tzinfo=tz).replace(
+                hour=22, minute=0, second=0, microsecond=0
+            )
             if target <= current:
-                target += timedelta(days=1)
-            await asyncio.sleep(max(1, (target-current).total_seconds()))
+                target += timedelta(days=7)
+            await asyncio.sleep(max(1, (target - current).total_seconds()))
+
+            # Monday date is the persistent delivery key: one ad per group per week.
             ad_date = target.date().isoformat()
             internal_ids = {int(r[0]) for r in owner_managed_group_rows()}
             external_rows = db.execute(
                 "SELECT chat_id FROM external_group_control WHERE is_external=1 AND is_member=1 AND enabled=1"
             ).fetchall()
             external_ids = {int(r[0]) for r in external_rows} - internal_ids
-
-            # Keep the primary owner's existing daily schedule unchanged.
-            for chat_id in sorted(internal_ids):
-                if db.execute("SELECT 1 FROM bot_ad_deliveries WHERE chat_id=? AND ad_date=?", (chat_id, ad_date)).fetchone():
+            for chat_id in sorted(internal_ids | external_ids):
+                if db.execute(
+                    "SELECT 1 FROM bot_ad_deliveries WHERE chat_id=? AND ad_date=?",
+                    (chat_id, ad_date)
+                ).fetchone():
                     continue
                 try:
-                    await app.bot.send_message(chat_id=chat_id, text=ad_text, disable_web_page_preview=True)
-                    db.execute("INSERT OR IGNORE INTO bot_ad_deliveries(chat_id,ad_date,sent_at) VALUES(?,?,?)", (chat_id, ad_date, now()))
+                    await app.bot.send_message(
+                        chat_id=chat_id,
+                        text=ad_text,
+                        disable_web_page_preview=True
+                    )
+                    db.execute(
+                        "INSERT OR IGNORE INTO bot_ad_deliveries(chat_id,ad_date,sent_at) VALUES(?,?,?)",
+                        (chat_id, ad_date, now())
+                    )
                     db.commit()
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
-                    log.warning("Internal daily group ad failed chat=%s: %s", chat_id, exc)
-                await asyncio.sleep(0.15)
-
-            # External groups receive the same ad at 22:00, but only once per
-            # three elapsed calendar days per chat. The existing delivery table
-            # is reused so no migration or data deletion is required.
-            for chat_id in sorted(external_ids):
-                last = db.execute("SELECT MAX(ad_date) FROM bot_ad_deliveries WHERE chat_id=?", (chat_id,)).fetchone()
-                last_date = last[0] if last else None
-                if last_date:
-                    try:
-                        if (target.date() - datetime.strptime(last_date, "%Y-%m-%d").date()).days < 3:
-                            continue
-                    except ValueError:
-                        log.warning("Invalid external ad delivery date chat=%s value=%r", chat_id, last_date)
-                if db.execute("SELECT 1 FROM bot_ad_deliveries WHERE chat_id=? AND ad_date=?", (chat_id, ad_date)).fetchone():
-                    continue
-                try:
-                    await app.bot.send_message(chat_id=chat_id, text=ad_text, disable_web_page_preview=True)
-                    db.execute("INSERT OR IGNORE INTO bot_ad_deliveries(chat_id,ad_date,sent_at) VALUES(?,?,?)", (chat_id, ad_date, now()))
-                    db.commit()
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    log.warning("External three-day group ad failed chat=%s: %s", chat_id, exc)
+                    log.warning("Weekly Monday group ad failed chat=%s: %s", chat_id, exc)
                 await asyncio.sleep(0.15)
         except asyncio.CancelledError:
             raise
         except Exception:
-            log.exception("Group ad worker failed")
+            log.exception("Weekly group ad worker failed")
             await asyncio.sleep(60)
 
 
@@ -19184,7 +19225,7 @@ async def post_init(app):
         (monthly_warning_report_worker, "monthly-warning-report-worker"),
         (owner_activity_audit_worker, "owner-activity-audit-worker"),
         (friday_prayer_reminder_worker, "friday-prayer-reminder-worker"),
-        (daily_group_ad_worker, "daily-group-ad-worker"),
+        (weekly_group_ad_worker, "weekly-group-ad-worker"),
         (global_ban_enforcement_worker, "global-ban-enforcement-worker"),
         (publish_campaigns_worker, "publish-campaigns-worker"),
         # Disabled per owner request: stop scheduled morning/evening group greetings.
