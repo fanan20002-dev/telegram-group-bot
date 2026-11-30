@@ -5550,8 +5550,28 @@ async def message_filter(update, context):
                     f"📝 الاسم السابق: {old_name} ({old_user_label})\n"
                     f"🆕 الاسم الحالي: {current_name} ({new_user_label})"
                 )
-                # Keep profile-change details private. External group data is sent
-                # only to that group's owner and explicitly authorized staff.
+                # Send one public notice in the same group where the member next
+                # speaks after changing their profile. The cached profile is updated
+                # below, so subsequent messages do not repeat this notice.
+                public_change_text = (
+                    "🔔 تنبيه: تم تحديث بيانات عضو\\n"
+                    f"👤 العضو: {current_name}\\n"
+                    f"📝 الاسم السابق: {old_name} ({old_user_label})\\n"
+                    f"🆕 الاسم الجديد: {current_name} ({new_user_label})"
+                )
+                try:
+                    await context.bot.send_message(
+                        chat_id=chat.id,
+                        text=public_change_text,
+                        disable_web_page_preview=True
+                    )
+                except Exception as public_exc:
+                    log.warning(
+                        "تعذر نشر إشعار تغيير بيانات العضو داخل القروب chat=%s user=%s: %s",
+                        chat.id, uid, public_exc
+                    )
+
+                # Preserve the existing private administrative notification.
                 ext_profile_row=db.execute("SELECT is_external FROM external_group_control WHERE chat_id=?",(int(chat.id),)).fetchone()
                 if ext_profile_row and int(ext_profile_row[0] or 0)==1:
                     await notify_external_group_owner(context,chat.id,change_text)
