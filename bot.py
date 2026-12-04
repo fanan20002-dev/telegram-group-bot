@@ -4238,6 +4238,17 @@ async def notify_owner_and_deputies(context, text, reply_markup=None):
         except Exception as exc:
             log.info("تعذر إرسال إشعار العضوية إلى %s: %s", recipient, exc)
 
+
+async def notify_profile_change_owner_and_deputies(context, text):
+    """إشعار تغيير الاسم لمالك البوت وجميع النواب المسجلين، داخليًا وخارجيًا."""
+    recipients = {int(OWNER_ID)} if OWNER_ID else set()
+    recipients.update(int(row[0]) for row in db.execute("SELECT user_id FROM deputy_owners").fetchall())
+    for recipient in sorted(recipients):
+        try:
+            await context.bot.send_message(chat_id=recipient, text=text, disable_web_page_preview=True)
+        except Exception as exc:
+            log.info("تعذر إرسال إشعار تغيير بيانات العضو إلى %s: %s", recipient, exc)
+
 def archive_is_enabled(chat_id):
     row = db.execute("SELECT enabled FROM archive_settings WHERE chat_id=?", (chat_id,)).fetchone()
     return bool(row and row[0])
@@ -5047,7 +5058,6 @@ def group_controls_markup(chat_id):
     title = row[0] if row else str(chat_id)
     features = [
         ("stats_enabled", "📊 الإحصائيات والتقارير"),
-        ("join_notices_enabled", "📥 إشعارات دخول الأعضاء"),
         ("leave_notices_enabled", "📤 إشعارات خروج الأعضاء"),
     ]
     rows = []
@@ -5091,7 +5101,7 @@ def restricted_groups_markup(uid):
 
 
 async def owner_group_feature_command(update, context):
-    """Owner-only per-group controls for stats and membership notices."""
+    """Owner-only per-group controls for statistics and leave notices."""
     msg = update.effective_message
     chat = update.effective_chat
     user = update.effective_user
@@ -5102,11 +5112,12 @@ async def owner_group_feature_command(update, context):
         await msg.reply_text("استخدم هذا الأمر داخل القروب الذي تريد ضبطه.")
         return
     cmd = (msg.text or "").split()[0].lower().lstrip("/")
+    if cmd in ("joinalerts_on", "joinalerts_off"):
+        await msg.reply_text("🔕 إشعارات دخول الأعضاء العامة متوقفة على مستوى البوت، ولا يمكن تشغيلها من إعدادات القروب.")
+        return
     mapping = {
         "stats_on": ("stats_enabled", 1, "📊 تم تشغيل الإحصائيات لهذا القروب."),
         "stats_off": ("stats_enabled", 0, "⏸️ تم إيقاف الإحصائيات والتقارير لهذا القروب دون حذف البيانات."),
-        "joinalerts_on": ("join_notices_enabled", 1, "📥 تم تشغيل إشعارات دخول الأعضاء."),
-        "joinalerts_off": ("join_notices_enabled", 0, "🔕 تم إيقاف إشعارات دخول الأعضاء."),
         "leavealerts_on": ("leave_notices_enabled", 1, "📤 تم تشغيل إشعارات خروج الأعضاء."),
         "leavealerts_off": ("leave_notices_enabled", 0, "🔕 تم إيقاف إشعارات خروج الأعضاء."),
     }
@@ -5562,7 +5573,7 @@ async def message_filter(update, context):
         old_username = (previous[1] or "").strip().lstrip("@") if previous else current_username
         name_changed = old_name != current_name
         username_changed = old_username != current_username
-        profile_changed = bool(previous) and (name_changed or username_changed)
+        profile_changed = bool(previous) and name_changed
 
         # Persist the latest profile atomically before sending any notice.
         db.execute(
@@ -5621,13 +5632,11 @@ async def message_filter(update, context):
                     f"🔹 اسم المستخدم الجديد: {new_user_label}",
                 ])
             private_change_text = "\n".join(private_lines)
-            ext_profile_row = db.execute(
-                "SELECT is_external FROM external_group_control WHERE chat_id=?", (int(chat.id),)
-            ).fetchone()
-            if ext_profile_row and int(ext_profile_row[0] or 0) == 1:
-                await notify_external_group_owner(context, chat.id, private_change_text)
-            else:
-                await notify_owners(context, private_change_text, "membership")
+            # The snapshot is per (group, member) and is committed before sending;
+            # this yields one public notice in this group per detected profile change,
+            # plus one private notice to the bot owner and registered deputies for
+            # both internal and external groups. No cross-group broadcast is made.
+            await notify_profile_change_owner_and_deputies(context, private_change_text)
         if analytics_enabled:
             # Increment the statistical message counters only while statistics are enabled.
             db.execute(
@@ -6184,13 +6193,9 @@ async def chat_member_handler(update, context):
             if owner_global_control_enabled(chat_id, "stats") and group_feature_enabled(chat_id, "stats_enabled"):
                 db.execute("INSERT INTO weekly_membership_events(chat_id,event_type,event_at) VALUES(?,?,?)", (chat_id, "join", _riyadh_now().isoformat()))
                 db.commit()
-            if group_feature_enabled(chat_id, "join_notices_enabled") and not authorized_direct_add:
-                try:
-                    await context.bot.send_message(chat_id=chat_id, text=f"📥 انضم عضو جديد إلى القروب: {html.escape(member.full_name or 'عضو')}\n🆔 ID: {member.id}", parse_mode="HTML")
-                except Exception as exc:
-                    log.info("Join notice failed chat=%s user=%s: %s", chat_id, member.id, exc)
-            elif authorized_direct_add:
-                log.info("PUBLIC_JOIN_NOTICE_SUPPRESSED_AUTHORIZED_ADD chat_id=%s member_id=%s actor_id=%s", chat_id, member.id, actor_id)
+            # Public join notices are disabled globally. Membership statistics and
+            # private owner/deputy alerts are handled independently below.
+            log.info("PUBLIC_JOIN_NOTICE_DISABLED chat_id=%s member_id=%s", chat_id, member.id)
         elif old in ("member", "administrator", "restricted") and new in ("left", "kicked"):
             if owner_global_control_enabled(chat_id, "stats") and group_feature_enabled(chat_id, "stats_enabled"):
                 db.execute("INSERT INTO weekly_membership_events(chat_id,event_type,event_at) VALUES(?,?,?)", (chat_id, "leave", _riyadh_now().isoformat()))
@@ -6206,7 +6211,6 @@ async def chat_member_handler(update, context):
                     await context.bot.send_message(chat_id=chat_id, text=f"📤 العضو {html.escape(member.full_name or 'عضو')} {reason}.\n🆔 ID: {member.id}", parse_mode="HTML")
                 except Exception as exc:
                     log.info("Leave notice failed chat=%s user=%s: %s", chat_id, member.id, exc)
-    s = get_settings(chat_id)
     if member and old in ("member", "administrator", "restricted") and new in ("left", "kicked") and not member.is_bot:
         reason = "غادر القروب بنفسه" if new == "left" else "تم حظره/طرده من القروب"
         log_action(chat_id, member.id, "member_leave", f"{member.full_name} ({new})")
@@ -6254,20 +6258,9 @@ async def chat_member_handler(update, context):
             (int(chat_id), int(member.id), (member.full_name or "عضو")[:250], (member.username or "")[:100], now()),
         )
         db.commit()
-        # Do not depend solely on Telegram's optional NEW_CHAT_MEMBERS service message.
-        # The chat_member update is sufficient to welcome the member; the database key
-        # prevents a duplicate if the service-message handler also fires.
-        try:
-            if external_group_cap_enabled(chat_id, "welcome") and not authorized_direct_add:
-                approval_row = db.execute(
-                    "SELECT status FROM join_request_events WHERE chat_id=? AND user_id=?", (chat_id, member.id)
-                ).fetchone()
-                approved = bool(approval_row and approval_row[0] in ("approved", "joined"))
-                await _send_member_welcome_with_bot_photo(context, cm.chat, member, approved=approved)
-            elif authorized_direct_add:
-                log.info("PUBLIC_WELCOME_SUPPRESSED_AUTHORIZED_ADD chat_id=%s member_id=%s actor_id=%s", chat_id, member.id, actor_id)
-        except Exception:
-            log.exception("WELCOME_CHAT_MEMBER_HANDLER_FAILED chat_id=%s member_id=%s", chat_id, member.id)
+        # Public welcome messages are intentionally disabled globally.
+        # Membership enforcement and owner/deputy notifications remain active.
+        log.info("PUBLIC_WELCOME_DISABLED chat_id=%s member_id=%s", chat_id, member.id)
         _ext_owner_row=db.execute("SELECT is_external,added_by FROM external_group_control WHERE chat_id=?",(int(chat_id),)).fetchone()
         if _ext_owner_row and _ext_owner_row[0]:
             await notify_external_group_owner(context,chat_id,f"👋 دخول عضو\nالقروب: {cm.chat.title or chat_id}\nالعضو: {member.full_name}\nالمعرّف: {member.id}")
@@ -6280,13 +6273,8 @@ async def chat_member_handler(update, context):
         log.debug("Bot-added event handled by my_chat_member_handler chat_id=%s", chat_id)
     if member and member.is_bot and member.id == context.bot.id and new in ("left", "kicked"):
         log.debug("Bot-removal event handled by my_chat_member_handler chat_id=%s", chat_id)
-    # Welcome / entry message deletion is handled by service messages.
-    if s["entry"] and new == "member" and old in ("left", "kicked"):
-        # Telegram may not allow deleting every service message in every chat state.
-        try:
-            await context.bot.delete_message(chat_id, cm.new_chat_member.user.id)
-        except Exception:
-            pass
+    # Telegram's actual NEW_CHAT_MEMBERS service message is deleted by
+    # service_add_handler using its real message_id; never use a user_id here.
 
 async def verification_timeout(bot, chat_id, user_id):
     """إزالة العضو الذي لم يكمل التحقق خلال دقيقتين؛ تعمل فقط عند نجاح التقييد أولًا."""
@@ -13423,11 +13411,11 @@ async def _send_member_welcome_with_bot_photo(context, chat, member, approved=Fa
 
 
 async def new_members(update, context):
-    """Record new members and send welcome independently of owner notifications.
+    """Record service-message join data while keeping public welcomes disabled.
 
-    A failure to DM the owner must never prevent the group welcome from being sent.
-    If no custom welcome is configured, send a safe default so the welcome feature
-    does not appear to do nothing after selecting a group in the panel.
+    Join enforcement and private owner/deputy notifications are handled by
+    chat_member_handler; this handler only records member data and starts security
+    verification when configured.
     """
     msg = update.effective_message
     chat = update.effective_chat
@@ -13436,28 +13424,17 @@ async def new_members(update, context):
 
     try:
         register_group(chat)
-        # Only suppress welcomes when this chat is explicitly tracked as an external
-        # group and has been disabled. Ordinary registered groups may not have an
-        # external_group_control row, so a missing row must not silently disable welcomes.
-        _welcome_group_control = external_group_info(chat.id)
-        if _welcome_group_control and _welcome_group_control[0] and not _welcome_group_control[1]:
-            log.info("WELCOME_SKIPPED_EXTERNAL_GROUP_DISABLED chat_id=%s", chat.id)
-            return
+        # Register the group and load its security settings. Public welcomes are
+        # disabled globally, regardless of the per-group welcome toggle.
+        # Welcome settings no longer gate this handler: security verification must
+        # continue even when a group's welcome feature is disabled.
         settings = get_settings(chat.id)
     except Exception:
         log.exception("WELCOME_SETUP_FAILED chat_id=%s", getattr(chat, "id", None))
         settings = {"entry": 0, "verify_new_members": 0}
 
-    try:
-        welcome_row = db.execute(
-            "SELECT message FROM welcome_messages WHERE chat_id=?", (chat.id,)
-        ).fetchone()
-        configured_welcome = welcome_row[0].strip() if welcome_row and welcome_row[0] else ""
-        if not external_group_cap_enabled(chat.id, "welcome"):
-            configured_welcome = ""
-    except Exception:
-        log.exception("WELCOME_CONFIG_READ_FAILED chat_id=%s", chat.id)
-        configured_welcome = ""
+    # Custom welcome text is intentionally not loaded or sent: public welcomes
+    # are disabled globally. This does not disable the security verification flow.
 
     group_title = chat.title or "القروب"
     _adding_actor = getattr(msg, "from_user", None)
@@ -13477,13 +13454,17 @@ async def new_members(update, context):
         if _member_reentry and _member_reentry[0] == "pending" and not _owner_deputy_direct_add:
             log.info("NEW_MEMBER_PENDING_REENTRY_WELCOME_SKIPPED chat_id=%s member_id=%s", chat.id, member.id)
             continue
-        if not _owner_deputy_direct_add:
+        _external_scope = db.execute(
+            "SELECT is_external FROM external_group_control WHERE chat_id=?", (int(chat.id),)
+        ).fetchone()
+        _is_external_group = bool(_external_scope and int(_external_scope[0] or 0) == 1)
+        if not _owner_deputy_direct_add and not _is_external_group:
             approval_row = db.execute("SELECT status FROM join_request_events WHERE chat_id=? AND user_id=?", (chat.id, member.id)).fetchone()
             if not approval_row or approval_row[0] not in ("approved", "joined"):
-                # This handler only controls welcome/verification side effects. The
-                # authoritative membership enforcement is handled once in
-                # chat_member_handler, avoiding a second actor check based on Message.from_user.
-                log.info("NEW_MEMBER_APPROVAL_WELCOME_SKIPPED chat_id=%s member_id=%s actor_id=%s", chat.id, member.id, int(getattr(_adding_actor, "id", 0) or 0))
+                # Internal groups require a recorded approval. External groups permit
+                # direct invite-link joins; chat_member_handler remains authoritative
+                # for enforcing internal approval, re-entry restrictions, and bans.
+                log.info("NEW_MEMBER_APPROVAL_CHECK_SKIPPED chat_id=%s member_id=%s actor_id=%s", chat.id, member.id, int(getattr(_adding_actor, "id", 0) or 0))
                 continue
         if global_ban_applies(member.id, chat.id):
             # Global bans are absolute, including when the owner/deputy attempts an
@@ -13507,26 +13488,12 @@ async def new_members(update, context):
         except Exception:
             log.exception("MEMBER_ACTIVITY_SAVE_FAILED chat_id=%s member_id=%s", chat.id, member.id)
 
-        # Keep the existing per-group welcome toggle; use the bot profile photo and separate templates.
-        if external_group_cap_enabled(chat.id, "welcome") and not _owner_deputy_direct_add:
-            approval_row = db.execute(
-                "SELECT status FROM join_request_events WHERE chat_id=? AND user_id=?", (chat.id, member.id)
-            ).fetchone()
-            approved = bool(approval_row and approval_row[0] in ("approved", "joined"))
-            await _send_member_welcome_with_bot_photo(context, chat, member, approved=approved)
-        elif _owner_deputy_direct_add:
-            log.info("PUBLIC_WELCOME_SUPPRESSED_AUTHORIZED_ADD_SERVICE chat_id=%s member_id=%s actor_id=%s", chat.id, member.id, int(getattr(_adding_actor, "id", 0) or 0))
-        else:
-            log.info("WELCOME_DISABLED chat_id=%s member_id=%s", chat.id, member.id)
+        # Public welcome messages are disabled for every group; do not send
+        # text, photo, or configured custom welcome content to the group.
+        log.info("PUBLIC_WELCOME_DISABLED_SERVICE chat_id=%s member_id=%s", chat.id, member.id)
 
-        try:
-            await notify_owners(
-                context,
-                f"👋 دخول عضو جديد\nالمجموعة: {group_title}\nالعضو: {display_name}\nالمعرّف: {member.id}",
-                "membership"
-            )
-        except Exception:
-            log.exception("NEW_MEMBER_OWNER_ALERT_FAILED chat_id=%s member_id=%s", chat.id, member.id)
+        # Private join alerts are sent once by chat_member_handler, which receives
+        # Telegram's authoritative membership transition. Avoid duplicate alerts here.
 
         # The primary owner and registered deputies have an unrestricted direct-add
         # privilege in every group. Do not put their manually-added members into the
@@ -13556,7 +13523,7 @@ async def new_members(update, context):
                 db.commit()
                 await context.bot.send_message(
                     chat_id=chat.id,
-                    text=f"👤 أهلًا {display_name}! أكمل التحقق خلال دقيقتين للمشاركة في القروب.",
+                    text="🔒 يلزم إكمال التحقق للمتابعة.",
                     reply_markup=InlineKeyboardMarkup([[
                         InlineKeyboardButton("✅ أنا إنسان — تحقق", callback_data=f"verify_member:{chat.id}:{member.id}")
                     ]])
@@ -13579,35 +13546,25 @@ async def new_members(update, context):
                 except Exception:
                     log.exception("VERIFY_FAILURE_OWNER_ALERT_FAILED chat_id=%s", chat.id)
 
-    if settings.get("entry", 0):
-        try:
-            await msg.delete()
-        except Exception as exc:
-            log.info("ENTRY_SERVICE_DELETE_FAILED chat_id=%s error=%r", chat.id, exc)
+    # The service_add_handler above is the sole handler responsible for deleting
+    # Telegram's new-member service message, avoiding duplicate delete requests.
 
 async def service_add_handler(update, context):
+    """Delete Telegram's public new-member service message in every group.
+
+    This only hides the visible service notice. It does not affect membership
+    updates, join approval, verification, protection, or private owner alerts.
+    """
     msg = update.message
     chat = update.effective_chat
     if not msg or not chat or not msg.new_chat_members:
         return
-    s = get_settings(chat.id)
-    # Hide Telegram's native "X added Y" service notice only when the actor is
-    # positively identified as the primary owner, deputy, or delegated owner.
-    # Self-joins and invite-link / approved-request entries retain normal notices.
-    actor = getattr(msg, "from_user", None)
-    human_members = [member for member in msg.new_chat_members if not getattr(member, "is_bot", False)]
-    authorized_manual_batch = bool(human_members) and all(
-        is_authorized_manual_add(chat.id, member, actor) for member in human_members
-    )
-    if s.get("add_lock") or authorized_manual_batch:
-        try:
-            await msg.delete()
-            if authorized_manual_batch:
-                log.info("PUBLIC_NATIVE_ADD_SERVICE_SUPPRESSED chat_id=%s actor_id=%s members=%s",
-                         chat.id, getattr(actor, "id", 0), len(human_members))
-        except Exception as exc:
-            log.info("ADD_SERVICE_DELETE_FAILED chat_id=%s authorized_manual=%s error=%r",
-                     chat.id, int(authorized_manual_batch), exc)
+    try:
+        await msg.delete()
+        log.info("PUBLIC_ADD_SERVICE_SUPPRESSED chat_id=%s members=%s",
+                 chat.id, len(msg.new_chat_members))
+    except Exception as exc:
+        log.info("ADD_SERVICE_DELETE_FAILED chat_id=%s error=%r", chat.id, exc)
 
 async def broadcast_draft_message(update, context):
     msg = update.effective_message
@@ -14687,7 +14644,7 @@ async def _callback_impl(update, context):
     if data == "group_controls":
         if not (is_owner(uid) or is_deputy_owner(uid)):
             await safe_callback_answer(q, "إعدادات القروبات متاحة للمالك الأساسي ونائب المالك.", show_alert=True); return
-        await q.edit_message_text("⚙️ تحكم الإحصائيات وإشعارات الدخول والخروج\nاختر القروب لتعديل إعداداته بشكل مستقل.", reply_markup=group_controls_list_markup())
+        await q.edit_message_text("⚙️ تحكم الإحصائيات وإشعارات الخروج\nإشعارات الدخول العامة متوقفة على مستوى البوت. اختر القروب لتعديل إعداداته المتاحة.", reply_markup=group_controls_list_markup())
         return
 
     if data.startswith("gctrl_group:"):
@@ -14698,14 +14655,14 @@ async def _callback_impl(update, context):
         row = db.execute("SELECT 1 FROM watched_groups WHERE chat_id=?", (chat_id,)).fetchone()
         if not row: await safe_callback_answer(q, "القروب غير مسجل.", show_alert=True); return
         title = db.execute("SELECT title FROM watched_groups WHERE chat_id=?", (chat_id,)).fetchone()[0]
-        await q.edit_message_text(f"⚙️ إعدادات القروب: {title or chat_id}\n\nالأزرار تعرض الحالة الحالية. اختر أي إعداد لتشغيله أو إيقافه.", reply_markup=group_controls_markup(chat_id)); return
+        await q.edit_message_text(f"⚙️ إعدادات القروب: {title or chat_id}\n\nإشعارات الدخول العامة متوقفة مركزيًا. الأزرار تعرض حالة الإعدادات المتاحة.", reply_markup=group_controls_markup(chat_id)); return
 
     if data.startswith("gctrl_toggle:"):
         if not (is_owner(uid) or is_deputy_owner(uid)):
             await safe_callback_answer(q, "هذه الإعدادات متاحة للمالك الأساسي ونائب المالك.", show_alert=True); return
         try: _, chat_raw, feature = data.split(":", 2); chat_id = int(chat_raw)
         except ValueError: await safe_callback_answer(q, "بيانات غير صحيحة.", show_alert=True); return
-        allowed_features = {"stats_enabled", "join_notices_enabled", "leave_notices_enabled"}
+        allowed_features = {"stats_enabled", "leave_notices_enabled"}
         if feature not in allowed_features or not db.execute("SELECT 1 FROM watched_groups WHERE chat_id=?", (chat_id,)).fetchone():
             await safe_callback_answer(q, "الإعداد غير صالح.", show_alert=True); return
         if not is_owner(uid):
