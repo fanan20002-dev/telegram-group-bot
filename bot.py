@@ -2040,7 +2040,7 @@ STAFF_CAPABILITY_LABELS = {
     "reentry": "🚫 مراجعة المطرودين وطلبات العودة",
     "join_approval": "✅ الموافقة على انضمام الأعضاء",
     "external_groups": "🌐 إدارة القروبات الخارجية",
-    "membership_notifications": "🔔 استقبال إشعارات القروبات الخارجية",
+    "membership_notifications": "🔔 استقبال إشعارات العضوية والطرد والحظر لجميع القروبات",
     "external_monitor": "👁️ الاطلاع على مركز مراقبة القروبات الخارجية (قراءة فقط)",
     "manage_staff": "👥 إدارة الطاقم وتوزيع الصلاحيات",
 }
@@ -3350,6 +3350,16 @@ async def process_private_workflows(update, context):
                         log.info("Target lookup inconclusive chat=%s user=%s: %s", cid, target_id, lookup_exc)
                 await context.bot.ban_chat_member(chat_id=cid, user_id=target_id)
                 log_action(cid, user.id, "global_ban", f"target={target_id}; scope={scope}")
+                _mass_group_row = db.execute("SELECT title FROM external_group_control WHERE chat_id=?", (cid,)).fetchone()
+                if not _mass_group_row or not _mass_group_row[0]:
+                    _mass_group_row = db.execute("SELECT title FROM watched_groups WHERE chat_id=?", (cid,)).fetchone()
+                try:
+                    await notify_moderation_action(
+                        context, cid, _mass_group_row[0] if _mass_group_row else str(cid),
+                        target_id, target_name, user.id, user.full_name, "ban"
+                    )
+                except Exception as _notice_exc:
+                    log.warning("Mass-ban notification failed chat=%s target=%s actor=%s: %s", cid, target_id, user.id, _notice_exc)
                 db.execute("INSERT OR REPLACE INTO global_ban_attempts(user_id,chat_id,status,error,attempted_at) VALUES(?,?,'success','',?)", (target_id,cid,now()))
                 db.commit()
                 success += 1
@@ -3360,7 +3370,7 @@ async def process_private_workflows(update, context):
                 db.execute("INSERT OR REPLACE INTO global_ban_attempts(user_id,chat_id,status,error,attempted_at) VALUES(?,?, 'failed', ?, ?)", (target_id,cid,reason,now()))
                 db.commit()
                 log.warning("Global ban failed chat=%s target=%s: %s", cid, target_id, exc)
-        
+
         context.user_data.pop("mass_ban_state", None)
         status_title = "اكتمل الحظر في جميع القروبات" if failed == 0 else ("تم الحظر جزئيًا" if success else "تعذر تنفيذ الحظر الفعلي")
         detail_text = "\n".join(failure_details[:10])
@@ -4065,7 +4075,7 @@ async def revokecap(update, context):
     if capability not in STAFF_CAPABILITY_LABELS:
         await update.effective_message.reply_text("الصلاحية غير معروفة. استخدم أحد مفاتيح الصلاحيات المعروضة في لوحة توزيع الصلاحيات."); return
     if capability == "membership_notifications" and not is_deputy_owner(target):
-        await update.effective_message.reply_text("صلاحية إشعارات القروبات الخارجية مخصصة لنائب مالك البوت فقط."); return
+        await update.effective_message.reply_text("صلاحية إشعارات العضوية والطرد والحظر لجميع القروبات مخصصة لنائب مالك البوت فقط."); return
     if capability == "external_monitor" and not is_deputy_owner(target):
         await update.effective_message.reply_text("صلاحية الاطلاع على مركز مراقبة القروبات الخارجية مخصصة لنائب المالك فقط."); return
     if is_delegated_owner(target) and capability not in {"message_lock", "membership_notifications"}:
@@ -4191,7 +4201,7 @@ async def managers(update, context):
     await update.effective_message.reply_text(text)
 
 def membership_notification_recipients():
-    """مالك البوت دائمًا؛ النائب أو المفوض لا تصله إشعارات العضوية إلا بتفويض صريح."""
+    """مالك البوت دائمًا؛ نواب المالك يتلقون إشعارات العضوية عند منحهم الصلاحية صراحةً."""
     recipients = {int(OWNER_ID)} if OWNER_ID else set()
     candidates = {int(r[0]) for r in db.execute("SELECT user_id FROM deputy_owners").fetchall()}
     recipients.update(uid for uid in candidates if can_use_capability(uid, "membership_notifications", 0))
@@ -4231,12 +4241,52 @@ async def notify_owners(context, text, event="general"):
 
 
 async def notify_owner_and_deputies(context, text, reply_markup=None):
-    """إشعارات الدخول وطلبات الانضمام للمالك والنائب والمفوض المفوض بالإشعارات فقط."""
-    for recipient in membership_notification_recipients():
+    """إرسال إشعارات العضوية للمالك الأساسي والنواب المفوضين بهذه الصلاحية فقط."""
+    for recipient in sorted(membership_notification_recipients()):
         try:
             await context.bot.send_message(chat_id=recipient, text=text, reply_markup=reply_markup)
         except Exception as exc:
             log.info("تعذر إرسال إشعار العضوية إلى %s: %s", recipient, exc)
+
+
+def format_moderation_timestamp(value=None):
+    """Format moderation event time in Saudi Arabia local time."""
+    value = value if isinstance(value, datetime) else _riyadh_now()
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(ZoneInfo("Asia/Riyadh")).strftime("%Y-%m-%d %I:%M:%S %p")
+
+
+async def resolve_moderation_member_name(bot, chat_id, member_id, fallback=None):
+    """Resolve a target display name when an admin supplied only a numeric Telegram ID."""
+    if fallback:
+        return str(fallback)
+    try:
+        member = await bot.get_chat_member(chat_id=int(chat_id), user_id=int(member_id))
+        user = getattr(member, "user", None)
+        if user:
+            return getattr(user, "full_name", None) or getattr(user, "username", None) or fallback
+    except Exception as exc:
+        log.debug("Could not resolve moderation target name chat=%s user=%s: %s", chat_id, member_id, exc)
+    return fallback
+
+
+async def notify_moderation_action(context, chat_id, group_title, member_id,
+                                   member_name, actor_id, actor_name, action):
+    """إشعار المالك والنواب المخولين عن الحظر/الطرد، داخليًا وخارجيًا."""
+    labels = {"ban": "حظر العضو", "kick": "طرد العضو", "remove": "إزالة العضو (طرد/حظر)"}
+    action_label = labels.get(str(action), "إجراء إشرافي")
+    timestamp = format_moderation_timestamp()
+    notice = (
+        f"🚨 إشعار إشرافي: {action_label}\n\n"
+        f"👥 اسم القروب: {group_title or chat_id}\n"
+        f"🆔 معرّف القروب: {chat_id}\n"
+        f"👤 العضو: {member_name or ('المستخدم ' + str(member_id))}\n"
+        f"🆔 معرّف العضو: {member_id}\n"
+        f"🛡️ نفّذ الإجراء: {actor_name or 'غير معروف'} (ID: {actor_id or 'غير معروف'})\n"
+        f"🕒 وقت الإجراء: {timestamp} بتوقيت السعودية"
+    )
+    await notify_owner_and_deputies(context, notice)
 
 
 async def notify_profile_change_owner_and_deputies(context, text):
@@ -4470,18 +4520,19 @@ async def ban(update, context):
         await update.message.reply_text("استخدم الأمر بالرد على رسالة العضو أو /ban رقم_المستخدم")
         return
     uid = target.id if hasattr(target, "id") else target
+    target_name = await resolve_moderation_member_name(
+        context.bot, update.effective_chat.id, uid, getattr(target, "full_name", None)
+    )
     try:
         await context.bot.ban_chat_member(update.effective_chat.id, uid)
         log_action(update.effective_chat.id, update.effective_user.id, "ban", str(uid))
         await update.message.reply_text("✅ تم حظر العضو.")
         try:
-            await notify_owner_and_deputies(context, (
-                "🚫 إشعار تنفيذ حظر عضو\n"
-                f"القروب: {update.effective_chat.title or update.effective_chat.id}\n"
-                f"العضو: {getattr(target, 'full_name', str(uid))}\n"
-                f"معرّف العضو: {uid}\n"
-                f"نفّذ الإجراء: {update.effective_user.full_name} (ID: {update.effective_user.id})"
-            ))
+            await notify_moderation_action(
+                context, update.effective_chat.id, update.effective_chat.title,
+                uid, target_name, update.effective_user.id,
+                update.effective_user.full_name, "ban"
+            )
         except Exception as notify_exc:
             log.warning("Ban notification failed chat=%s target=%s actor=%s: %s", update.effective_chat.id, uid, update.effective_user.id, notify_exc)
     except Exception as e:
@@ -4508,20 +4559,20 @@ async def kick(update, context):
         await update.message.reply_text("استخدم /kick بالرد على رسالة العضو.")
         return
     uid = target.id if hasattr(target, "id") else target
+    target_name = await resolve_moderation_member_name(
+        context.bot, update.effective_chat.id, uid, getattr(target, "full_name", None)
+    )
     try:
         await context.bot.ban_chat_member(update.effective_chat.id, uid)
         await context.bot.unban_chat_member(update.effective_chat.id, uid, only_if_banned=True)
         log_action(update.effective_chat.id, update.effective_user.id, "kick", str(uid))
         await update.message.reply_text("✅ تم طرد العضو.")
-        kick_notice = (
-            "👢 إشعار تنفيذ طرد عضو\n"
-            f"القروب: {update.effective_chat.title or update.effective_chat.id}\n"
-            f"العضو: {getattr(target, 'full_name', str(uid))}\n"
-            f"معرّف العضو: {uid}\n"
-            f"نفّذ الإجراء: {update.effective_user.full_name} (ID: {update.effective_user.id})"
-        )
         try:
-            await notify_owner_and_deputies(context, kick_notice)
+            await notify_moderation_action(
+                context, update.effective_chat.id, update.effective_chat.title,
+                uid, target_name, update.effective_user.id,
+                update.effective_user.full_name, "kick"
+            )
         except Exception as notify_exc:
             log.warning("Kick notification failed chat=%s target=%s actor=%s: %s", update.effective_chat.id, uid, update.effective_user.id, notify_exc)
     except Exception as e:
@@ -5835,7 +5886,9 @@ async def edited_filter(update, context):
             except Exception:
                 pass
 
-async def notify_reentry_restriction(context, chat, member, reason, notify=True):
+async def notify_reentry_restriction(context, chat, member, reason, notify=True,
+                                     moderator_name=None, moderator_id=None,
+                                     action_label=None, action_at=None):
     """Keep a departed/kicked member banned until a primary/delegated owner approves."""
     chat_id = chat.id
     username = member.username or ""
@@ -5857,21 +5910,27 @@ async def notify_reentry_restriction(context, chat, member, reason, notify=True)
         [InlineKeyboardButton(f"⚠️ تسجيل إنذار ({warning_count}/3)", callback_data=f"reentry_warn:{chat_id}:{member.id}")]
     ])
     text = (
-        "🚨 تنبيه أمني: تم منع عضو من العودة حتى موافقة المالك أو المالك المفوّض.\n\n"
+        "🚨 تنبيه أمني: تم منع عضو من العودة حتى مراجعة طلبه.\n\n"
         f"👥 القروب: {chat.title or chat_id}\n"
         f"👤 الاسم الحالي: {display_name}\n"
         f"🔎 اسم المستخدم: @{username if username else 'غير متوفر'}\n"
         f"🆔 المعرّف الثابت: {member.id}\n"
         f"📌 السبب: {reason}\n"
-        "ℹ️ يتم التعرف على العضو بواسطة المعرّف الثابت، حتى لو غيّر اسمه أو اسم المستخدم."
     )
-    recipients = {int(OWNER_ID)} if OWNER_ID else set()
-    recipients.update(int(r[0]) for r in db.execute("SELECT user_id FROM deputy_owners").fetchall())
+    if action_label:
+        text += (
+            f"\n⚖️ الإجراء: {action_label}\n"
+            f"🛡️ نفّذ الإجراء: {moderator_name or 'غير معروف'} (ID: {moderator_id or 'غير معروف'})\n"
+            f"🕒 وقت الإجراء: {action_at or format_moderation_timestamp()} بتوقيت السعودية\n"
+        )
+    text += "ℹ️ يتم التعرف على العضو بواسطة المعرّف الثابت، حتى لو غيّر اسمه أو اسم المستخدم."
+    # The primary owner always receives the alert; deputies need the explicit membership_notifications grant.
+    recipients = membership_notification_recipients()
     _reentry_candidates = {r[0] for r in db.execute("SELECT DISTINCT user_id FROM staff_capabilities WHERE capability='reentry'").fetchall()}
     recipients.update(candidate for candidate in _reentry_candidates if can_use_capability(candidate, "reentry", chat_id))
     if notify:
         for recipient in recipients:
-            # Kicked-member security alerts are mandatory for the primary owner and deputies.
+            # The owner is always included; deputies require the explicit membership-notification grant.
             # Explicitly authorized re-entry reviewers may still mute their own notifications.
             if recipient != OWNER_ID and not is_deputy_owner(recipient):
                 pref = db.execute("SELECT enabled FROM notification_preferences WHERE user_id=? AND event='membership'", (recipient,)).fetchone()
@@ -6236,11 +6295,20 @@ async def chat_member_handler(update, context):
             bot_performed_removal = bool(membership_actor and int(getattr(membership_actor, "id", 0) or 0) == int(context.bot.id))
             if not approval_enforcement:
                 try:
-                    _ext_removed = db.execute("SELECT is_external FROM external_group_control WHERE chat_id=?", (int(chat_id),)).fetchone()
-                    if _ext_removed and int(_ext_removed[0] or 0) == 1:
-                        _kick_notice=(f"🚫 تم طرد/حظر عضو من القروب الخارجي\nالقروب: {cm.chat.title or chat_id} (ID: {chat_id})\nالعضو: {member.full_name or 'عضو'} (ID: {member.id})\nالمنفذ: {getattr(membership_actor, 'full_name', 'غير معروف') if membership_actor else 'غير معروف'} (ID: {getattr(membership_actor, 'id', 0) if membership_actor else 0})")
-                        await notify_external_group_owner(context, chat_id, _kick_notice)
-                    await notify_reentry_restriction(context, cm.chat, member, reason, notify=not (bool(recent_command_kick) or bot_performed_removal))
+                    # Bot-issued actions are reported by their command/panel workflow below;
+                    # Telegram-admin removals are reported here for BOTH internal and external groups.
+                    command_reported = bool(recent_command_kick)
+                    bot_issued = bool(bot_performed_removal)
+                    moderator_name = getattr(membership_actor, "full_name", None) if membership_actor else None
+                    moderator_id = int(getattr(membership_actor, "id", 0) or 0) if membership_actor else 0
+                    should_notify = not (command_reported or bot_issued)
+                    await notify_reentry_restriction(
+                        context, cm.chat, member, reason, notify=should_notify,
+                        moderator_name=moderator_name if should_notify else None,
+                        moderator_id=moderator_id if should_notify else None,
+                        action_label="طرد/حظر بواسطة مشرف" if should_notify else None,
+                        action_at=format_moderation_timestamp(getattr(cm, "date", None)) if should_notify else None,
+                    )
                 except Exception as exc:
                     log.warning("Could not record an existing kick/ban for %s in %s: %s", member.id, chat_id, exc)
     elif member and old in ("left", "kicked") and new in ("member", "administrator", "restricted") and not member.is_bot:
@@ -13807,6 +13875,9 @@ async def broadcast_draft_message(update, context):
             await msg.reply_text("⛔ لا تملك الصلاحية المطلوبة لهذا الإجراء في هذا القروب.")
             return
         try:
+            target_display_name = None
+            if action in {"ban", "kick"}:
+                target_display_name = await resolve_moderation_member_name(context.bot, chat_id, target_id)
             if action == "ban":
                 await context.bot.ban_chat_member(chat_id, target_id)
             elif action == "unban":
@@ -13826,6 +13897,17 @@ async def broadcast_draft_message(update, context):
                 await context.bot.pin_chat_message(chat_id, target_id)
             labels = {"ban":"حظر العضو", "unban":"فك حظر العضو", "kick":"طرد العضو", "mute":"كتم العضو", "unmute":"إلغاء كتم العضو", "delete":"حذف الرسالة", "pin":"تثبيت الرسالة"}
             log_action(chat_id, user.id, action, str(target_id))
+            if action in {"ban", "kick"}:
+                group_row = db.execute("SELECT title FROM external_group_control WHERE chat_id=?", (chat_id,)).fetchone()
+                if not group_row or not group_row[0]:
+                    group_row = db.execute("SELECT title FROM watched_groups WHERE chat_id=?", (chat_id,)).fetchone()
+                try:
+                    await notify_moderation_action(
+                        context, chat_id, group_row[0] if group_row else str(chat_id),
+                        target_id, target_display_name, user.id, user.full_name, action
+                    )
+                except Exception as _notice_exc:
+                    log.warning("Private moderation notification failed chat=%s target=%s actor=%s: %s", chat_id, target_id, user.id, _notice_exc)
             await msg.reply_text(f"✅ تم تنفيذ: {labels.get(action, action)}\nالقروب: {chat_id}\nالرقم: {target_id}")
         except Exception as exc:
             log.warning("Private group action %s failed in %s for %s: %s", action, chat_id, target_id, exc)
@@ -15173,7 +15255,7 @@ async def _callback_impl(update, context):
         try: target_uid = int(data.split(":",1)[1])
         except ValueError: await safe_callback_answer(q, "معرّف المستخدم غير صحيح.", show_alert=True); return
         if target_uid <= 0 or target_uid == OWNER_ID: await safe_callback_answer(q, "لا يمكن تعديل حساب المالك الأساسي.", show_alert=True); return
-        await q.edit_message_text(f"🛡️ توزيع الصلاحيات والقروبات\nالمستخدم: {user_display_name(target_uid)}\nID: {target_uid}\n\nاختر الرتبة والصلاحيات. المنح والسحب يسجلان في سجل الإدارة.\nصلاحية مركز مراقبة القروبات الخارجية تمنح للنائب للاطلاع فقط، وصلاحية إشعارات العضوية للمفوض مستقلة.\nملاحظة: صفة المالك المفوّض تمنح صلاحيات تشغيلية واسعة على القروبات المسجلة؛ لتقييد المستخدم بقروبات محددة، استخدم رتبة مدير/مشرف وصلاحيات القروبات المحددة.", reply_markup=unified_permissions_markup(target_uid)); return
+        await q.edit_message_text(f"🛡️ توزيع الصلاحيات والقروبات\nالمستخدم: {user_display_name(target_uid)}\nID: {target_uid}\n\nاختر الرتبة والصلاحيات. المنح والسحب يسجلان في سجل الإدارة.\nصلاحية مركز مراقبة القروبات الخارجية تمنح للنائب للاطلاع فقط، وصلاحية إشعارات العضوية والطرد والحظر تُمنح للنائب صراحةً.\nملاحظة: صفة المالك المفوّض تمنح صلاحيات تشغيلية واسعة على القروبات المسجلة؛ لتقييد المستخدم بقروبات محددة، استخدم رتبة مدير/مشرف وصلاحيات القروبات المحددة.", reply_markup=unified_permissions_markup(target_uid)); return
     if data.startswith("unifiedrole:"):
         if not is_owner(uid): await safe_callback_answer(q, "منح الرتب العامة للمالك الأساسي فقط.", show_alert=True); return
         try: _, raw_target, role = data.split(":",2); target_uid=int(raw_target)
@@ -16038,7 +16120,7 @@ async def _callback_impl(update, context):
                 log.debug("Global unban failed chat=%s target=%s: %s", cid, target_id, exc)
         await q.edit_message_text(f"✅ تم تعطيل الحظر المسجل للعضو {target_id}.\nنجح فك الحظر في {unbanned} قروب، وتعذر في {failed}.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ المحظورون", callback_data="massban_list")]])); return
 
-    
+
     if data == "staff_permissions":
         if not can_manage_staff_permissions(uid):
             await safe_callback_answer(q, "إدارة الطاقم للمالك الأساسي أو لمن مُنح صلاحيتها فقط.", show_alert=True); return
@@ -16088,7 +16170,7 @@ async def _callback_impl(update, context):
         if cap == "external_monitor" and not is_deputy_owner(target_uid):
             await safe_callback_answer(q, "صلاحية مركز المراقبة تُمنح لنائب المالك فقط.", show_alert=True); return
         if cap == "membership_notifications" and not is_deputy_owner(target_uid):
-            await safe_callback_answer(q, "صلاحية إشعارات القروبات الخارجية مخصصة لنائب مالك البوت فقط.", show_alert=True); return
+            await safe_callback_answer(q, "صلاحية إشعارات العضوية والطرد والحظر لجميع القروبات مخصصة لنائب مالك البوت فقط.", show_alert=True); return
         exists = db.execute("SELECT 1 FROM staff_capabilities WHERE user_id=? AND capability=? AND chat_id=0", (target_uid, cap)).fetchone()
         if exists:
             db.execute("DELETE FROM staff_capabilities WHERE user_id=? AND capability=? AND chat_id=0", (target_uid, cap))
@@ -19283,7 +19365,7 @@ def main():
         "grantpublish": grantpublish, "revokepublish": revokepublish,
         "grantcap": grantcap, "revokecap": revokecap, "aistatus": aistatus_cmd,
         "addchannel": addchannel_cmd, "delchannel": delchannel_cmd, "channels": channels_cmd,
-        "publishchannels": publish_channels_cmd, 
+        "publishchannels": publish_channels_cmd,
         "addprotect": addprotect, "delprotect": delprotect, "permissions": permissions_cmd,
         "addmanager": addmanager, "delmanager": delmanager, "managers": managers,
         "id": id_cmd, "idgroup": idgroup, "monitor": monitor_cmd, "badges": badges_cmd, "badge_remove": badge_remove_cmd,
