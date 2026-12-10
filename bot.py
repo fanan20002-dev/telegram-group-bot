@@ -1504,6 +1504,16 @@ async def require_group_permission(update, permission, message=None):
         cap = "protection" if permission == "protection" else ("tag" if permission == "tag" else "members")
         external_group_permission = external_group_cap_enabled(chat_id, cap) and await is_telegram_group_admin(update.get_bot(), uid, chat_id)
     if ext and ext[0] and external_group_active(chat_id):
+        if permission == "protection":
+            command_text = normalized_arabic_text((update.effective_message.text or "").strip().lower())
+            media_aliases = {normalized_arabic_text(alias) for alias, (field, _value) in ARABIC_ALIASES.items()
+                             if field in {"links", "photos", "videos"}}
+            if command_text in media_aliases and any(
+                    external_owner_can(uid, chat_id, cap)
+                    for cap in ("settings", "protection", "media_links")):
+                return True
+            if external_owner_can(uid, chat_id, "settings"):
+                return True
         external_cap = {
             "protection": "protection",
             "tag": "tag",
@@ -1522,7 +1532,9 @@ async def require_group_permission(update, permission, message=None):
         }.get(permission, permission)
         if external_owner_can(uid, chat_id, external_cap):
             return True
-    elif has_group_permission(chat_id, uid, permission):
+    elif (has_group_permission(chat_id, uid, permission)
+          or (permission == "protection" and any(can_use_capability(uid, cap, chat_id)
+                                                   for cap in ("settings", "media_links")))):
         return True
     await update.effective_message.reply_text(message or "⛔ لا تملك الصلاحية المطلوبة في هذا القروب.")
     return False
@@ -1556,7 +1568,11 @@ async def require_admin(update):
             return False
         if command_name in member_commands:
             external_ok = external_owner_can(uid, chat_id, "members")
-        elif command_name in protection_commands or arabic_lock_text in arabic_lock_aliases:
+        elif arabic_lock_text in arabic_lock_aliases:
+            # In-group media controls may be granted independently to external-group staff.
+            external_ok = any(external_owner_can(uid, chat_id, cap)
+                              for cap in ("protection", "settings", "media_links"))
+        elif command_name in protection_commands:
             external_ok = external_owner_can(uid, chat_id, "protection")
         else:
             external_ok = any(external_owner_can(uid, chat_id, cap) for cap in
@@ -2027,6 +2043,7 @@ STAFF_CAPABILITY_LABELS = {
     "tag": "📣 التاق الجماعي",
     "publish": "📢 النشر والإعلانات",
     "protection": "🛡️ أوامر الحماية",
+    "media_links": "🔗 السماح بنشر الروابط والصور والفيديو",
     "members": "👥 إدارة الأعضاء",
     "welcome": "👋 الترحيب والمنشن",
     "stats": "📊 الإحصائيات والتقارير",
@@ -2144,6 +2161,7 @@ def staff_group_capabilities_markup(target_uid, chat_id):
 EXTERNAL_CAPABILITY_LABELS = {
     "tag": "📣 التاق الجماعي",
     "protection": "🛡️ الحماية العادية",
+    "media_links": "🔗 صلاحية نشر الروابط والصور والفيديو",
     "members": "👥 إدارة الأعضاء والرتب المحلية",
     "settings": "⚙️ إعدادات القروب",
     "welcome": "👋 الترحيب",
@@ -4693,6 +4711,11 @@ LOCK_MAP = {
 }
 
 ARABIC_ALIASES = {
+    # Direct in-group controls requested by the owner. Each media type is independent.
+    "قفل الروابط": ("links", 1), "فتح الروابط": ("links", 0),
+    "قفل الصور": ("photos", 1), "فتح الصور": ("photos", 0),
+    "قفل الفيديو": ("videos", 1), "فتح الفيديو": ("videos", 0),
+    # Backward-compatible aliases retained for existing users.
     "منع الروابط": ("links", 1), "السماح بالروابط": ("links", 0),
     "منع الصور": ("photos", 1), "السماح بالصور": ("photos", 0),
     "منع الفيديو": ("videos", 1), "السماح بالفيديو": ("videos", 0),
@@ -4719,8 +4742,18 @@ async def set_lock(update, context, field=None, value=None):
     uid = update.effective_user.id if update.effective_user else 0
     _ext_info = external_group_info(update.effective_chat.id)
     _external_local_admin = bool(_ext_info and _ext_info[0] and external_group_cap_enabled(update.effective_chat.id, "protection") and await is_telegram_group_admin(context.bot, uid, update.effective_chat.id))
-    if field == "links" and int(value) == 0 and not (is_owner(uid) or (is_delegated_owner(uid) and can_use_capability(uid, "protection", update.effective_chat.id)) or _external_local_admin):
-        await update.effective_message.reply_text("⛔ فتح الروابط للأعضاء يتطلب صلاحية المالك أو مشرف القروب الخارجي المخوّل."); return
+    if field in {"links", "photos", "videos"} and int(value) == 0 and not (
+            is_owner(uid) or is_deputy_owner(uid) or is_delegated_owner(uid)
+            or is_general_manager(uid) or is_protection_manager(uid)
+            or can_use_capability(uid, "settings", update.effective_chat.id)
+            or can_use_capability(uid, "protection", update.effective_chat.id)
+            or can_use_capability(uid, "media_links", update.effective_chat.id)
+            or external_owner_can(uid, update.effective_chat.id, "settings")
+            or external_owner_can(uid, update.effective_chat.id, "protection")
+            or external_owner_can(uid, update.effective_chat.id, "media_links")
+            or _external_local_admin):
+        label = {"links": "الروابط", "photos": "الصور", "videos": "الفيديو"}[field]
+        await update.effective_message.reply_text(f"⛔ فتح {label} يتطلب صلاحية إعدادات الحماية أو صلاحية نشر الروابط والوسائط."); return
     set_setting(update.effective_chat.id, field, value)
     state = "🔒 تم المنع." if value else "🔓 تم السماح."
     await update.effective_message.reply_text(state)
@@ -4730,7 +4763,11 @@ async def locks(update, context):
     uid = update.effective_user.id if update.effective_user else 0
     chat_id = update.effective_chat.id if update.effective_chat else 0
     external_admin = bool(external_group_info(chat_id) and external_group_info(chat_id)[0]) and external_group_active(chat_id) and external_group_cap_enabled(chat_id, "protection") and await is_telegram_group_admin(context.bot, uid, chat_id)
-    if not (can_manage_security(uid) or is_delegated_owner(uid) or external_admin):
+    if not (can_manage_security(uid) or is_delegated_owner(uid) or external_admin
+            or can_use_capability(uid, "settings", chat_id)
+            or can_use_capability(uid, "media_links", chat_id)
+            or external_owner_can(uid, chat_id, "settings")
+            or external_owner_can(uid, chat_id, "media_links")):
         await update.effective_message.reply_text("⛔ ليس لديك صلاحية الحماية في هذا القروب.")
         return
     register_group(update.effective_chat, update.effective_user)
@@ -5787,11 +5824,11 @@ async def message_filter(update, context):
             await register_warning_and_enforce(context, chat, msg.from_user, f"لفظ مسيء: {abusive_word}", abusive=True)
             return
 
-    # مالك البوت والطاقم المخوّل ومشرفو Telegram الفعليون معفيون من فلاتر الحذف التلقائي.
-    # يمنع هذا حذف روابط/صور/فيديو المشرفين المعتمدين، مع بقاء الأعضاء العاديين تحت الحماية.
-    if (is_manager(uid) or is_delegated_owner(uid) or is_deputy_owner(uid) or is_protection_manager(uid)
-            or can_use_capability(uid, "protection", chat.id)
-            or external_owner_can(uid, chat.id, "protection") or external_owner_can(uid, chat.id, "members")
+    # السماح بالنشر للمسؤولين المحليين أو لمن مُنح صلاحية نشر الروابط والوسائط صراحةً.
+    # صلاحية إدارة الحماية وحدها لا تعفي من فلتر المحتوى.
+    if (is_owner(uid) or is_deputy_owner(uid)
+            or can_use_capability(uid, "media_links", chat.id)
+            or external_owner_can(uid, chat.id, "media_links")
             or group_role(chat.id, uid) in ("مشرف", "مشرف عام", "مدير", "مدير عام")):
         return
     if msg.from_user and not msg.from_user.is_bot:
@@ -5872,6 +5909,16 @@ async def message_filter(update, context):
             log_action(chat.id, uid, "delete", reason)
         except Exception as e:
             log.warning("Delete failed: %s", e)
+        # الروابط والصور والفيديو: حذف فوري من العام مع كتم المخالف 14 يومًا.
+        if reason in ("صورة", "فيديو"):
+            try:
+                await register_warning_and_enforce(
+                    context, chat, msg.from_user,
+                    f"نشر {reason} دون صلاحية نشر الروابط والوسائط",
+                    force_penalty=True
+                )
+            except Exception as exc:
+                log.warning("Media restriction failed chat=%s user=%s: %s", chat.id, uid, exc)
 
 async def edited_filter(update, context):
     msg = update.edited_message
@@ -6264,7 +6311,9 @@ async def chat_member_handler(update, context):
             # Allow a fresh welcome if this same Telegram user genuinely joins again later.
             db.execute("DELETE FROM welcome_sent_events WHERE chat_id=? AND user_id=?", (chat_id, member.id))
             db.commit()
-            if group_feature_enabled(chat_id, "leave_notices_enabled"):
+            _ext_notice_scope = db.execute("SELECT is_external FROM external_group_control WHERE chat_id=?", (int(chat_id),)).fetchone()
+            _is_external_notice_group = bool(_ext_notice_scope and int(_ext_notice_scope[0] or 0) == 1)
+            if not _is_external_notice_group and group_feature_enabled(chat_id, "leave_notices_enabled"):
                 try:
                     reason = "تمت إزالته/حظره" if new == "kicked" else "غادر القروب"
                     await context.bot.send_message(chat_id=chat_id, text=f"📤 العضو {html.escape(member.full_name or 'عضو')} {reason}.\n🆔 ID: {member.id}", parse_mode="HTML")
@@ -6277,16 +6326,14 @@ async def chat_member_handler(update, context):
             new == "left" and membership_actor is not None and int(getattr(membership_actor, "id", 0) or 0) != int(member.id)
         )
         if not admin_removed:
-            # A true voluntary departure must not automatically ban a member or block future requests.
-            try:
-                _ext_owner_row=db.execute("SELECT is_external,added_by FROM external_group_control WHERE chat_id=?",(int(chat_id),)).fetchone()
-                _leave_text=(f"🚪 غادر عضو القروب طوعًا\nالقروب: {cm.chat.title or chat_id}\nالعضو: {member.full_name} (ID: {member.id})\nلم يفرض البوت أي حظر تلقائي.")
-                if _ext_owner_row and _ext_owner_row[0]:
-                    await notify_external_group_owner(context,chat_id,_leave_text)
-                else:
+            # لا تُرسل إشعارات دخول/خروج القروبات الخارجية؛ يستمر تسجيل الحدث داخليًا فقط.
+            _ext_owner_row=db.execute("SELECT is_external FROM external_group_control WHERE chat_id=?",(int(chat_id),)).fetchone()
+            if not (_ext_owner_row and _ext_owner_row[0]):
+                try:
+                    _leave_text=(f"🚪 غادر عضو القروب طوعًا\nالقروب: {cm.chat.title or chat_id}\nالعضو: {member.full_name} (ID: {member.id})\nلم يفرض البوت أي حظر تلقائي.")
                     await notify_owners(context,_leave_text,"membership")
-            except Exception as exc:
-                log.debug("Voluntary departure notification failed chat=%s user=%s: %s", chat_id, member.id, exc)
+                except Exception as exc:
+                    log.debug("Voluntary departure notification failed chat=%s user=%s: %s", chat_id, member.id, exc)
         else:
             # Do not classify the bot's temporary ban/unban used to enforce join approval as a manual expulsion.
             since = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
@@ -6329,10 +6376,8 @@ async def chat_member_handler(update, context):
         # Public welcome messages are intentionally disabled globally.
         # Membership enforcement and owner/deputy notifications remain active.
         log.info("PUBLIC_WELCOME_DISABLED chat_id=%s member_id=%s", chat_id, member.id)
-        _ext_owner_row=db.execute("SELECT is_external,added_by FROM external_group_control WHERE chat_id=?",(int(chat_id),)).fetchone()
-        if _ext_owner_row and _ext_owner_row[0]:
-            await notify_external_group_owner(context,chat_id,f"👋 دخول عضو\nالقروب: {cm.chat.title or chat_id}\nالعضو: {member.full_name}\nالمعرّف: {member.id}")
-        else:
+        _ext_owner_row=db.execute("SELECT is_external FROM external_group_control WHERE chat_id=?",(int(chat_id),)).fetchone()
+        if not (_ext_owner_row and _ext_owner_row[0]):
             await notify_owner_and_deputies(context, f"👋 دخول عضو\nالمجموعة: {cm.chat.title or chat_id}\nالعضو: {member.full_name}\nالمعرّف: {member.id}")
     # Bot membership transitions are handled by my_chat_member_handler, which sends
     # the detailed external-group notice to the primary owner and deputies. Do not send
