@@ -5873,9 +5873,11 @@ async def message_filter(update, context):
     reason = ""
 
     # Links are handled above so they receive a warning and are recorded in the violations list.
-    if s["photos"] and msg.photo:
+    # Delete photos/videos only while their own restriction is enabled.
+    # فتح الصور (photos=0) أو فتح الفيديو (videos=0) must leave that media intact.
+    if int(s.get("photos", 0) or 0) == 1 and msg.photo:
         delete, reason = True, "صورة"
-    if s["videos"] and (msg.video or msg.video_note):
+    if int(s.get("videos", 0) or 0) == 1 and (msg.video or msg.video_note):
         delete, reason = True, "فيديو"
     if s["audio"] and (msg.audio or msg.voice):
         delete, reason = True, "صوت"
@@ -5909,16 +5911,8 @@ async def message_filter(update, context):
             log_action(chat.id, uid, "delete", reason)
         except Exception as e:
             log.warning("Delete failed: %s", e)
-        # الروابط والصور والفيديو: حذف فوري من العام مع كتم المخالف 14 يومًا.
-        if reason in ("صورة", "فيديو"):
-            try:
-                await register_warning_and_enforce(
-                    context, chat, msg.from_user,
-                    f"نشر {reason} دون صلاحية نشر الروابط والوسائط",
-                    force_penalty=True
-                )
-            except Exception as exc:
-                log.warning("Media restriction failed chat=%s user=%s: %s", chat.id, uid, exc)
+        # الصور والفيديو تُحذف عند منعها، دون كتم العضو.
+        # الكتم الفوري مخصص لمخالفة الروابط فقط (انظر فحص الروابط أعلاه).
 
 async def edited_filter(update, context):
     msg = update.edited_message
