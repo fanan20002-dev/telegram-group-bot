@@ -423,7 +423,7 @@ db.execute("""CREATE TABLE IF NOT EXISTS external_support_tickets(
 )""")
 db.execute("""CREATE TABLE IF NOT EXISTS member_violations(
     chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, display_name TEXT DEFAULT '',
-    username TEXT DEFAULT '', warning_count INTEGER NOT NULL DEFAULT 0, abuse_count INTEGER NOT NULL DEFAULT 0,
+    username TEXT DEFAULT '', warning_count INTEGER NOT NULL DEFAULT 0, abuse_count INTEGER NOT NULL DEFAULT 0, media_violation_count INTEGER NOT NULL DEFAULT 0,
     last_reason TEXT DEFAULT '', reasons_json TEXT DEFAULT '[]', last_at TEXT NOT NULL,
     PRIMARY KEY(chat_id, user_id)
 )""")
@@ -1742,27 +1742,33 @@ def external_group_cap_enabled(chat_id, capability):
     return bool(cap[0]) if cap else True
 
 
-def record_member_violation(chat_id, user, reason, abusive=False):
+def record_member_violation(chat_id, user, reason, abusive=False, media_violation=False):
+    """Keep separate group-local strike counters for abusive language and prohibited media."""
     uid = int(getattr(user, "id", 0) or 0)
     if not uid:
-        return 0, 0
-    row = db.execute("SELECT warning_count,abuse_count,reasons_json FROM member_violations WHERE chat_id=? AND user_id=?", (chat_id, uid)).fetchone()
+        return 0, 0, 0
+    row = db.execute(
+        "SELECT warning_count,abuse_count,media_violation_count,reasons_json FROM member_violations WHERE chat_id=? AND user_id=?",
+        (chat_id, uid)
+    ).fetchone()
     count = int(row[0] or 0) + 1 if row else 1
     abuse_count = int(row[1] or 0) + (1 if abusive else 0) if row else (1 if abusive else 0)
+    media_count = int(row[2] or 0) + (1 if media_violation else 0) if row else (1 if media_violation else 0)
     try:
-        reasons = json.loads(row[2] or "[]") if row else []
+        reasons = json.loads(row[3] or "[]") if row else []
     except Exception:
         reasons = []
-    reasons.append({"reason": reason[:120], "at": now()})
+    reasons.append({"reason": reason[:120], "at": now(), "type": "abusive" if abusive else ("media" if media_violation else "other")})
     reasons = reasons[-50:]
-    db.execute("""INSERT INTO member_violations(chat_id,user_id,display_name,username,warning_count,abuse_count,last_reason,reasons_json,last_at)
-        VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(chat_id,user_id) DO UPDATE SET
+    db.execute("""INSERT INTO member_violations(chat_id,user_id,display_name,username,warning_count,abuse_count,media_violation_count,last_reason,reasons_json,last_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(chat_id,user_id) DO UPDATE SET
         display_name=excluded.display_name, username=excluded.username, warning_count=excluded.warning_count,
-        abuse_count=excluded.abuse_count, last_reason=excluded.last_reason, reasons_json=excluded.reasons_json, last_at=excluded.last_at""",
+        abuse_count=excluded.abuse_count, media_violation_count=excluded.media_violation_count,
+        last_reason=excluded.last_reason, reasons_json=excluded.reasons_json, last_at=excluded.last_at""",
         (chat_id, uid, getattr(user, "full_name", "") or "عضو", getattr(user, "username", "") or "",
-         count, abuse_count, reason[:120], json.dumps(reasons, ensure_ascii=False), now()))
+         count, abuse_count, media_count, reason[:120], json.dumps(reasons, ensure_ascii=False), now()))
     db.commit()
-    return count, abuse_count
+    return count, abuse_count, media_count
 
 
 def format_public_user(user):
@@ -1779,12 +1785,14 @@ def _mute_permissions():
         can_add_web_page_previews=False)
 
 
-async def register_warning_and_enforce(context, chat, user, reason, abusive=False, force_penalty=False):
-    """Record a group-local violation; apply a 14-day restriction at warning 3 or immediately for a prohibited member link."""
-    warning_count, abuse_count = record_member_violation(chat.id, user, reason, abusive=abusive)
+async def register_warning_and_enforce(context, chat, user, reason, abusive=False, media_violation=False, force_penalty=False):
+    """Record a group-local strike; mute after the third abusive-language/media strike, or immediately for a prohibited link."""
+    warning_count, abuse_count, media_count = record_member_violation(
+        chat.id, user, reason, abusive=abusive, media_violation=media_violation
+    )
     muted_until = None
     already_active = db.execute("SELECT muted_until,status FROM automatic_mutes WHERE chat_id=? AND user_id=?", (chat.id, user.id)).fetchone()
-    penalty_due = bool(force_penalty or warning_count >= 3)
+    penalty_due = bool(force_penalty or (abusive and abuse_count >= 3) or (media_violation and media_count >= 3))
     original_permissions_json = ""
     penalty_applied = False
     if penalty_due and not (already_active and already_active[1] == 'active'):
@@ -1837,7 +1845,8 @@ async def register_warning_and_enforce(context, chat, user, reason, abusive=Fals
     if is_owner(getattr(user, 'id', 0)):
         buttons = []
     body = (f"⚠️ <b>كرت إنذار رسمي</b>\n\n👤 العضو: {format_public_user(user)}\n"
-            f"📝 السبب: {html.escape(reason[:250])}\n🔢 عدد الإنذارات المسجلة: <b>{warning_count}</b>\n")
+            f"📝 السبب: {html.escape(reason[:250])}\n🔢 إجمالي الإنذارات: <b>{warning_count}</b>\n"
+            f"🗂️ إنذارات الألفاظ: <b>{abuse_count}/3</b> | إنذارات الصور والفيديو: <b>{media_count}/3</b>\n")
     if penalty_due:
         if penalty_applied:
             body += "\n🔒 <b>تم إيقاف العضو عن الكتابة وقفل صلاحياته لمدة 14 يومًا.</b>"
@@ -2037,8 +2046,7 @@ def normalized_arabic_text(value):
 
 
 BAD_WORD_PATTERNS = (
-    "كلب", "يا كلب", "حيوان", "يا حيوان", "انطم", "انقلع", "يا حمار", "حمار",
-    "غبي", "يا غبي", "حقير", "يا حقير", "قذر", "تافه", "يا تافه"
+    "كلب", "حيوان", "حمار", "كل زق", "حماره", "حيوانه"
 )
 
 
@@ -5895,18 +5903,6 @@ async def message_filter(update, context):
              msg.message_id, body[:3000], now(), content_type, forward_origin, media_file_id, message_link)
         )
         db.commit()
-    # Apply abusive-language warnings to all human senders (including admins); owner can still recover permissions.
-    if (msg.from_user and not msg.from_user.is_bot and not is_owner(uid)
-            and external_group_cap_enabled(chat.id, "protection")):
-        abusive_word = detect_abusive_language(msg.text or msg.caption or "")
-        if abusive_word:
-            try:
-                await msg.delete()
-            except Exception as exc:
-                log.info("Abusive message deletion failed chat=%s user=%s: %s", chat.id, uid, exc)
-            await register_warning_and_enforce(context, chat, msg.from_user, f"لفظ مسيء: {abusive_word}", abusive=True)
-            return
-
     # السماح بالنشر للمسؤولين المحليين أو لمن مُنح صلاحية نشر الروابط والوسائط صراحةً.
     # صلاحية إدارة الحماية وحدها لا تعفي من فلتر المحتوى.
     if (is_owner(uid) or is_deputy_owner(uid)
@@ -5922,6 +5918,20 @@ async def message_filter(update, context):
         except Exception as exc:
             # Fail closed: if Telegram admin status cannot be checked, continue normal filtering.
             log.debug("تعذر التحقق من صلاحية مشرف Telegram %s في %s: %s", uid, chat.id, exc)
+    # Abusive-language filter runs only after exempt owners, local staff and Telegram admins return above.
+    if (msg.from_user and not msg.from_user.is_bot
+            and external_group_cap_enabled(chat.id, "protection")):
+        abusive_word = detect_abusive_language(msg.text or msg.caption or "")
+        if abusive_word:
+            try:
+                await msg.delete()
+            except Exception as exc:
+                log.info("Abusive message deletion failed chat=%s user=%s: %s", chat.id, uid, exc)
+            await register_warning_and_enforce(
+                context, chat, msg.from_user, f"لفظ مسيء: {abusive_word}", abusive=True
+            )
+            return
+
     s = get_settings(chat.id)
     # External group owner may disable ordinary protection for this group only.
     if not external_group_cap_enabled(chat.id, "protection"):
@@ -5932,7 +5942,7 @@ async def message_filter(update, context):
         except Exception as exc:
             log.info("Link deletion failed chat=%s user=%s: %s", chat.id, uid, exc)
         await register_warning_and_enforce(context, chat, msg.from_user, "إرسال رابط أثناء قفل الروابط", force_penalty=True)
-        log_action(chat.id, uid, "link_warning", "تم تسجيل إنذار للرابط المخالف")
+        log_action(chat.id, uid, "link_penalty", "تم تنفيذ الكتم الفوري للرابط المخالف")
         return
     if s.get("flood", 0) and msg.from_user and not msg.from_user.is_bot:
         key = (chat.id, uid)
@@ -5990,13 +6000,18 @@ async def message_filter(update, context):
         recent_messages[key].append(msg.text.strip())
 
     if delete:
+        deleted = False
         try:
             await msg.delete()
+            deleted = True
             log_action(chat.id, uid, "delete", reason)
         except Exception as e:
             log.warning("Delete failed: %s", e)
-        # الصور والفيديو تُحذف عند منعها، دون كتم العضو.
-        # الكتم الفوري مخصص لمخالفة الروابط فقط (انظر فحص الروابط أعلاه).
+        # Only prohibited photos/videos receive the three-strike warning policy.
+        if deleted and reason in ("صورة", "فيديو") and msg.from_user and not msg.from_user.is_bot:
+            await register_warning_and_enforce(
+                context, chat, msg.from_user, f"إرسال {reason} ممنوع", media_violation=True
+            )
 
 async def edited_filter(update, context):
     msg = update.edited_message
