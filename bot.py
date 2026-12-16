@@ -214,6 +214,14 @@ db.execute("""CREATE TABLE IF NOT EXISTS owner_activity_cursor(
     id INTEGER PRIMARY KEY CHECK(id=1), last_log_id INTEGER NOT NULL DEFAULT 0
 )""")
 db.execute("INSERT OR IGNORE INTO owner_activity_cursor(id,last_log_id) VALUES(1,0)")
+# Persistent 24-hour health/audit checkpoint. Additive; existing bot data is untouched.
+db.execute("""CREATE TABLE IF NOT EXISTS system_audit_runs(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at TEXT NOT NULL,
+    completed_at TEXT NOT NULL,
+    status TEXT NOT NULL,
+    report TEXT NOT NULL DEFAULT ''
+)""")
 db.commit()
 
 # Personal expense tracking removed; administrative management tables follow.
@@ -1494,7 +1502,9 @@ def has_group_permission(chat_id, uid, permission):
 
 
 async def require_group_permission(update, permission, message=None):
-    if not await require_admin(update):
+    # Pass the requested capability to the generic admin gate so scoped settings/media
+    # grants can reach this check without granting access to unrelated admin commands.
+    if not await require_admin(update, permission):
         return False
     uid = update.effective_user.id
     chat_id = update.effective_chat.id
@@ -1540,7 +1550,7 @@ async def require_group_permission(update, permission, message=None):
     return False
 
 
-async def require_admin(update):
+async def require_admin(update, permission=None):
     if not update.effective_user or not update.effective_chat:
         return False
     if update.effective_chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
@@ -1551,9 +1561,14 @@ async def require_admin(update):
     if not external_group_active(chat_id) and not is_owner(uid):
         await update.effective_message.reply_text("⛔ خدمات البوت متوقفة عن هذا القروب من المالك الأساسي.")
         return False
+    permission_scoped_role = bool(
+        permission == "protection"
+        and any(can_use_capability(uid, cap, chat_id) for cap in ("settings", "media_links"))
+    )
     has_internal_role = (is_general_manager(uid) or is_protection_manager(uid) or is_delegated_owner(uid)
                          or group_role(chat_id, uid) in GROUP_ROLE_PERMISSIONS
-                         or can_use_capability(uid, "protection", chat_id))
+                         or can_use_capability(uid, "protection", chat_id)
+                         or permission_scoped_role)
     telegram_admin = await is_telegram_group_admin(update.get_bot(), uid, chat_id)
     ext = external_group_info(chat_id)
     if ext and ext[0]:
@@ -2696,11 +2711,51 @@ def external_owner_staff_markup(uid,chat_id):
     row=db.execute("SELECT title FROM external_group_control WHERE chat_id=? AND is_external=1 AND is_member=1 AND enabled=1 AND added_by=?",(int(chat_id),int(uid))).fetchone()
     if not row: return InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ رجوع",callback_data="xowner_staff_groups")]])
     staff=db.execute("SELECT user_id,role,active FROM external_owner_staff WHERE owner_id=? AND chat_id=? ORDER BY user_id",(int(uid),int(chat_id))).fetchall()
-    rows=[[InlineKeyboardButton(f"➕ إضافة نائب/مشرف/مدير",callback_data=f"xowner_staff_add:{chat_id}")]]
+    rows=[[InlineKeyboardButton("➕ إضافة نائب/مشرف/مدير",callback_data=f"xowner_staff_add:{chat_id}")]]
+    active_ids=[int(user_id) for user_id,_role,active in staff if active and int(user_id)!=int(uid)]
+    if active_ids:
+        rows.append([InlineKeyboardButton("☑️ تحديد المشرفين لعزلهم",callback_data=f"xowner_staff_select:{chat_id}")])
+        rows.append([InlineKeyboardButton("🚫 عزل جميع طاقم البوت",callback_data=f"xowner_staff_allconfirm:{chat_id}")])
     for user_id,role,active in staff:
         rows.append([InlineKeyboardButton(f"{'🟢' if active else '🔴'} {role} · {user_display_name(user_id)[:32]}",callback_data=f"xowner_staff_user:{chat_id}:{user_id}")])
     rows.append([InlineKeyboardButton("⬅️ اختيار القروب",callback_data="xowner_staff_groups")])
     return InlineKeyboardMarkup(rows)
+
+
+def external_owner_staff_selection_markup(uid,chat_id,selected=None):
+    selected=set(int(x) for x in (selected or []))
+    staff=db.execute("SELECT user_id,role FROM external_owner_staff WHERE owner_id=? AND chat_id=? AND active=1 AND user_id<>? ORDER BY user_id",(int(uid),int(chat_id),int(uid))).fetchall()
+    rows=[]
+    for target,role in staff:
+        mark="✅" if int(target) in selected else "⬜"
+        rows.append([InlineKeyboardButton(f"{mark} {role} · {user_display_name(target)[:28]}",callback_data=f"xowner_staff_pick:{chat_id}:{target}")])
+    rows.append([InlineKeyboardButton("☑️ تحديد الكل",callback_data=f"xowner_staff_pickall:{chat_id}"),InlineKeyboardButton("🧹 إلغاء التحديد",callback_data=f"xowner_staff_clear:{chat_id}")])
+    rows.append([InlineKeyboardButton(f"🚫 عزل المحددين ({len(selected)})",callback_data=f"xowner_staff_bulkconfirm:{chat_id}")])
+    rows.append([InlineKeyboardButton("⬅️ رجوع",callback_data=f"xowner_staff:{chat_id}")])
+    return InlineKeyboardMarkup(rows)
+
+
+def owner_moderation_groups_markup():
+    groups=db.execute("SELECT chat_id,title FROM watched_groups ORDER BY title").fetchall()
+    rows=[[InlineKeyboardButton(f"📍 {str(title or cid)[:42]}",callback_data=f"owner_mod_group:{int(cid)}")] for cid,title in groups]
+    if not rows: rows=[[InlineKeyboardButton("لا توجد قروبات داخلية مسجلة",callback_data="noop")]]
+    rows.append([InlineKeyboardButton("⬅️ الرئيسية",callback_data="home")])
+    return InlineKeyboardMarkup(rows)
+
+
+def owner_moderation_group_markup(chat_id,selected=None):
+    selected=set(int(x) for x in (selected or []))
+    rows=db.execute("SELECT user_id,role FROM group_roles WHERE chat_id=? ORDER BY role,user_id",(int(chat_id),)).fetchall()
+    buttons=[]
+    for target,role in rows:
+        if int(target)==int(OWNER_ID or 0) or is_delegated_owner(int(target)) or is_deputy_owner(int(target)): continue
+        mark="✅" if int(target) in selected else "⬜"
+        buttons.append([InlineKeyboardButton(f"{mark} {role} · {user_display_name(target)[:28]}",callback_data=f"owner_mod_pick:{int(chat_id)}:{int(target)}")])
+    if not buttons: buttons=[[InlineKeyboardButton("لا يوجد مشرفون مضافون من نظام رتب البوت",callback_data="noop")]]
+    buttons.append([InlineKeyboardButton("☑️ تحديد الكل",callback_data=f"owner_mod_pickall:{int(chat_id)}"),InlineKeyboardButton("🧹 إلغاء التحديد",callback_data=f"owner_mod_clear:{int(chat_id)}")])
+    buttons.append([InlineKeyboardButton(f"🚫 عزل المحددين ({len(selected)})",callback_data=f"owner_mod_confirm:{int(chat_id)}")])
+    buttons.append([InlineKeyboardButton("⬅️ القروبات",callback_data="owner_moderation_groups")])
+    return InlineKeyboardMarkup(buttons)
 
 def external_owner_staff_user_markup(owner_id,chat_id,user_id):
     rows=[]
@@ -2899,6 +2954,7 @@ def panel_markup(uid):
         [InlineKeyboardButton("💬 إدارة الردود الآلية لكل القروبات", callback_data="owner_autoreplies")],
         [InlineKeyboardButton("📨 صندوق استفسارات الأعضاء", callback_data="inquiries_inbox"), InlineKeyboardButton("🧭 مركز الطاقم", callback_data="staff_center")],
         [InlineKeyboardButton("👮 إدارة الإشراف", callback_data="unified_permissions")],
+        [InlineKeyboardButton("📋 عرض مشرفي القروبات وعزلهم", callback_data="owner_moderation_groups")],
         [InlineKeyboardButton("🗂️ استفسارات الطاقم", callback_data="staff_inquiries_inbox")],
         [InlineKeyboardButton("📡 إدارة القنوات والنشر", callback_data="channels_manage")],
         [InlineKeyboardButton("👑 إدارة نائب المالك", callback_data="deputy_owner_manage"), InlineKeyboardButton("🛡️ إدارة المالك المفوّض", callback_data="delegated_owner")],
@@ -4745,6 +4801,7 @@ async def set_lock(update, context, field=None, value=None):
     if field in {"links", "photos", "videos"} and int(value) == 0 and not (
             is_owner(uid) or is_deputy_owner(uid) or is_delegated_owner(uid)
             or is_general_manager(uid) or is_protection_manager(uid)
+            or has_group_permission(update.effective_chat.id, uid, "protection")
             or can_use_capability(uid, "settings", update.effective_chat.id)
             or can_use_capability(uid, "protection", update.effective_chat.id)
             or can_use_capability(uid, "media_links", update.effective_chat.id)
@@ -5827,6 +5884,7 @@ async def message_filter(update, context):
     # السماح بالنشر للمسؤولين المحليين أو لمن مُنح صلاحية نشر الروابط والوسائط صراحةً.
     # صلاحية إدارة الحماية وحدها لا تعفي من فلتر المحتوى.
     if (is_owner(uid) or is_deputy_owner(uid)
+            or is_general_manager(uid) or is_protection_manager(uid)
             or can_use_capability(uid, "media_links", chat.id)
             or external_owner_can(uid, chat.id, "media_links")
             or group_role(chat.id, uid) in ("مشرف", "مشرف عام", "مدير", "مدير عام")):
@@ -14300,6 +14358,51 @@ async def _callback_impl(update, context):
     uid = q.from_user.id
     data = q.data or ""
 
+    # Primary-owner view: internal bot-side moderator roles only.
+    if data == "owner_moderation_groups":
+        if not is_owner(uid): await safe_callback_answer(q,"عرض إشراف القروبات الداخلية لمالك البوت الأساسي فقط.",show_alert=True); return
+        await q.edit_message_text("📋 اختر قروبًا لعرض المشرفين المعينين داخل نظام البوت وعزل بعضهم أو جميعهم.",reply_markup=owner_moderation_groups_markup()); return
+    if data.startswith("owner_mod_group:"):
+        if not is_owner(uid): await safe_callback_answer(q,"غير مصرح لك.",show_alert=True); return
+        try: cid=int(data.split(":",1)[1])
+        except Exception: await safe_callback_answer(q,"قروب غير صحيح.",show_alert=True); return
+        if not db.execute("SELECT 1 FROM watched_groups WHERE chat_id=?",(cid,)).fetchone(): await safe_callback_answer(q,"القروب غير مسجل.",show_alert=True); return
+        context.user_data[f"owner_mod_selected_{cid}"]=[]
+        title=db.execute("SELECT title FROM watched_groups WHERE chat_id=?",(cid,)).fetchone()
+        await q.edit_message_text(f"👮 مشرفو البوت في القروب: {(title[0] if title else cid)}\nحدد من تريد عزله. العزل يسحب رتبة البوت فقط ولا يغيّر إشراف Telegram.",reply_markup=owner_moderation_group_markup(cid)); return
+    if data.startswith(("owner_mod_pick:","owner_mod_pickall:","owner_mod_clear:","owner_mod_confirm:")):
+        if not is_owner(uid): await safe_callback_answer(q,"غير مصرح لك.",show_alert=True); return
+        try: action,raw_cid,*rest=data.split(":"); cid=int(raw_cid)
+        except Exception: await safe_callback_answer(q,"بيانات غير صحيحة.",show_alert=True); return
+        if not db.execute("SELECT 1 FROM watched_groups WHERE chat_id=?",(cid,)).fetchone(): await safe_callback_answer(q,"القروب غير مسجل.",show_alert=True); return
+        key=f"owner_mod_selected_{cid}"
+        eligible={int(r[0]) for r in db.execute("SELECT user_id FROM group_roles WHERE chat_id=?",(cid,)).fetchall() if int(r[0])!=int(OWNER_ID or 0) and not is_delegated_owner(int(r[0])) and not is_deputy_owner(int(r[0]))}
+        selected=set(int(x) for x in context.user_data.get(key,[]) if int(x) in eligible)
+        if action=="owner_mod_pick":
+            target=int(rest[0])
+            if target not in eligible: await safe_callback_answer(q,"لم يعد هذا المستخدم ضمن مشرفي القروب.",show_alert=True); return
+            selected.symmetric_difference_update({target}); context.user_data[key]=sorted(selected)
+            await q.edit_message_reply_markup(reply_markup=owner_moderation_group_markup(cid,selected)); return
+        if action=="owner_mod_pickall": selected=eligible; context.user_data[key]=sorted(selected)
+        elif action=="owner_mod_clear": selected=set(); context.user_data[key]=[]
+        elif action=="owner_mod_confirm":
+            if not selected: await safe_callback_answer(q,"حدد مشرفًا واحدًا على الأقل أولاً.",show_alert=True); return
+            await q.edit_message_text(f"⚠️ تأكيد عزل {len(selected)} مشرف(ين) من إشراف البوت في هذا القروب؟\nلن تتغير رتبتهم في Telegram.",reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("✅ تأكيد العزل من البوت",callback_data=f"owner_mod_execute:{cid}")],[InlineKeyboardButton("↩️ رجوع",callback_data=f"owner_mod_group:{cid}")]])); return
+        await q.edit_message_reply_markup(reply_markup=owner_moderation_group_markup(cid,selected)); return
+    if data.startswith("owner_mod_execute:"):
+        if not is_owner(uid): await safe_callback_answer(q,"غير مصرح لك.",show_alert=True); return
+        try: cid=int(data.split(":",1)[1])
+        except Exception: await safe_callback_answer(q,"بيانات غير صحيحة.",show_alert=True); return
+        if not db.execute("SELECT 1 FROM watched_groups WHERE chat_id=?",(cid,)).fetchone(): await safe_callback_answer(q,"القروب غير مسجل.",show_alert=True); return
+        key=f"owner_mod_selected_{cid}"
+        eligible={int(r[0]) for r in db.execute("SELECT user_id FROM group_roles WHERE chat_id=?",(cid,)).fetchall() if int(r[0])!=int(OWNER_ID or 0) and not is_delegated_owner(int(r[0])) and not is_deputy_owner(int(r[0]))}
+        selected=[int(x) for x in context.user_data.get(key,[]) if int(x) in eligible]
+        if not selected: await safe_callback_answer(q,"لا يوجد مشرفون محددون صالحون للعزل.",show_alert=True); return
+        db.executemany("DELETE FROM group_roles WHERE chat_id=? AND user_id=?",[(cid,x) for x in selected]); db.commit()
+        log_action(cid,uid,"owner_bulk_moderator_isolation",f"targets={','.join(map(str,selected))};scope=bot_only")
+        context.user_data.pop(key,None)
+        await q.edit_message_text(f"✅ تم عزل {len(selected)} مشرف(ين) من إشراف البوت في هذا القروب. لم تتغير رتبهم في Telegram.",reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ قائمة القروبات",callback_data="owner_moderation_groups")]])); return
+
     # External-owner workspace is deliberately separate from bot-owner/deputy panels.
     if data == "xowner_home":
         if not (is_external_group_owner(uid) or is_external_group_staff(uid)):
@@ -14484,6 +14587,50 @@ async def _callback_impl(update, context):
         except Exception: await safe_callback_answer(q,"قروب غير صالح.",show_alert=True); return
         if not db.execute("SELECT 1 FROM external_group_control WHERE chat_id=? AND is_external=1 AND is_member=1 AND enabled=1 AND added_by=?",(cid,uid)).fetchone(): await safe_callback_answer(q,"هذا القروب ليس ضمن ملكيتك أو أنه غير نشط.",show_alert=True); return
         await q.edit_message_text("👮 إدارة الإشراف والصلاحيات لهذا القروب فقط. اختر شخصًا لتحديد صلاحياته أو أضف شخصًا جديدًا.",reply_markup=external_owner_staff_markup(uid,cid)); return
+    if data.startswith("xowner_staff_select:"):
+        try: cid=int(data.split(":",1)[1])
+        except Exception: await safe_callback_answer(q,"قروب غير صالح.",show_alert=True); return
+        if not db.execute("SELECT 1 FROM external_group_control WHERE chat_id=? AND is_external=1 AND is_member=1 AND enabled=1 AND added_by=?",(cid,uid)).fetchone(): await safe_callback_answer(q,"هذا القروب ليس ضمن ملكيتك أو أنه غير نشط.",show_alert=True); return
+        context.user_data[f"xowner_staff_selected_{cid}"]=[]
+        await q.edit_message_text("☑️ حدد المشرفين الذين تريد عزلهم من صلاحيات البوت. لن تتغير رتبهم في Telegram.",reply_markup=external_owner_staff_selection_markup(uid,cid)); return
+    if data.startswith(("xowner_staff_pick:","xowner_staff_pickall:","xowner_staff_clear:","xowner_staff_bulkconfirm:")):
+        try: action,raw_cid,*rest=data.split(":"); cid=int(raw_cid)
+        except Exception: await safe_callback_answer(q,"بيانات غير صحيحة.",show_alert=True); return
+        if not db.execute("SELECT 1 FROM external_group_control WHERE chat_id=? AND is_external=1 AND is_member=1 AND enabled=1 AND added_by=?",(cid,uid)).fetchone(): await safe_callback_answer(q,"لا تملك هذا القروب أو أنه غير نشط.",show_alert=True); return
+        key=f"xowner_staff_selected_{cid}"
+        eligible={int(r[0]) for r in db.execute("SELECT user_id FROM external_owner_staff WHERE owner_id=? AND chat_id=? AND active=1 AND user_id<>?",(uid,cid,uid)).fetchall()}
+        selected=set(int(x) for x in context.user_data.get(key,[]) if int(x) in eligible)
+        if action=="xowner_staff_pick":
+            target=int(rest[0])
+            if target not in eligible: await safe_callback_answer(q,"لم يعد هذا الشخص ضمن طاقم القروب النشط.",show_alert=True); return
+            selected.symmetric_difference_update({target}); context.user_data[key]=sorted(selected)
+            await q.edit_message_reply_markup(reply_markup=external_owner_staff_selection_markup(uid,cid,selected)); return
+        if action=="xowner_staff_pickall": selected=eligible; context.user_data[key]=sorted(selected)
+        elif action=="xowner_staff_clear": selected=set(); context.user_data[key]=[]
+        elif action=="xowner_staff_bulkconfirm":
+            if not selected: await safe_callback_answer(q,"حدد مشرفًا واحدًا على الأقل أولاً.",show_alert=True); return
+            await q.edit_message_text(f"⚠️ تأكيد عزل {len(selected)} مشرف(ين) من صلاحيات البوت في هذا القروب؟\nلن يتم طردهم أو تغيير رتبهم في Telegram.",reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("✅ تأكيد العزل",callback_data=f"xowner_staff_bulkexecute:{cid}")],[InlineKeyboardButton("↩️ رجوع",callback_data=f"xowner_staff_select:{cid}")]])); return
+        await q.edit_message_reply_markup(reply_markup=external_owner_staff_selection_markup(uid,cid,selected)); return
+    if data.startswith("xowner_staff_allconfirm:"):
+        try: cid=int(data.split(":",1)[1])
+        except Exception: await safe_callback_answer(q,"قروب غير صالح.",show_alert=True); return
+        if not db.execute("SELECT 1 FROM external_group_control WHERE chat_id=? AND is_external=1 AND is_member=1 AND enabled=1 AND added_by=?",(cid,uid)).fetchone(): await safe_callback_answer(q,"لا تملك هذا القروب.",show_alert=True); return
+        await q.edit_message_text("⚠️ هل تريد عزل جميع طاقم البوت النشط في هذا القروب؟ لن تتغير رتب Telegram.",reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("✅ تأكيد عزل الجميع",callback_data=f"xowner_staff_allexecute:{cid}")],[InlineKeyboardButton("↩️ رجوع",callback_data=f"xowner_staff:{cid}")]])); return
+    if data.startswith(("xowner_staff_bulkexecute:","xowner_staff_allexecute:")):
+        try: action,raw_cid=data.split(":",1); cid=int(raw_cid)
+        except Exception: await safe_callback_answer(q,"بيانات غير صحيحة.",show_alert=True); return
+        if not db.execute("SELECT 1 FROM external_group_control WHERE chat_id=? AND is_external=1 AND is_member=1 AND enabled=1 AND added_by=?",(cid,uid)).fetchone(): await safe_callback_answer(q,"لا تملك هذا القروب أو أنه غير نشط.",show_alert=True); return
+        if action=="xowner_staff_allexecute": targets=[int(r[0]) for r in db.execute("SELECT user_id FROM external_owner_staff WHERE owner_id=? AND chat_id=? AND active=1 AND user_id<>?",(uid,cid,uid)).fetchall()]
+        else: targets=[int(x) for x in context.user_data.get(f"xowner_staff_selected_{cid}",[])]
+        eligible={int(r[0]) for r in db.execute("SELECT user_id FROM external_owner_staff WHERE owner_id=? AND chat_id=? AND active=1 AND user_id<>?",(uid,cid,uid)).fetchall()}
+        targets=[x for x in targets if x in eligible]
+        if not targets: await safe_callback_answer(q,"لا يوجد مشرفون صالحون للعزل.",show_alert=True); return
+        db.executemany("UPDATE external_owner_staff SET active=0,role='عضو' WHERE owner_id=? AND chat_id=? AND user_id=?",[(uid,cid,x) for x in targets])
+        db.executemany("DELETE FROM external_owner_staff_caps WHERE owner_id=? AND chat_id=? AND user_id=?",[(uid,cid,x) for x in targets]); db.commit()
+        log_action(cid,uid,"external_owner_staff_bulk_isolated",f"targets={','.join(map(str,targets))};scope=bot_only")
+        context.user_data.pop(f"xowner_staff_selected_{cid}",None)
+        await q.edit_message_text(f"✅ تم عزل {len(targets)} مشرف(ين) وسحب صلاحياتهم من البوت في هذا القروب. لم يتم طردهم ولم تتغير رتبهم في Telegram.",reply_markup=external_owner_staff_markup(uid,cid)); return
+
     if data.startswith("xowner_staff_add:"):
         try: cid=int(data.split(":",1)[1])
         except Exception: await safe_callback_answer(q,"قروب غير صالح.",show_alert=True); return
@@ -14559,17 +14706,13 @@ async def _callback_impl(update, context):
         if not db.execute("SELECT 1 FROM external_group_control WHERE chat_id=? AND is_external=1 AND is_member=1 AND enabled=1 AND added_by=?",(cid,uid)).fetchone(): await safe_callback_answer(q,"لا تملك هذا القروب أو أنه غير نشط.",show_alert=True); return
         if target <= 0 or target == uid or not db.execute("SELECT 1 FROM external_owner_staff WHERE owner_id=? AND user_id=? AND chat_id=? AND active=1",(uid,target,cid)).fetchone():
             await safe_callback_answer(q,"الشخص غير موجود ضمن طاقم قروبك أو لا يمكن عزله.",show_alert=True); return
-        demote_ok, demote_reason = await demote_member_in_telegram(context.bot, cid, target)
-        if not demote_ok:
-            await safe_callback_answer(q, f"تعذر عزل المشرف في تيليجرام: {demote_reason}", show_alert=True)
-            await q.edit_message_text(f"❌ لم يتم العزل. {demote_reason}\nلم أزل الشخص من سجل الطاقم حتى لا يبقى مشرفًا في تيليجرام دون توضيح.", reply_markup=external_owner_staff_user_markup(uid,cid,target))
-            return
-        cur=db.execute("UPDATE external_owner_staff SET active=0 WHERE owner_id=? AND user_id=? AND chat_id=? AND active=1",(uid,target,cid))
+        # عزل من صلاحيات البوت فقط؛ لا نغيّر رتبة Telegram ولا نطرد العضو.
+        cur=db.execute("UPDATE external_owner_staff SET active=0,role='عضو' WHERE owner_id=? AND user_id=? AND chat_id=? AND active=1",(uid,target,cid))
         if not cur.rowcount:
             await safe_callback_answer(q,"هذا الشخص غير مفوض حاليًا.",show_alert=True); return
         db.execute("DELETE FROM external_owner_staff_caps WHERE owner_id=? AND user_id=? AND chat_id=?",(uid,target,cid)); db.commit()
         log_action(cid,uid,"external_owner_staff_removed",f"target={target}")
-        await q.edit_message_text(f"✅ تم عزل المستخدم {user_display_name(target)} وسحب صلاحياته من البوت في هذا القروب.\nتيليجرام: {demote_reason}",reply_markup=external_owner_staff_markup(uid,cid)); return
+        await q.edit_message_text(f"✅ تم عزل المستخدم {user_display_name(target)} وسحب صلاحياته من البوت في هذا القروب. لم تتغير رتبته في Telegram.",reply_markup=external_owner_staff_markup(uid,cid)); return
     if data == "owner_external_broadcast":
         if not is_owner(uid):
             await safe_callback_answer(q, "هذه الخاصية لمالك البوت الأساسي فقط.", show_alert=True); return
@@ -19284,6 +19427,102 @@ async def monthly_warning_report_worker(app):
             await asyncio.sleep(300)
 
 
+async def daily_system_audit_worker(app):
+    """Run a safe health audit every 24 hours, repair only known-safe runtime issues, and report to owner."""
+    await asyncio.sleep(30)  # let all startup workers settle before the first audit
+    while True:
+        started = now()
+        findings = []
+        repairs = []
+        status = "ok"
+        try:
+            # SQLite integrity and safe maintenance.
+            integrity_rows = db.execute("PRAGMA quick_check").fetchall()
+            integrity = [str(row[0]) for row in integrity_rows]
+            if integrity != ["ok"]:
+                status = "warning"
+                findings.append("فحص SQLite: " + "; ".join(integrity[:5]))
+            else:
+                findings.append("قاعدة البيانات: سليمة")
+            db.execute("PRAGMA optimize")
+            repairs.append("تنفيذ PRAGMA optimize الآمن")
+
+            # Confirm that core tables still exist; do not recreate business data tables automatically.
+            required_tables = {"logs", "settings", "watched_groups", "group_roles", "member_activity"}
+            existing_tables = {str(row[0]) for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            missing = sorted(required_tables - existing_tables)
+            if missing:
+                status = "error"
+                findings.append("جداول أساسية مفقودة: " + ", ".join(missing))
+            else:
+                findings.append("الجداول الأساسية: موجودة")
+
+            # Recover only known background workers that exited unexpectedly.
+            specs = app.bot_data.get("_background_worker_specs", [])
+            tasks = app.bot_data.get("_background_worker_tasks", [])
+            by_name = {task.get_name(): task for task in tasks if task is not None}
+            for worker, name in specs:
+                task = by_name.get(name)
+                if task is None or task.done():
+                    if task is not None and task.cancelled():
+                        # A cancelled task during normal shutdown is not a repair target.
+                        continue
+                    replacement = asyncio.create_task(worker(app), name=name)
+                    tasks = [t for t in tasks if t is not task]
+                    tasks.append(replacement)
+                    by_name[name] = replacement
+                    repairs.append(f"إعادة تشغيل المهمة الخلفية: {name}")
+                    status = "warning" if status == "ok" else status
+            app.bot_data["_background_worker_tasks"] = tasks
+
+            # Summarize actual command/action log activity from the previous 24 hours.
+            cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+            action_rows = db.execute(
+                "SELECT COALESCE(action,'غير محدد'),COUNT(*) FROM logs WHERE created_at>=? GROUP BY action ORDER BY COUNT(*) DESC LIMIT 12",
+                (cutoff,)
+            ).fetchall()
+            total_actions = sum(int(row[1] or 0) for row in action_rows)
+            findings.append(f"العمليات المسجلة خلال آخر 24 ساعة: {total_actions}")
+            if action_rows:
+                findings.append("أبرز العمليات: " + "، ".join(f"{str(a)[:45]} ({n})" for a,n in action_rows))
+            else:
+                findings.append("لا توجد عمليات مسجلة في آخر 24 ساعة")
+
+            # Surface recent error-like actions only; do not infer failures from ordinary log entries.
+            error_rows = db.execute(
+                "SELECT COUNT(*) FROM logs WHERE created_at>=? AND (LOWER(COALESCE(action,'')) LIKE '%error%' OR LOWER(COALESCE(action,'')) LIKE '%fail%' OR LOWER(COALESCE(action,'')) LIKE '%خطأ%' OR LOWER(COALESCE(action,'')) LIKE '%فشل%')",
+                (cutoff,)
+            ).fetchone()
+            error_count = int(error_rows[0] or 0) if error_rows else 0
+            findings.append(f"سجلات الإجراءات التي تحمل مؤشرات خطأ/فشل: {error_count}")
+            if error_count:
+                status = "warning" if status == "ok" else status
+
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            status = "error"
+            findings.append("تعذر إكمال الفحص: " + str(exc)[:300])
+            log.exception("Daily system audit failed")
+
+        completed = now()
+        report = "🩺 تقرير الفحص والصيانة الدوري (كل 24 ساعة)\n\n" + "\n".join("• " + x for x in findings)
+        if repairs:
+            report += "\n\n🛠️ إجراءات آمنة نُفذت:\n" + "\n".join("• " + x for x in repairs)
+        report += "\n\nالحالة: " + {"ok":"سليم", "warning":"يحتاج مراجعة", "error":"توجد مشكلة"}.get(status,status)
+        try:
+            db.execute("INSERT INTO system_audit_runs(started_at,completed_at,status,report) VALUES(?,?,?,?)", (started, completed, status, report))
+            db.commit()
+        except Exception:
+            log.exception("Could not persist daily audit report")
+        if OWNER_ID:
+            try:
+                await app.bot.send_message(chat_id=OWNER_ID, text=report[:3900])
+            except Exception as exc:
+                log.warning("Could not deliver daily audit report to owner: %s", str(exc)[:250])
+        await asyncio.sleep(24 * 60 * 60)
+
+
 async def post_init(app):
     """Start background workers and publish readiness only after Telegram/SQLite checks."""
     global HEALTH_RUNTIME_READY
@@ -19306,6 +19545,7 @@ async def post_init(app):
         (weekly_group_ad_worker, "weekly-group-ad-worker"),
         (global_ban_enforcement_worker, "global-ban-enforcement-worker"),
         (publish_campaigns_worker, "publish-campaigns-worker"),
+        (daily_system_audit_worker, "daily-system-audit-worker"),
         # Disabled per owner request: stop scheduled morning/evening group greetings.
     ]
     # Application is a library object: do not assign undocumented private attributes.
@@ -19313,6 +19553,7 @@ async def post_init(app):
     # is appropriate here and avoids PTB's warning for Application.create_task
     # calls made before the application enters its running state.
     tasks = []
+    app.bot_data["_background_worker_specs"] = worker_specs
     for worker, name in worker_specs:
         tasks.append(asyncio.create_task(worker(app), name=name))
     app.bot_data["_background_worker_tasks"] = tasks
