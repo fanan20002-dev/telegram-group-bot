@@ -5202,7 +5202,15 @@ flood_message_times = defaultdict(deque)
 flood_notice_last = {}
 
 def has_link(text):
-    return bool(text and re.search(r"(https?://|www\.|t\.me/|telegram\.me/)", text, re.I))
+    if not text:
+        return False
+    # Detect common URL forms even when members omit the protocol.
+    pattern = (
+        r"(?:https?://|www\.|t\.me/|telegram\.me/|"
+        r"telegram\.dog/|tg://|(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/|\b))"
+    )
+    return bool(re.search(pattern, str(text), re.I))
+
 
 def message_has_link(msg):
     text_value = (getattr(msg, "text", None) or "") + "\n" + (getattr(msg, "caption", None) or "")
@@ -5667,7 +5675,12 @@ async def message_filter(update, context):
     uid = msg.from_user.id if msg.from_user else 0
     register_group(chat)
 
-    if not external_group_active(chat.id):
+    # Internal owner-managed groups are not stored as active external groups.
+    # Apply moderation to internal groups normally; only pause filtering when an
+    # explicitly registered external group has been disabled by its owner.
+    _group_scope = external_group_info(chat.id)
+    _is_external_group = bool(_group_scope and _group_scope[0])
+    if _is_external_group and not external_group_active(chat.id):
         return
 
     if msg.from_user and not msg.from_user.is_bot:
