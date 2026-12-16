@@ -1043,22 +1043,50 @@ def is_direct_bot_call(message_text, bot_username=""):
     return False
 
 _auto_replies_initialized = set()
+_auto_replies_scope_cache = {}
 
 def ensure_auto_replies(chat_id):
+    """Initialize reply defaults once per group, and reconcile only when its scope changes.
+
+    This function is called from the per-message path. It must not run a batch of
+    INSERT/DELETE statements and COMMIT for every message, as that serializes the
+    SQLite connection and makes group commands/messages feel unresponsive.
+    """
     chat_id = int(chat_id)
+    scope = "internal" if is_owner_managed_group(chat_id) else "external"
+    if chat_id in _auto_replies_initialized and _auto_replies_scope_cache.get(chat_id) == scope:
+        return
+
+    changed = False
     if chat_id not in _auto_replies_initialized:
-        db.execute("INSERT OR IGNORE INTO auto_reply_settings(chat_id,enabled) VALUES(?,1)", (chat_id,))
-    # Internal groups retain the bot owner's built-in replies. External groups start empty
-    # so their owner/deputy can create a private reply set for that group only.
-    if is_owner_managed_group(chat_id):
+        cursor = db.execute(
+            "INSERT OR IGNORE INTO auto_reply_settings(chat_id,enabled) VALUES(?,1)",
+            (chat_id,)
+        )
+        changed = changed or cursor.rowcount > 0
+
+    # Internal groups retain the bot owner's built-in replies. External groups keep
+    # their own private replies and must not inherit the owner's built-in templates.
+    if scope == "internal":
         for trigger, reply in DEFAULT_AUTO_REPLIES:
-            db.execute("INSERT OR IGNORE INTO auto_replies(chat_id,trigger_text,reply_text,enabled) VALUES(?,?,?,1)", (chat_id, trigger, reply))
+            cursor = db.execute(
+                "INSERT OR IGNORE INTO auto_replies(chat_id,trigger_text,reply_text,enabled) VALUES(?,?,?,1)",
+                (chat_id, trigger, reply)
+            )
+            changed = changed or cursor.rowcount > 0
     else:
-        # Remove only the exact built-in templates from external groups; preserve user-created replies.
+        # Remove only exact built-in templates; never delete user-created replies.
         for trigger, reply in DEFAULT_AUTO_REPLIES:
-            db.execute("DELETE FROM auto_replies WHERE chat_id=? AND trigger_text=? AND reply_text=?", (chat_id, trigger, reply))
-    db.commit()
+            cursor = db.execute(
+                "DELETE FROM auto_replies WHERE chat_id=? AND trigger_text=? AND reply_text=?",
+                (chat_id, trigger, reply)
+            )
+            changed = changed or cursor.rowcount > 0
+
+    if changed:
+        db.commit()
     _auto_replies_initialized.add(chat_id)
+    _auto_replies_scope_cache[chat_id] = scope
 
 async def can_manage_group_auto_replies(bot, uid, chat_id):
     """Internal reply sets belong to the primary bot owner; external sets belong to the Telegram creator and their locally appointed general manager."""
@@ -2683,8 +2711,6 @@ def external_owner_group_markup(uid, chat_id):
             rows.append([InlineKeyboardButton("🔗 إنشاء/تجديد رابط دخول مباشر",callback_data=f"xowner_join_link:{chat_id}")])
     if owner_view or external_owner_can(uid,chat_id,"tag"):
         rows.append([InlineKeyboardButton("📣 استدعاء التاق للأعضاء",callback_data=f"xowner_tag_group:{chat_id}")])
-    if owner_view or external_owner_can(uid,chat_id,"members"):
-        rows.append([InlineKeyboardButton("⚠️ الإنذارات والمخالفات لهذا القروب",callback_data=f"external_violators:{chat_id}")])
     if owner_view or external_owner_can(uid,chat_id,"members"):
         rows.append([InlineKeyboardButton("⚠️ الإنذارات والمخالفات لهذا القروب",callback_data=f"external_violators:{chat_id}")])
     if owner_view or external_owner_can(uid,chat_id,"publish"):
