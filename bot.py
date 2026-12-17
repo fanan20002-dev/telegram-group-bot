@@ -1875,8 +1875,8 @@ async def register_warning_and_enforce(context, chat, user, reason, abusive=Fals
             try:
                 await notify_owners(
                     context,
-                    f"⚠️ حُذفت رسالة مخالفة لكن تعذر كتم العضو في القروب {chat.title or chat.id}.\\n"
-                    f"العضو: {getattr(user, 'full_name', 'عضو')} (ID: {user.id})\\n"
+                    f"⚠️ حُذفت رسالة مخالفة لكن تعذر كتم العضو في القروب {chat.title or chat.id}.\n"
+                    f"العضو: {getattr(user, 'full_name', 'عضو')} (ID: {user.id})\n"
                     "تحقق من صلاحية «تقييد الأعضاء» للبوت ورتبة العضو.",
                     "security"
                 )
@@ -3888,8 +3888,8 @@ async def help_cmd(update, context):
             "/addmanager — إضافة مدير عام\n/delmanager — إزالة مدير عام\n"
             "/addprotect — إضافة مشرف حماية\n/delprotect — إزالة مشرف حماية\n"
             "/archive_on — تفعيل أرشفة الرسائل بعد إعلانها\n"
-            "/archive_off — إيقاف أرشفة الرسائل\\n/archive — عرض سجل الرسائل الخاص\\n"
-            "/motivation — إدارة المحتوى التحفيزي اليومي وتحديد قروبات النشر (للمالك الأساسي)\\n"
+            "/archive_off — إيقاف أرشفة الرسائل\n/archive — عرض سجل الرسائل الخاص\n"
+            "/motivation — إدارة المحتوى التحفيزي اليومي وتحديد قروبات النشر (للمالك الأساسي)\n"
             "/monitor — فتح مراقبة القروبات المسجلة (عدد الأعضاء وحالة البوت والإحصائيات)\n"
             "/grantpublish USER_ID CHAT_ID — منح صلاحية النشر في قروب\n"
             "/grantcap USER_ID tag CHAT_ID — منح التاق للمشرف/المدير في قروب\n"
@@ -3963,7 +3963,7 @@ async def panel(update, context):
                 )
             return
         await update.effective_message.reply_text(
-            "🌐 لوحة القروبات الخارجية\\n\\nاختر قروبًا تملكه لإدارته، أو افتح مركز الإعلانات والنشر لقروباتك فقط.",
+            "🌐 لوحة القروبات الخارجية\n\nاختر قروبًا تملكه لإدارته، أو افتح مركز الإعلانات والنشر لقروباتك فقط.",
             reply_markup=panel_markup(uid),
         )
         return
@@ -4901,7 +4901,7 @@ async def set_lock(update, context, field=None, value=None):
         if not permitted:
             needed = "حذف الرسائل وتقييد الأعضاء والكتم" if field == "links" else "حذف الرسائل"
             await update.effective_message.reply_text(
-                f"⚠️ لم يتم تفعيل هذا القفل؛ يحتاج البوت صلاحية {needed} في تيليجرام.\\n{permission_error}"
+                f"⚠️ لم يتم تفعيل هذا القفل؛ يحتاج البوت صلاحية {needed} في تيليجرام.\n{permission_error}"
             )
             return
     if field in {"links", "photos", "videos"} and int(value) == 0 and not (
@@ -5300,7 +5300,7 @@ def has_link(text):
 
 def message_has_link(msg):
     """Detect visible URLs, hidden text links, and links embedded in captions."""
-    text_value = (getattr(msg, "text", None) or "") + "\\n" + (getattr(msg, "caption", None) or "")
+    text_value = (getattr(msg, "text", None) or "") + "\n" + (getattr(msg, "caption", None) or "")
     if has_link(text_value):
         return True
     entities = list(getattr(msg, "entities", None) or []) + list(getattr(msg, "caption_entities", None) or [])
@@ -5835,7 +5835,7 @@ async def message_filter(update, context):
     recent_message_ids[chat.id].append(msg.message_id)
     if msg.from_user and not msg.from_user.is_bot:
         def _clean_profile_name(value):
-            value = str(value or "عضو").replace("\\n", " ").replace("\\r", " ").strip()
+            value = str(value or "عضو").replace("\n", " ").replace("\r", " ").strip()
             # Older records may contain a username appended to the display name.
             value = re.sub(r"\s*\(@[A-Za-z0-9_]{5,32}\)\s*$", "", value)
             value = re.sub(r"\.{2,}", " ", value)
@@ -6058,8 +6058,8 @@ async def message_filter(update, context):
             try:
                 await notify_owners(
                     context,
-                    f"⚠️ تعذر حذف رابط مخالف في القروب {chat.title or chat.id}.\\n"
-                    f"العضو: {msg.from_user.full_name} (ID: {uid})\\n"
+                    f"⚠️ تعذر حذف رابط مخالف في القروب {chat.title or chat.id}.\n"
+                    f"العضو: {msg.from_user.full_name} (ID: {uid})\n"
                     "تحقق من أن البوت مشرف ويملك صلاحية حذف الرسائل.",
                     "security"
                 )
@@ -6198,8 +6198,8 @@ async def edited_filter(update, context):
                 try:
                     await notify_owners(
                         context,
-                        f"⚠️ تعذر حذف رابط أُضيف بتعديل رسالة في القروب {chat.title or chat.id}.\\n"
-                        f"العضو: {user.full_name} (ID: {uid})\\n"
+                        f"⚠️ تعذر حذف رابط أُضيف بتعديل رسالة في القروب {chat.title or chat.id}.\n"
+                        f"العضو: {user.full_name} (ID: {uid})\n"
                         "تحقق من صلاحية حذف الرسائل للبوت.",
                         "security"
                     )
@@ -6643,9 +6643,9 @@ async def chat_member_handler(update, context):
             except Exception as exc:
                 log.warning("Could not block unauthorized direct add chat=%s user=%s actor=%s: %s", chat_id, member.id, actor_id, exc)
             blocked_notice = (
-                f"🔐 تم منع إضافة عضو دون صلاحية\\nالقروب: {cm.chat.title or chat_id}\\n"
-                f"العضو: {member.full_name or 'عضو'} (ID: {member.id})\\n"
-                f"مصدر الإضافة: {actor_id or 'غير محدد'}\\nالإضافة المباشرة متاحة للإدارة المخوّلة فقط."
+                f"🔐 تم منع إضافة عضو دون صلاحية\nالقروب: {cm.chat.title or chat_id}\n"
+                f"العضو: {member.full_name or 'عضو'} (ID: {member.id})\n"
+                f"مصدر الإضافة: {actor_id or 'غير محدد'}\nالإضافة المباشرة متاحة للإدارة المخوّلة فقط."
             )
             if not await notify_external_group_owner(context, chat_id, blocked_notice):
                 await notify_owner_and_deputies(context, blocked_notice)
@@ -6688,8 +6688,8 @@ async def chat_member_handler(update, context):
         if not admin_removed:
             # لا تُرسل إشعارات دخول/خروج القروبات الخارجية؛ يستمر تسجيل الحدث داخليًا فقط.
             join_notice = (
-            f"👋 دخول عضو جديد\\nالقروب: {cm.chat.title or chat_id}\\n"
-            f"العضو: {member.full_name or 'عضو'}\\nالمعرّف: {member.id}\\n"
+            f"👋 دخول عضو جديد\nالقروب: {cm.chat.title or chat_id}\n"
+            f"العضو: {member.full_name or 'عضو'}\nالمعرّف: {member.id}\n"
             f"بواسطة: {getattr(membership_actor, 'full_name', 'رابط/طلب انضمام') if membership_actor else 'رابط/طلب انضمام'}"
         )
         _ext_owner_row = db.execute("SELECT is_external,added_by FROM external_group_control WHERE chat_id=?", (int(chat_id),)).fetchone()
@@ -14810,34 +14810,34 @@ async def _callback_impl(update, context):
         row=db.execute("SELECT COALESCE(SUM(message_count),0),COUNT(*) FROM weekly_message_activity WHERE chat_id=? AND week_start=?",(cid,week)).fetchone()
         known=db.execute("SELECT COUNT(*) FROM member_activity WHERE chat_id=?",(cid,)).fetchone()[0]
         top=db.execute("SELECT COALESCE(ma.display_name,'عضو'),wa.message_count FROM weekly_message_activity wa LEFT JOIN member_activity ma ON ma.chat_id=wa.chat_id AND ma.user_id=wa.user_id WHERE wa.chat_id=? AND wa.week_start=? ORDER BY wa.message_count DESC LIMIT 5",(cid,week)).fetchall()
-        top_text="\\n".join(f"{i}. {name} — {count}" for i,(name,count) in enumerate(top,1)) or "لا توجد بيانات كافية"
-        await q.edit_message_text(f"📊 إحصائيات القروب\\nالرسائل هذا الأسبوع: {row[0]}\\nالأعضاء المتفاعلون: {row[1]}\\nالأعضاء المسجلون: {known}\\n\\n🏆 الأكثر تفاعلًا:\\n{top_text}",reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ لوحة القروب",callback_data=f"xowner_group:{cid}")]])); return
+        top_text="\n".join(f"{i}. {name} — {count}" for i,(name,count) in enumerate(top,1)) or "لا توجد بيانات كافية"
+        await q.edit_message_text(f"📊 إحصائيات القروب\nالرسائل هذا الأسبوع: {row[0]}\nالأعضاء المتفاعلون: {row[1]}\nالأعضاء المسجلون: {known}\n\n🏆 الأكثر تفاعلًا:\n{top_text}",reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ لوحة القروب",callback_data=f"xowner_group:{cid}")]])); return
     if data.startswith("xowner_logs:"):
         try: cid=int(data.split(":",1)[1])
         except Exception: await safe_callback_answer(q,"القروب غير صحيح.",show_alert=True); return
         if not external_owner_can(uid,cid,"logs"):
             await safe_callback_answer(q,"لا تملك صلاحية السجل لهذا القروب.",show_alert=True); return
         rows=db.execute("SELECT action,details,created_at FROM logs WHERE chat_id=? ORDER BY id DESC LIMIT 15",(cid,)).fetchall()
-        body="\\n".join(f"• {a}: {d or ''} ({t or ''})" for a,d,t in rows) or "لا توجد عمليات مسجلة."
-        await q.edit_message_text("📋 آخر عمليات القروب\\n\\n"+body[:3800],reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ لوحة القروب",callback_data=f"xowner_group:{cid}")]])); return
+        body="\n".join(f"• {a}: {d or ''} ({t or ''})" for a,d,t in rows) or "لا توجد عمليات مسجلة."
+        await q.edit_message_text("📋 آخر عمليات القروب\n\n"+body[:3800],reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ لوحة القروب",callback_data=f"xowner_group:{cid}")]])); return
     if data.startswith("xowner_members:"):
         try: cid=int(data.split(":",1)[1])
         except Exception: await safe_callback_answer(q,"القروب غير صحيح.",show_alert=True); return
         if not external_owner_can(uid,cid,"members"):
             await safe_callback_answer(q,"لا تملك صلاحية إدارة الأعضاء.",show_alert=True); return
         rows=db.execute("SELECT user_id,display_name,username,message_count FROM member_activity WHERE chat_id=? ORDER BY message_count DESC LIMIT 30",(cid,)).fetchall()
-        body="\\n".join(f"• {name or 'عضو'} — {('@'+username) if username else user_id} — {count} رسالة" for user_id,name,username,count in rows) or "لا توجد أسماء مسجلة بعد."
-        await q.edit_message_text("👥 الأعضاء المعروفون لدى البوت (آخر 30 حسب النشاط)\\n\\n"+body[:3800],reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ لوحة القروب",callback_data=f"xowner_group:{cid}")]])); return
+        body="\n".join(f"• {name or 'عضو'} — {('@'+username) if username else user_id} — {count} رسالة" for user_id,name,username,count in rows) or "لا توجد أسماء مسجلة بعد."
+        await q.edit_message_text("👥 الأعضاء المعروفون لدى البوت (آخر 30 حسب النشاط)\n\n"+body[:3800],reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ لوحة القروب",callback_data=f"xowner_group:{cid}")]])); return
     if data.startswith("xowner_role_owner:") or data.startswith("xowner_role_deputy:"):
         try: cid=int(data.split(":",1)[1])
         except Exception: await safe_callback_answer(q,"القروب غير صحيح.",show_alert=True); return
         if not is_external_group_owner(uid) or not db.execute("SELECT 1 FROM external_group_control WHERE chat_id=? AND added_by=? AND is_external=1",(cid,uid)).fetchone():
             await safe_callback_answer(q,"هذه المعلومات متاحة لمالك هذا القروب فقط.",show_alert=True); return
         if data.startswith("xowner_role_owner:"):
-            text="👑 المالك الأساسي\\nأنت مالك هذا القروب الخارجي، وتملك صلاحيات إدارته."
+            text="👑 المالك الأساسي\nأنت مالك هذا القروب الخارجي، وتملك صلاحيات إدارته."
         else:
             deputy=db.execute("SELECT user_id,role FROM external_owner_staff WHERE owner_id=? AND chat_id=? AND active=1 AND role='نائب' ORDER BY user_id",(uid,cid)).fetchall()
-            text="🛡️ نائب المالك\\n"+("\\n".join(f"• {x[0]}" for x in deputy) if deputy else "لم يتم تعيين نائب لهذا القروب بعد.")
+            text="🛡️ نائب المالك\n"+("\n".join(f"• {x[0]}" for x in deputy) if deputy else "لم يتم تعيين نائب لهذا القروب بعد.")
         await q.edit_message_text(text,reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("👮 إدارة الإشراف",callback_data=f"xowner_staff:{cid}")],[InlineKeyboardButton("⬅️ لوحة القروب",callback_data=f"xowner_group:{cid}")]])); return
     if data.startswith("xowner_join_requests:"):
         try: cid=int(data.split(":",1)[1])
@@ -15290,7 +15290,7 @@ async def _callback_impl(update, context):
                 or capability_group_ids(uid, "join_approval") or _has_external_review_scope):
             await safe_callback_answer(q, "تحتاج إلى صلاحية مراجعة المحظورين أو المرفوضين أو طلبات العودة.", show_alert=True); return
         await q.edit_message_text(
-            "🚫 المحظورون والمرفوضون وطلبات العودة\\nاختر القروب لمراجعة السجلات واتخاذ الإجراء المسموح لك. "
+            "🚫 المحظورون والمرفوضون وطلبات العودة\nاختر القروب لمراجعة السجلات واتخاذ الإجراء المسموح لك. "
             "مالك البوت يرى القروبات الداخلية والخارجية، ومالك القروب الخارجي وموظفوه يرون قروباتهم وصلاحياتهم فقط.",
             reply_markup=restricted_groups_markup(uid)
         ); return
@@ -15655,7 +15655,7 @@ async def _callback_impl(update, context):
         if not is_owner(uid):
             await safe_callback_answer(q, "هذه اللوحة للمالك الأساسي فقط.", show_alert=True); return
         await q.edit_message_text(
-            "🏠 إدارة صلاحيات القروبات الداخلية\\n\\nيمكنك تشغيل أو إيقاف كل ميزة لجميع القروبات الداخلية، أو فتح قروب محدد لتخصيص صلاحياته.",
+            "🏠 إدارة صلاحيات القروبات الداخلية\n\nيمكنك تشغيل أو إيقاف كل ميزة لجميع القروبات الداخلية، أو فتح قروب محدد لتخصيص صلاحياته.",
             reply_markup=internal_groups_controls_markup()); return
 
     if data == "internal_group_list":
@@ -15672,7 +15672,7 @@ async def _callback_impl(update, context):
             await safe_callback_answer(q, "هذا القروب ليس ضمن القروبات الداخلية المسجلة.", show_alert=True); return
         title_row = db.execute("SELECT title FROM watched_groups WHERE chat_id=?", (internal_cid,)).fetchone()
         title = title_row[0] if title_row else str(internal_cid)
-        await q.edit_message_text(f"🏠 صلاحيات القروب الداخلي\\n{html.escape(title)}\\nID: {internal_cid}\\n\\nاضغط على الميزة لتبديلها.", parse_mode="HTML",
+        await q.edit_message_text(f"🏠 صلاحيات القروب الداخلي\n{html.escape(title)}\nID: {internal_cid}\n\nاضغط على الميزة لتبديلها.", parse_mode="HTML",
                                   reply_markup=internal_group_manage_markup(internal_cid)); return
 
     if data.startswith("internal_service_toggle:"):
@@ -16129,7 +16129,7 @@ async def _callback_impl(update, context):
             for cap, label in STAFF_CAPABILITY_LABELS.items()
         )
         await q.edit_message_text(
-            f"🛡️ صلاحيات نائب المالك\\nالمستخدم: {user_display_name(target_uid)}\\nID: {target_uid}\\n\\n{status}\\n\\n"
+            f"🛡️ صلاحيات نائب المالك\nالمستخدم: {user_display_name(target_uid)}\nID: {target_uid}\n\n{status}\n\n"
             "اضغط على أي صلاحية لمنحها أو سحبها. تُحفظ التغييرات مباشرةً.",
             reply_markup=InlineKeyboardMarkup(buttons)
         ); return
@@ -16180,7 +16180,7 @@ async def _callback_impl(update, context):
             for item_cap, label in STAFF_CAPABILITY_LABELS.items()
         )
         await q.edit_message_text(
-            f"🛡️ صلاحيات نائب المالك\\nالمستخدم: {user_display_name(target_uid)}\\nID: {target_uid}\\n\\n{status}\\n\\n"
+            f"🛡️ صلاحيات نائب المالك\nالمستخدم: {user_display_name(target_uid)}\nID: {target_uid}\n\n{status}\n\n"
             "اضغط على أي صلاحية لمنحها أو سحبها. تُحفظ التغييرات مباشرةً.",
             reply_markup=InlineKeyboardMarkup(buttons)
         ); return
