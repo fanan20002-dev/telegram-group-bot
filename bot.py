@@ -816,6 +816,16 @@ db.execute("""CREATE TABLE IF NOT EXISTS owner_global_feature_controls(
     updated_by INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(scope,feature)
 )""")
+# Per-group overrides let the primary owner target one, several, or all groups.
+# Missing rows inherit the scope-wide default above.
+db.execute("""CREATE TABLE IF NOT EXISTS owner_group_feature_overrides(
+    chat_id INTEGER NOT NULL,
+    feature TEXT NOT NULL CHECK(feature IN ('stats','auto_replies')),
+    enabled INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL DEFAULT '',
+    updated_by INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(chat_id,feature)
+)""")
 db.execute("""CREATE TABLE IF NOT EXISTS friday_reminder_sent(
     chat_id INTEGER NOT NULL,
     friday_date TEXT NOT NULL,
@@ -877,6 +887,9 @@ def owner_global_control_enabled(chat_id, feature):
     scope = group_control_scope(chat_id)
     if scope == "unknown":
         return False
+    override = db.execute("SELECT enabled FROM owner_group_feature_overrides WHERE chat_id=? AND feature=?", (int(chat_id),feature)).fetchone()
+    if override is not None:
+        return bool(override[0])
     row = db.execute("SELECT enabled FROM owner_global_feature_controls WHERE scope=? AND feature=?", (scope,feature)).fetchone()
     return bool(row[0]) if row else True
 
@@ -15374,19 +15387,106 @@ async def _callback_impl(update, context):
     if data == "xowner_campaign_cancel":
         for k in ("awaiting_xowner_campaign_content","awaiting_xowner_campaign_schedule","xowner_campaign_draft","xowner_targets"): context.user_data.pop(k,None)
         await q.edit_message_text("تم إلغاء الإعلان.",reply_markup=panel_markup(uid) if (is_external_group_owner(uid) or is_external_group_staff(uid)) else None); return
+    if data.startswith("owner_gsel_open:"):
+        if not is_owner(uid):
+            await safe_callback_answer(q, "هذه الإعدادات للمالك الأساسي فقط.", show_alert=True); return
+        try:
+            _, scope, feature = data.split(":", 2)
+            if scope not in {"internal", "external"} or feature not in {"stats", "auto_replies"}: raise ValueError()
+        except ValueError:
+            await safe_callback_answer(q, "إعداد غير صحيح.", show_alert=True); return
+        if scope == "internal":
+            groups = owner_managed_group_rows()
+        else:
+            groups = db.execute("SELECT chat_id, COALESCE(NULLIF(title,''),CAST(chat_id AS TEXT)) FROM external_group_control WHERE is_external=1 AND COALESCE(enabled,1)=1 AND COALESCE(is_member,1)=1 ORDER BY title,chat_id").fetchall()
+        key = f"owner_gsel_{scope}_{feature}"
+        selected = set(int(x) for x in context.user_data.get(key, []))
+        selected.intersection_update({int(g[0]) for g in groups})
+        context.user_data[key] = list(selected)
+        rows = [[InlineKeyboardButton(("✅ " if int(cid) in selected else "⬜ ") + str(title or cid)[:42], callback_data=f"owner_gsel_toggle:{scope}:{feature}:{cid}")] for cid,title in groups[:45]]
+        rows.append([InlineKeyboardButton(f"🌐 تحديد جميع القروبات ({len(groups)})", callback_data=f"owner_gsel_all:{scope}:{feature}"), InlineKeyboardButton("🧹 إلغاء التحديد", callback_data=f"owner_gsel_clear:{scope}:{feature}")])
+        rows.append([InlineKeyboardButton(f"⏸️ إيقاف المحدد ({len(selected)})", callback_data=f"owner_gapply:{scope}:{feature}:0"), InlineKeyboardButton(f"▶️ تشغيل المحدد ({len(selected)})", callback_data=f"owner_gapply:{scope}:{feature}:1")])
+        rows.append([InlineKeyboardButton("⬅️ رجوع لاختيار الميزة", callback_data=f"owner_gscope:{scope}")])
+        await q.edit_message_text(f"🎯 تحديد القروبات — {'الداخلية' if scope == 'internal' else 'الخارجية'}\nالميزة: {'الإحصائيات' if feature == 'stats' else 'الردود الآلية'}\n\nحدد قروباً أو عدة قروبات، أو اختر تحديد الجميع. التغيير سيطبق على المحدد فقط.", reply_markup=InlineKeyboardMarkup(rows)); return
+
+    if data.startswith(("owner_gsel_toggle:", "owner_gsel_all:", "owner_gsel_clear:", "owner_gapply:")):
+        if not is_owner(uid):
+            await safe_callback_answer(q, "هذه الإعدادات للمالك الأساسي فقط.", show_alert=True); return
+        parts = data.split(":")
+        try:
+            action = parts[0]
+            scope, feature = parts[1], parts[2]
+            if scope not in {"internal", "external"} or feature not in {"stats", "auto_replies"}: raise ValueError()
+        except Exception:
+            await safe_callback_answer(q, "بيانات غير صحيحة.", show_alert=True); return
+        if scope == "internal": groups = owner_managed_group_rows()
+        else: groups = db.execute("SELECT chat_id, COALESCE(NULLIF(title,''),CAST(chat_id AS TEXT)) FROM external_group_control WHERE is_external=1 AND COALESCE(enabled,1)=1 AND COALESCE(is_member,1)=1 ORDER BY title,chat_id").fetchall()
+        available = {int(g[0]) for g in groups}
+        key = f"owner_gsel_{scope}_{feature}"
+        selected = set(int(x) for x in context.user_data.get(key, [])) & available
+        if action == "owner_gsel_toggle":
+            cid = int(parts[3])
+            if cid not in available: await safe_callback_answer(q, "القروب لم يعد ضمن القروبات النشطة.", show_alert=True); return
+            if cid in selected: selected.remove(cid)
+            else: selected.add(cid)
+        elif action == "owner_gsel_all": selected = set(available)
+        elif action == "owner_gsel_clear": selected = set()
+        elif action == "owner_gapply":
+            value = int(parts[3])
+            if value not in (0,1) or not selected: await safe_callback_answer(q, "حدد قروباً واحداً على الأقل.", show_alert=True); return
+            db.executemany("INSERT INTO owner_group_feature_overrides(chat_id,feature,enabled,updated_at,updated_by) VALUES(?,?,?,?,?) ON CONFLICT(chat_id,feature) DO UPDATE SET enabled=excluded.enabled,updated_at=excluded.updated_at,updated_by=excluded.updated_by", [(cid,feature,value,now(),uid) for cid in selected])
+            db.commit()
+            await safe_callback_answer(q, f"تم {'تشغيل' if value else 'إيقاف'} الميزة في {len(selected)} قروب محدد.", show_alert=True)
+        context.user_data[key] = sorted(selected)
+        rows = [[InlineKeyboardButton(("✅ " if int(cid) in selected else "⬜ ") + str(title or cid)[:42], callback_data=f"owner_gsel_toggle:{scope}:{feature}:{cid}")] for cid,title in groups[:45]]
+        rows.append([InlineKeyboardButton(f"🌐 تحديد جميع القروبات ({len(groups)})", callback_data=f"owner_gsel_all:{scope}:{feature}"), InlineKeyboardButton("🧹 إلغاء التحديد", callback_data=f"owner_gsel_clear:{scope}:{feature}")])
+        rows.append([InlineKeyboardButton(f"⏸️ إيقاف المحدد ({len(selected)})", callback_data=f"owner_gapply:{scope}:{feature}:0"), InlineKeyboardButton(f"▶️ تشغيل المحدد ({len(selected)})", callback_data=f"owner_gapply:{scope}:{feature}:1")])
+        rows.append([InlineKeyboardButton("⬅️ رجوع للتحكم الجماعي", callback_data="owner_global_controls")])
+        await q.edit_message_text(f"🎯 تحديد القروبات — {'الداخلية' if scope == 'internal' else 'الخارجية'}\nالميزة: {'الإحصائيات' if feature == 'stats' else 'الردود الآلية'}\n\nالمحدد: {len(selected)} من {len(groups)}", reply_markup=InlineKeyboardMarkup(rows)); return
+
     if data == "owner_global_controls":
         if not is_owner(uid):
             await safe_callback_answer(q, "هذه الإعدادات للمالك الأساسي فقط.", show_alert=True); return
-        def _status(scope, feature):
-            return "🟢 مفعّل" if owner_global_control_state(scope,feature) else "⏸️ متوقف"
         rows = [
-            [InlineKeyboardButton(f"📊 إحصائيات القروبات الداخلية: {_status('internal','stats')}", callback_data="owner_global_flip:internal:stats")],
-            [InlineKeyboardButton(f"🌐 إحصائيات القروبات الخارجية: {_status('external','stats')}", callback_data="owner_global_flip:external:stats")],
-            [InlineKeyboardButton(f"💬 الردود الآلية للقروبات الداخلية: {_status('internal','auto_replies')}", callback_data="owner_global_flip:internal:auto_replies")],
-            [InlineKeyboardButton(f"🌐💬 الردود الآلية للقروبات الخارجية: {_status('external','auto_replies')}", callback_data="owner_global_flip:external:auto_replies")],
+            [InlineKeyboardButton("🏠 القروبات الداخلية", callback_data="owner_gscope:internal")],
+            [InlineKeyboardButton("🌐 القروبات الخارجية", callback_data="owner_gscope:external")],
             [InlineKeyboardButton("⬅️ لوحة المالك", callback_data="home")],
         ]
-        await q.edit_message_text("🎛️ التحكم الجماعي — المالك الأساسي فقط\n\nكل مفتاح يؤثر على مجموعته المحددة، ولا يحذف بيانات الإحصائيات أو إعدادات الردود.", reply_markup=InlineKeyboardMarkup(rows)); return
+        await q.edit_message_text("🎛️ التحكم الجماعي\n\nالخطوة ١ من ٣: اختر نطاق القروبات الذي تريد إدارته.\nبعدها اختر الميزة، ثم حدد قروباً أو عدة قروبات أو جميع قروبات النطاق.", reply_markup=InlineKeyboardMarkup(rows)); return
+
+    if data.startswith("owner_gscope:"):
+        if not is_owner(uid):
+            await safe_callback_answer(q, "هذه الإعدادات للمالك الأساسي فقط.", show_alert=True); return
+        scope = data.split(":", 1)[1]
+        if scope not in {"internal", "external"}:
+            await safe_callback_answer(q, "نطاق غير صحيح.", show_alert=True); return
+        scope_title = "القروبات الداخلية" if scope == "internal" else "القروبات الخارجية"
+        def _status(feature):
+            return "🟢 مفعّل" if owner_global_control_state(scope, feature) else "⏸️ متوقف"
+        rows = [
+            [InlineKeyboardButton(f"📊 الإحصائيات — {_status('stats')}", callback_data=f"owner_gscope_feature:{scope}:stats")],
+            [InlineKeyboardButton(f"💬 الردود الآلية — {_status('auto_replies')}", callback_data=f"owner_gscope_feature:{scope}:auto_replies")],
+            [InlineKeyboardButton("⬅️ اختيار نوع القروبات", callback_data="owner_global_controls")],
+        ]
+        await q.edit_message_text(f"🎛️ التحكم الجماعي\n\nالنطاق: {scope_title}\nالخطوة ٢ من ٣: اختر الميزة التي تريد التحكم بها.", reply_markup=InlineKeyboardMarkup(rows)); return
+
+    if data.startswith("owner_gscope_feature:"):
+        if not is_owner(uid):
+            await safe_callback_answer(q, "هذه الإعدادات للمالك الأساسي فقط.", show_alert=True); return
+        try:
+            _, scope, feature = data.split(":", 2)
+            if scope not in {"internal", "external"} or feature not in {"stats", "auto_replies"}: raise ValueError()
+        except ValueError:
+            await safe_callback_answer(q, "اختيار غير صحيح.", show_alert=True); return
+        scope_title = "القروبات الداخلية" if scope == "internal" else "القروبات الخارجية"
+        feature_title = "الإحصائيات" if feature == "stats" else "الردود الآلية"
+        status = "🟢 مفعّل" if owner_global_control_state(scope, feature) else "⏸️ متوقف"
+        rows = [
+            [InlineKeyboardButton("🎯 تحديد قروب أو عدة قروبات", callback_data=f"owner_gsel_open:{scope}:{feature}")],
+            [InlineKeyboardButton(f"🌐 تشغيل/إيقاف جميع القروبات ({status})", callback_data=f"owner_global_flip:{scope}:{feature}")],
+            [InlineKeyboardButton("⬅️ اختيار الميزة", callback_data=f"owner_gscope:{scope}")],
+        ]
+        await q.edit_message_text(f"🎛️ التحكم الجماعي\n\nالنطاق: {scope_title}\nالميزة: {feature_title}\nالخطوة ٣ من ٣: اختر التحكم بقروبات محددة أو بجميع قروبات النطاق.", reply_markup=InlineKeyboardMarkup(rows)); return
 
     if data.startswith("owner_global_flip:"):
         if not is_owner(uid):
@@ -15398,17 +15498,22 @@ async def _callback_impl(update, context):
             await safe_callback_answer(q, "إعداد غير صحيح.", show_alert=True); return
         enabled = not owner_global_control_state(scope,feature)
         set_owner_global_control(scope,feature,enabled,uid)
+        # A scope-wide action means ALL groups in that scope; clear older per-group
+        # exceptions so the new all-groups choice is not shadowed by stale overrides.
+        _scope_flag = 0 if scope == "internal" else 1
+        db.execute("DELETE FROM owner_group_feature_overrides WHERE feature=? AND chat_id IN (SELECT chat_id FROM external_group_control WHERE is_external=?)", (feature,_scope_flag))
+        db.commit()
         labels = {("internal","stats"):"إحصائيات القروبات الداخلية",("external","stats"):"إحصائيات القروبات الخارجية",("internal","auto_replies"):"الردود الآلية للقروبات الداخلية",("external","auto_replies"):"الردود الآلية للقروبات الخارجية"}
         await safe_callback_answer(q, f"تم {'تشغيل' if enabled else 'إيقاف'} {labels[(scope,feature)]}.", show_alert=True)
-        def _status(scope, feature): return "🟢 مفعّل" if owner_global_control_state(scope,feature) else "⏸️ متوقف"
+        scope_title = "القروبات الداخلية" if scope == "internal" else "القروبات الخارجية"
+        feature_title = "الإحصائيات" if feature == "stats" else "الردود الآلية"
+        status = "🟢 مفعّل" if owner_global_control_state(scope, feature) else "⏸️ متوقف"
         rows = [
-            [InlineKeyboardButton(f"📊 إحصائيات القروبات الداخلية: {_status('internal','stats')}", callback_data="owner_global_flip:internal:stats")],
-            [InlineKeyboardButton(f"🌐 إحصائيات القروبات الخارجية: {_status('external','stats')}", callback_data="owner_global_flip:external:stats")],
-            [InlineKeyboardButton(f"💬 الردود الآلية للقروبات الداخلية: {_status('internal','auto_replies')}", callback_data="owner_global_flip:internal:auto_replies")],
-            [InlineKeyboardButton(f"🌐💬 الردود الآلية للقروبات الخارجية: {_status('external','auto_replies')}", callback_data="owner_global_flip:external:auto_replies")],
-            [InlineKeyboardButton("⬅️ لوحة المالك", callback_data="home")],
+            [InlineKeyboardButton("🎯 تحديد قروب أو عدة قروبات", callback_data=f"owner_gsel_open:{scope}:{feature}")],
+            [InlineKeyboardButton(f"🌐 تشغيل/إيقاف جميع القروبات ({status})", callback_data=f"owner_global_flip:{scope}:{feature}")],
+            [InlineKeyboardButton("⬅️ اختيار الميزة", callback_data=f"owner_gscope:{scope}")],
         ]
-        await q.edit_message_text("🎛️ التحكم الجماعي — المالك الأساسي فقط\n\nكل مفتاح يؤثر على مجموعته المحددة، ولا يحذف بيانات الإحصائيات أو إعدادات الردود.", reply_markup=InlineKeyboardMarkup(rows)); return
+        await q.edit_message_text(f"🎛️ التحكم الجماعي\n\nالنطاق: {scope_title}\nالميزة: {feature_title}\nاختر التحكم بقروبات محددة أو بجميع قروبات النطاق.", reply_markup=InlineKeyboardMarkup(rows)); return
 
     if data == "group_controls":
         if not (is_owner(uid) or is_deputy_owner(uid)):
