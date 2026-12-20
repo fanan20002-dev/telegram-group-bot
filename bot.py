@@ -308,6 +308,11 @@ db.execute("""CREATE TABLE IF NOT EXISTS external_global_service_state(
     updated_at TEXT NOT NULL DEFAULT '', updated_by INTEGER NOT NULL DEFAULT 0
 )""")
 db.execute("INSERT OR IGNORE INTO external_global_service_state(id,enabled,updated_at,updated_by) VALUES(1,1,'',0)")
+db.execute("""CREATE TABLE IF NOT EXISTS group_ai_sessions(
+    chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, display_name TEXT NOT NULL DEFAULT '',
+    history_json TEXT NOT NULL DEFAULT '[]', last_active REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY(chat_id,user_id)
+)""")
 db.commit()
 # Additive migration: track verified Telegram membership without deleting historical group settings.
 try:
@@ -1848,6 +1853,8 @@ def external_group_cap_enabled(chat_id, capability):
         cap = db.execute("SELECT enabled FROM external_group_capabilities WHERE chat_id=? AND capability=?", (chat_id, capability)).fetchone()
         return bool(cap and cap[0])
     cap = db.execute("SELECT enabled FROM internal_group_capabilities WHERE chat_id=? AND capability=?", (chat_id, capability)).fetchone()
+    if capability == "ai":
+        return bool(cap[0]) if cap else False
     return bool(cap[0]) if cap else True
 
 
@@ -2364,6 +2371,7 @@ EXTERNAL_CAPABILITY_LABELS = {
     "settings": "⚙️ إعدادات القروب",
     "welcome": "👋 الترحيب",
     "stats": "📊 الإحصائيات",
+    "ai": "🧠 الذكاء الاصطناعي للمحادثات",
 }
 
 
@@ -2701,8 +2709,6 @@ def external_group_manage_markup(chat_id, uid=None):
                                   callback_data=f"external_toggle:{chat_id}")]
     ]
     for cap, label in EXTERNAL_CAPABILITY_LABELS.items():
-        if cap == "ai":
-            continue
         enabled_row = db.execute("SELECT enabled FROM external_group_capabilities WHERE chat_id=? AND capability=?", (chat_id, cap)).fetchone()
         active = bool(enabled_row and enabled_row[0])
         rows.append([InlineKeyboardButton(("✅ " if active else "⬜ ") + label, callback_data=f"external_cap:{chat_id}:{cap}")])
@@ -2746,8 +2752,6 @@ def internal_group_manage_markup(chat_id):
     rows = [[InlineKeyboardButton(("⏸️ إيقاف البوت عن القروب" if state and state[0] else "▶️ تفعيل البوت للقروب"),
                                   callback_data=f"internal_service_toggle:{int(chat_id)}")]]
     for cap, label in EXTERNAL_CAPABILITY_LABELS.items():
-        if cap == "ai":
-            continue
         row = db.execute("SELECT enabled FROM internal_group_capabilities WHERE chat_id=? AND capability=?", (int(chat_id), cap)).fetchone()
         active = bool(row[0]) if row else True
         rows.append([InlineKeyboardButton(("✅ " if active else "⬜ ") + label, callback_data=f"internal_cap_toggle:{int(chat_id)}:{cap}")])
@@ -2807,6 +2811,7 @@ EXTERNAL_OWNER_CAPS = {
     "protection": "🛡️ الحماية", "stats": "📊 الإحصائيات",
     "logs": "📋 السجلات",
     "replies": "💬 إدارة الردود الآلية",
+    "ai": "🧠 استخدام الذكاء الاصطناعي",
     "tag": "📣 استدعاء التاق للأعضاء",
     "manage_staff": "👑 إدارة النائب والمشرفين والمدراء",
     "join_approval": "🚪 مراجعة طلبات الانضمام",
@@ -6307,6 +6312,104 @@ async def message_filter(update, context):
             await register_warning_and_enforce(
                 context, chat, msg.from_user, f"إرسال {reason} ممنوع", media_violation=True
             )
+
+_GROUP_AI_END_PHRASES = {
+    "شكرا بوت", "شكرا يا بوت", "شكرا", "يعطيك العافيه", "خلاص", "انتهينا",
+    "انهاء المحادثه", "انهي المحادثه", "مع السلامه", "باي"
+}
+_GROUP_AI_MAX_HISTORY = 12
+_GROUP_AI_SESSION_TTL = 1800
+
+
+def _group_ai_enabled(chat_id):
+    row = db.execute("SELECT is_external,enabled FROM external_group_control WHERE chat_id=?", (int(chat_id),)).fetchone()
+    if not row or not row[1]:
+        return False
+    return external_group_active(chat_id) and external_group_cap_enabled(chat_id, "ai")
+
+
+async def group_ai_conversation_handler(update, context):
+    """Group AI chat, isolated by (chat_id,user_id), started by mention/reply and continued until exit."""
+    msg = update.effective_message
+    chat = update.effective_chat
+    user = update.effective_user
+    if not msg or not chat or not user or user.is_bot or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return
+    if not msg.text or msg.text.startswith("/") or not OPENAI_API_KEY:
+        return
+    if not _group_ai_enabled(chat.id):
+        return
+
+    bot_user = context.bot_data.get("group_ai_bot_user")
+    if bot_user is None:
+        try:
+            bot_user = await context.bot.get_me()
+            context.bot_data["group_ai_bot_user"] = bot_user
+        except Exception as exc:
+            log.warning("Could not resolve bot identity for group AI: %s", exc)
+            return
+    direct = is_direct_bot_call(msg.text, getattr(bot_user, "username", "") or "")
+    replied_to_bot = bool(msg.reply_to_message and msg.reply_to_message.from_user and
+                          msg.reply_to_message.from_user.id == bot_user.id)
+    session = db.execute("SELECT history_json,last_active FROM group_ai_sessions WHERE chat_id=? AND user_id=?",
+                         (int(chat.id), int(user.id))).fetchone()
+    active = bool(session and time.time() - float(session[1] or 0) <= _GROUP_AI_SESSION_TTL)
+    clean_text = re.sub(r"@" + re.escape(getattr(bot_user, "username", "") or "(?!)"), "", msg.text, flags=re.I).strip()
+    normalized = normalize_auto_reply(clean_text)
+
+    if active and normalized in {normalize_auto_reply(x) for x in _GROUP_AI_END_PHRASES}:
+        db.execute("DELETE FROM group_ai_sessions WHERE chat_id=? AND user_id=?", (int(chat.id), int(user.id)))
+        db.commit()
+        await msg.reply_text(f"العفو يا {('خلود' if user.id == 8992518508 else (user.first_name or 'صديقي'))} 🌷 سعدت بالحديث معك. إذا احتجتني نادني من جديد.")
+        return
+    if not active and not (direct or replied_to_bot):
+        return
+    if not clean_text:
+        await msg.reply_text(f"هلا {('خلود' if user.id == 8992518508 else (user.first_name or 'صديقي'))}، كيف أقدر أساعدك؟")
+        return
+
+    history = []
+    if active:
+        try:
+            history = json.loads(session[0] or "[]")
+            if not isinstance(history, list): history = []
+        except Exception:
+            history = []
+    display_name = "خلود" if user.id == 8992518508 else (user.first_name or "عضو")
+    system_prompt = (
+        "أنت مساعد ودود داخل مجموعة تيليجرام. أجب بالعربية وبأسلوب طبيعي مختصر ومحترم. "
+        f"خاطب العضو باسم {display_name} عند ملاءمة ذلك. لا تدّع أنك تعرف معلومات غير مذكورة، "
+        "ولا تكشف بيانات الأعضاء أو المحادثات الخاصة. أنت تتحدث مع عضو واحد، ولا تخلط سياقه بسياق غيره."
+    )
+    history = history[-(_GROUP_AI_MAX_HISTORY-1):]
+    history.append({"role":"user", "content":clean_text[:4000]})
+    try:
+        async with httpx.AsyncClient(timeout=35.0) as client:
+            response = await client.post(
+                "https://api.openai.com/v1/chat/completions",
+                headers={"Authorization": f"Bearer {OPENAI_API_KEY}", "Content-Type":"application/json"},
+                json={"model":OPENAI_MODEL,"messages":[{"role":"system","content":system_prompt}]+history,
+                     "temperature":0.5,"max_tokens":650}
+            )
+            response.raise_for_status()
+            answer = str(response.json()["choices"][0]["message"]["content"]).strip()[:3900]
+        if not answer:
+            return
+        history.append({"role":"assistant","content":answer})
+        db.execute("INSERT INTO group_ai_sessions(chat_id,user_id,display_name,history_json,last_active) VALUES(?,?,?,?,?) "
+                   "ON CONFLICT(chat_id,user_id) DO UPDATE SET display_name=excluded.display_name,history_json=excluded.history_json,last_active=excluded.last_active",
+                   (int(chat.id),int(user.id),display_name,json.dumps(history[-_GROUP_AI_MAX_HISTORY:],ensure_ascii=False),time.time()))
+        db.commit()
+        await msg.reply_text(answer, reply_to_message_id=msg.message_id)
+    except httpx.HTTPStatusError as exc:
+        log.warning("Group AI HTTP failure chat=%s user=%s status=%s", chat.id, user.id, exc.response.status_code)
+        if exc.response.status_code == 429:
+            await msg.reply_text("عذرًا، وصلت خدمة الذكاء الاصطناعي إلى حد الطلبات مؤقتًا. حاول بعد قليل.")
+        elif exc.response.status_code == 401:
+            await msg.reply_text("عذرًا، إعداد مفتاح الذكاء الاصطناعي يحتاج إلى مراجعة من الإدارة.")
+    except Exception as exc:
+        log.warning("Group AI conversation failed chat=%s user=%s: %s", chat.id, user.id, exc)
+
 
 async def edited_filter(update, context):
     """Enforce link protection on edited posts as well as newly sent messages."""
@@ -16010,7 +16113,7 @@ async def _callback_impl(update, context):
             await safe_callback_answer(q, "للـمالك الأساسي فقط.", show_alert=True); return
         try: _, cid_raw, cap = data.split(":",2); internal_cid=int(cid_raw)
         except ValueError: await safe_callback_answer(q, "بيانات غير صحيحة.", show_alert=True); return
-        if cap not in EXTERNAL_CAPABILITY_LABELS or cap == "ai" or not is_owner_managed_group(internal_cid):
+        if cap not in EXTERNAL_CAPABILITY_LABELS or not is_owner_managed_group(internal_cid):
             await safe_callback_answer(q, "الصلاحية أو القروب غير صحيح.", show_alert=True); return
         row = db.execute("SELECT enabled FROM internal_group_capabilities WHERE chat_id=? AND capability=?", (internal_cid,cap)).fetchone()
         enabled = 0 if row and row[0] else 1
@@ -16788,7 +16891,7 @@ async def _callback_impl(update, context):
                 f"عدد الأعضاء: {count_text}\nرابط القروب: {link_text}\nحالة الرابط: {html.escape(link_status or 'غير متوفر')}\n"
                 f"آخر تحديث للمعلومات: {html.escape(metadata_updated or 'لم يتم التحديث بعد')}\n"
                 f"تاريخ التسجيل: {created_at}\nحالة البوت: {'مفعّل' if enabled else 'متوقف'}\n"
-                f"الذكاء الاصطناعي الجماعي: معطّل\n\nالصلاحيات المتاحة:\n{cap_text}")
+                f"الذكاء الاصطناعي الجماعي: {'مفعّل' if external_group_cap_enabled(ext_chat_id, 'ai') else 'معطّل'}\n\nالصلاحيات المتاحة:\n{cap_text}")
         await q.edit_message_text(text, parse_mode="HTML", reply_markup=external_group_manage_markup(ext_chat_id, uid)); return
     if data.startswith("external_metadata_refresh:"):
         if not is_owner(uid):
@@ -16829,7 +16932,7 @@ async def _callback_impl(update, context):
         if not can_manage_external_groups(uid): await safe_callback_answer(q, "تحتاج صلاحية إدارة القروبات الخارجية.", show_alert=True); return
         try: _, cid_raw, cap = data.split(":",2); ext_chat_id = int(cid_raw)
         except ValueError: await safe_callback_answer(q, "بيانات غير صحيحة.", show_alert=True); return
-        if cap not in EXTERNAL_CAPABILITY_LABELS or cap == "ai":
+        if cap not in EXTERNAL_CAPABILITY_LABELS:
             await safe_callback_answer(q, "الصلاحية غير متاحة.", show_alert=True); return
         exists = db.execute("SELECT is_external FROM external_group_control WHERE chat_id=?", (ext_chat_id,)).fetchone()
         if not exists or not exists[0]: await safe_callback_answer(q, "القروب غير خارجي أو غير مسجل.", show_alert=True); return
@@ -20458,6 +20561,7 @@ def main():
     app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, new_members), group=1)
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, ArabicTextCommand), group=2)
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, message_filter), group=3)
+    app.add_handler(MessageHandler(filters.ChatType.GROUPS & filters.TEXT & ~filters.COMMAND, group_ai_conversation_handler), group=5)
     app.add_handler(MessageHandler(filters.UpdateType.EDITED_MESSAGE, edited_filter), group=4)
     async def error_handler(update, context):
         # Avoid noisy failures for idempotent UI edits and explain polling conflicts clearly.
