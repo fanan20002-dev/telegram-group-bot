@@ -2984,6 +2984,80 @@ def primary_external_broadcast_markup(selected=None, page=0):
     return InlineKeyboardMarkup(rows)
 
 
+def owner_ai_group_rows(scope="all"):
+    """Return registered groups for the primary owner's centralized AI controls."""
+    rows = []
+    if scope in ("all", "internal"):
+        for cid, title in owner_managed_group_rows():
+            rows.append((int(cid), str(title or cid), "internal"))
+    if scope in ("all", "external"):
+        for cid, title in db.execute(
+            "SELECT chat_id,title FROM external_group_control WHERE is_external=1 AND is_member=1 AND enabled=1 ORDER BY title"
+        ).fetchall():
+            rows.append((int(cid), str(title or cid), "external"))
+    # Keep deterministic order and avoid accidental duplicates across registries.
+    seen = set()
+    result = []
+    for item in rows:
+        if item[0] not in seen:
+            seen.add(item[0]); result.append(item)
+    return result
+
+
+def owner_ai_group_enabled(chat_id, group_type):
+    if group_type == "external":
+        row = db.execute("SELECT ai_enabled FROM external_group_control WHERE chat_id=? AND is_external=1", (int(chat_id),)).fetchone()
+        return bool(row and row[0])
+    row = db.execute("SELECT enabled FROM internal_group_capabilities WHERE chat_id=? AND capability='ai'", (int(chat_id),)).fetchone()
+    return bool(row and row[0])
+
+
+def owner_ai_set_group(chat_id, group_type, enabled, actor_id):
+    enabled = int(bool(enabled)); chat_id = int(chat_id)
+    if group_type == "external":
+        db.execute("UPDATE external_group_control SET ai_enabled=?,updated_at=? WHERE chat_id=? AND is_external=1", (enabled, now(), chat_id))
+    else:
+        db.execute("INSERT INTO internal_group_capabilities(chat_id,capability,enabled,updated_by,updated_at) VALUES(?, 'ai', ?, ?, ?) ON CONFLICT(chat_id,capability) DO UPDATE SET enabled=excluded.enabled,updated_by=excluded.updated_by,updated_at=excluded.updated_at", (chat_id, enabled, int(actor_id), now()))
+    db.commit()
+    log_action(chat_id, int(actor_id), "owner_ai_toggle", f"enabled={enabled}; type={group_type}")
+
+
+def owner_ai_control_markup(scope="all", page=0):
+    groups = owner_ai_group_rows(scope)
+    per_page = 18
+    pages = max(1, (len(groups) + per_page - 1) // per_page)
+    page = max(0, min(int(page), pages - 1))
+    rows = [
+        [InlineKeyboardButton("🌍 كل القروبات", callback_data="owner_ai_scope:all"),
+         InlineKeyboardButton("🏠 الداخلية", callback_data="owner_ai_scope:internal"),
+         InlineKeyboardButton("🌐 الخارجية", callback_data="owner_ai_scope:external")],
+        [InlineKeyboardButton("▶️ تشغيل المحددة بالنطاق", callback_data=f"owner_ai_bulk:{scope}:1"),
+         InlineKeyboardButton("⛔ إيقاف المحددة بالنطاق", callback_data=f"owner_ai_bulk:{scope}:0")],
+    ]
+    for cid, title, group_type in groups[page*per_page:(page+1)*per_page]:
+        state = owner_ai_group_enabled(cid, group_type)
+        kind = "داخلية" if group_type == "internal" else "خارجية"
+        label = f"{'🟢' if state else '🔴'} {kind} · {title[:28]}"
+        rows.append([InlineKeyboardButton(label, callback_data=f"owner_ai_toggle:{group_type}:{cid}:{page}:{scope}")])
+    nav=[]
+    if page > 0: nav.append(InlineKeyboardButton("⬅️ السابق", callback_data=f"owner_ai_page:{scope}:{page-1}"))
+    nav.append(InlineKeyboardButton(f"{page+1}/{pages} · {len(groups)} قروب", callback_data="owner_ai_refresh"))
+    if page+1 < pages: nav.append(InlineKeyboardButton("التالي ➡️", callback_data=f"owner_ai_page:{scope}:{page+1}"))
+    if nav: rows.append(nav)
+    rows.append([InlineKeyboardButton("🔄 تحديث", callback_data=f"owner_ai_page:{scope}:{page}"), InlineKeyboardButton("⬅️ لوحة المالك", callback_data="home")])
+    return InlineKeyboardMarkup(rows)
+
+
+def owner_ai_control_text(scope="all"):
+    groups = owner_ai_group_rows(scope)
+    on = sum(owner_ai_group_enabled(cid, typ) for cid, _title, typ in groups)
+    scope_label = {"all":"كل القروبات الداخلية والخارجية", "internal":"القروبات الداخلية", "external":"القروبات الخارجية"}.get(scope, "كل القروبات")
+    return (f"🧠 الإدارة المركزية للذكاء الاصطناعي\n\nالنطاق: {scope_label}\n"
+            f"🟢 مفعّل: {on}\n🔴 متوقف: {len(groups)-on}\n📊 الإجمالي: {len(groups)}\n\n"
+            "اختر نطاقًا لتشغيل الذكاء أو إيقافه دفعة واحدة، أو غيّر حالة قروب بعينه بالضغط على اسمه.\n"
+            "هذه الصفحة للمالك الأساسي فقط، ولا تظهر في لوحات القروبات الخارجية أو المشرفين.")
+
+
 def panel_markup(uid):
     """واجهة مرتبة حسب الدور، مع الحفاظ على جميع أقسام الإدارة السابقة."""
     # External group owners receive a separate panel, isolated from bot-owner controls.
@@ -3104,6 +3178,7 @@ def panel_markup(uid):
         [InlineKeyboardButton("👁️ مراقبة القروبات المسجلة", callback_data="monitor_groups")],
         [InlineKeyboardButton("⚙️ تحكم الإحصائيات والإشعارات", callback_data="group_controls")],
         [InlineKeyboardButton("🎛️ تحكم جماعي بالإحصائيات والردود الآلية", callback_data="owner_global_controls")],
+        [InlineKeyboardButton("🧠 إدارة الذكاء الاصطناعي لكل القروبات", callback_data="owner_ai_center")],
         [InlineKeyboardButton("🏠 إدارة صلاحيات القروبات الداخلية", callback_data="internal_groups_controls")],
         [InlineKeyboardButton("🚫 المحظورون والمرفوضون وطلبات العودة", callback_data="restricted_members")],
         [InlineKeyboardButton("📋 سجل المطرودين المركزي وقائمة الأسماء", callback_data="global_ban_history")],
@@ -14731,6 +14806,61 @@ async def _callback_impl(update, context):
     await safe_callback_answer(q)
     uid = q.from_user.id
     data = q.data or ""
+
+    # Central AI controls are exclusively available to the primary bot owner.
+    if data == "owner_ai_center" or data == "owner_ai_refresh":
+        if not is_owner(uid):
+            await safe_callback_answer(q, "إدارة الذكاء الاصطناعي للمالك الأساسي فقط.", show_alert=True); return
+        scope = "all"
+        await q.edit_message_text(owner_ai_control_text(scope), reply_markup=owner_ai_control_markup(scope)); return
+    if data.startswith("owner_ai_scope:"):
+        if not is_owner(uid):
+            await safe_callback_answer(q, "غير مصرح لك.", show_alert=True); return
+        scope = data.split(":",1)[1]
+        if scope not in ("all", "internal", "external"):
+            await safe_callback_answer(q, "النطاق غير صحيح.", show_alert=True); return
+        await q.edit_message_text(owner_ai_control_text(scope), reply_markup=owner_ai_control_markup(scope)); return
+    if data.startswith("owner_ai_page:"):
+        if not is_owner(uid):
+            await safe_callback_answer(q, "غير مصرح لك.", show_alert=True); return
+        try:
+            _, scope, raw_page = data.split(":",2); page = int(raw_page)
+        except Exception:
+            await safe_callback_answer(q, "بيانات الصفحة غير صحيحة.", show_alert=True); return
+        if scope not in ("all", "internal", "external"):
+            await safe_callback_answer(q, "النطاق غير صحيح.", show_alert=True); return
+        await q.edit_message_text(owner_ai_control_text(scope), reply_markup=owner_ai_control_markup(scope,page)); return
+    if data.startswith("owner_ai_bulk:"):
+        if not is_owner(uid):
+            await safe_callback_answer(q, "التحكم المركزي للمالك الأساسي فقط.", show_alert=True); return
+        try:
+            _, scope, raw_state = data.split(":",2); enabled = int(raw_state)
+        except Exception:
+            await safe_callback_answer(q, "بيانات العملية غير صحيحة.", show_alert=True); return
+        if scope not in ("all", "internal", "external") or enabled not in (0,1):
+            await safe_callback_answer(q, "النطاق أو الحالة غير صحيحة.", show_alert=True); return
+        groups = owner_ai_group_rows(scope)
+        for cid, _title, group_type in groups:
+            owner_ai_set_group(cid, group_type, enabled, uid)
+        log_action(0, uid, "owner_ai_bulk", f"scope={scope}; enabled={enabled}; groups={len(groups)}")
+        await safe_callback_answer(q, f"تم {'تشغيل' if enabled else 'إيقاف'} الذكاء الاصطناعي في {len(groups)} قروب.", show_alert=True)
+        await q.edit_message_text(owner_ai_control_text(scope), reply_markup=owner_ai_control_markup(scope)); return
+    if data.startswith("owner_ai_toggle:"):
+        if not is_owner(uid):
+            await safe_callback_answer(q, "التحكم المركزي للمالك الأساسي فقط.", show_alert=True); return
+        try:
+            _, group_type, raw_cid, raw_page, scope = data.split(":",4)
+            cid, page = int(raw_cid), int(raw_page)
+        except Exception:
+            await safe_callback_answer(q, "بيانات القروب غير صحيحة.", show_alert=True); return
+        if group_type not in ("internal", "external") or scope not in ("all", "internal", "external"):
+            await safe_callback_answer(q, "نوع القروب غير صحيح.", show_alert=True); return
+        if not any(gid == cid and typ == group_type for gid, _title, typ in owner_ai_group_rows(scope)):
+            await safe_callback_answer(q, "القروب غير موجود ضمن النطاق المحدد.", show_alert=True); return
+        new_state = not owner_ai_group_enabled(cid, group_type)
+        owner_ai_set_group(cid, group_type, new_state, uid)
+        await safe_callback_answer(q, "تم تشغيل الذكاء الاصطناعي." if new_state else "تم إيقاف الذكاء الاصطناعي.")
+        await q.edit_message_text(owner_ai_control_text(scope), reply_markup=owner_ai_control_markup(scope,page)); return
 
     # Primary-owner view: internal bot-side moderator roles only.
     if data == "owner_moderation_groups":
