@@ -2803,15 +2803,27 @@ def external_owner_can(uid, chat_id, capability):
     return bool(db.execute("SELECT 1 FROM external_owner_staff s JOIN external_owner_staff_caps c ON c.owner_id=s.owner_id AND c.user_id=s.user_id AND c.chat_id=s.chat_id WHERE s.owner_id=? AND s.user_id=? AND s.chat_id=? AND s.active=1 AND c.capability=?", (int(row[2] or 0), int(uid), int(chat_id), str(capability))).fetchone())
 
 def external_owner_panel_markup(uid):
-    """واجهة مستخدم القروبات الخارجية: قروباته أولاً ثم الخدمات العامة المسموح بها."""
+    """لوحة مستخدم البوت للقروبات الخارجية، منظمة إلى أقسام واضحة ومستقلة."""
     groups = external_owner_group_rows(uid)
-    rows = [[InlineKeyboardButton(f"🌐 {str(title)[:42]}", callback_data=f"xowner_group:{cid}")] for cid,title in groups]
-    if any(external_owner_can(uid, int(cid), "protection") and external_group_cap_enabled(int(cid), "protection") for cid, _ in groups):
+    rows = [
+        [InlineKeyboardButton("━━ 🌐 قروباتي الخارجية ━━", callback_data="noop")]
+    ]
+    if groups:
+        rows.extend([[InlineKeyboardButton(f"🌐 {str(title)[:42]}", callback_data=f"xowner_group:{cid}")] for cid,title in groups])
+    else:
+        rows.append([InlineKeyboardButton("لا توجد قروبات نشطة مرتبطة بحسابك", callback_data="noop")])
+
+    has_protection = any(external_owner_can(uid, int(cid), "protection") and external_group_cap_enabled(int(cid), "protection") for cid, _ in groups)
+    has_publish = any(external_owner_can(uid, int(cid), "publish") for cid, _ in groups)
+    if has_protection or has_publish or groups:
+        rows.append([InlineKeyboardButton("━━ 🧰 أدوات إدارة قروباتي ━━", callback_data="noop")])
+    if has_protection:
         rows.append([InlineKeyboardButton("🛡️ أوامر الحماية الجماعية لقروباتي", callback_data="bulk_security")])
-    if any(external_owner_can(uid, int(cid), "publish") for cid, _ in groups):
+    if has_publish:
         rows.append([InlineKeyboardButton("📢 النشر والإعلانات", callback_data="xowner_campaigns")])
     if groups:
-        rows.append([InlineKeyboardButton("👮 إدارة الإشراف", callback_data="xowner_staff_groups")])
+        rows.append([InlineKeyboardButton("👮 إدارة الإشراف والصلاحيات", callback_data="xowner_staff_groups")])
+        rows.append([InlineKeyboardButton("📊 متابعة قروباتي وتقاريرها", callback_data="xowner_home")])
     rows.append([InlineKeyboardButton("🔄 تحديث القروبات", callback_data="xowner_home")])
     rows.append([InlineKeyboardButton("❌ إغلاق اللوحة", callback_data="home")])
     return InlineKeyboardMarkup(rows)
@@ -3073,34 +3085,77 @@ def panel_markup(uid):
             _rows.append([InlineKeyboardButton("📣 النشر والإعلانات",callback_data="xowner_campaigns")])
         _rows.append([InlineKeyboardButton("❌ إغلاق اللوحة",callback_data="home")])
         return InlineKeyboardMarkup(_rows)
-    # يجمع نص الزر الأيقونة الوظيفية الجديدة مع مسمى القسم السابق حتى لا تضيع أي وظيفة.
+    # لوحة نائب المالك تحافظ على نفس أقسام وترتيب لوحة المالك، مع إظهار ما منحه المالك فقط.
     if is_deputy_owner(uid) and not is_owner(uid) and not is_delegated_owner(uid):
-        deputy_rows = [
-            [InlineKeyboardButton("🛡️ الحماية", callback_data="security_groups"),
-             InlineKeyboardButton("👥 إدارة الأعضاء", callback_data="administration_groups")],
-            [InlineKeyboardButton("⚙️ إعدادات القروبات", callback_data="group_controls")],
-            [InlineKeyboardButton("📊 الإحصائيات", callback_data="statistics"),
-             InlineKeyboardButton("📋 السجلات", callback_data="logs")],
-        ]
-        for cap, label, callback in (
-            ("publish", "📣 النشر والإعلانات", "campaign_center"),
-            ("welcome", "👋 الترحيب", "welcome"),
-            ("settings", "⚙️ إعدادات القروبات", "settings"),
-            ("tag", "📣 استدعاء التاق", "owner_tag_groups"),
-            ("mass_ban", "🚫 الحظر الجماعي", "massban_menu"),
-            ("message_lock", "🔒 قفل/فتح الرسائل", "allmsg_open:lock"),
-            ("join_approval", "🚪 إدارة طلبات الانضمام", "restricted_members"),
-            ("manage_staff", "👮 إدارة الإشراف والصلاحيات", "staff_permissions"),
-        ):
-            if can_use_capability(uid, cap, 0) or capability_group_ids(uid, cap):
-                deputy_rows.append([InlineKeyboardButton(label, callback_data=callback)])
-        # يظهر مركز الحماية الجماعية للنائب عند منحه صلاحية الحماية من المالك.
+        def deputy_allowed(cap):
+            return bool(can_use_capability(uid, cap, 0) or capability_group_ids(uid, cap))
+
+        deputy_rows = []
+        # الحماية وإدارة القروبات
+        deputy_rows.append([InlineKeyboardButton("━━ 🛡️ الحماية وإدارة القروبات ━━", callback_data="noop")])
+        if deputy_allowed("protection"):
+            deputy_rows.append([InlineKeyboardButton("🛡️ الحماية والرادار الأمني", callback_data="security")])
+        if deputy_allowed("members") or deputy_allowed("manage_staff"):
+            deputy_rows.append([InlineKeyboardButton("👥 إدارة الأعضاء والإشراف", callback_data="administration")])
         if bulk_security_has_access(uid):
             deputy_rows.append([InlineKeyboardButton("⚡ أوامر الحماية الجماعية", callback_data="bulk_security")])
-        if can_use_capability(uid, "external_groups", 0):
-            deputy_rows.append([InlineKeyboardButton("🌐 إدارة القروبات الخارجية", callback_data="external_groups")])
-        if can_use_capability(uid, "external_monitor", 0):
-            deputy_rows.append([InlineKeyboardButton("👁️ مراقبة القروبات الخارجية", callback_data="external_monitor_center")])
+        if deputy_allowed("external_monitor"):
+            deputy_rows.append([InlineKeyboardButton("👁️ مراقبة القروبات المسجلة", callback_data="external_monitor_center")])
+        if deputy_allowed("settings") or deputy_allowed("protection"):
+            deputy_rows.append([InlineKeyboardButton("🏠 القروبات الداخلية", callback_data="internal_groups_controls")])
+        if deputy_allowed("external_groups"):
+            deputy_rows.append([InlineKeyboardButton("🌐 القروبات الخارجية", callback_data="external_groups")])
+        if deputy_allowed("reentry") or deputy_allowed("join_approval"):
+            deputy_rows.append([InlineKeyboardButton("🚫 المحظورون والمرفوضون والعودة", callback_data="restricted_members")])
+        if deputy_allowed("reentry"):
+            deputy_rows.append([InlineKeyboardButton("📋 سجل المطرودين المركزي", callback_data="global_ban_history")])
+        if deputy_allowed("message_lock"):
+            deputy_rows.append([InlineKeyboardButton("🔒 قفل الرسائل", callback_data="allmsg_open:lock"),
+                                InlineKeyboardButton("🔓 فتح الرسائل", callback_data="allmsg_open:unlock")])
+
+        # المتابعة والتقارير
+        if deputy_allowed("stats") or deputy_allowed("logs") or deputy_allowed("membership_notifications"):
+            deputy_rows.append([InlineKeyboardButton("━━ 📊 المتابعة والتقارير ━━", callback_data="noop")])
+        if deputy_allowed("stats"):
+            deputy_rows.append([InlineKeyboardButton("📊 الإحصائيات", callback_data="statistics")])
+        if deputy_allowed("logs"):
+            deputy_rows.append([InlineKeyboardButton("📋 سجل المخالفات والعمليات", callback_data="logs")])
+        if deputy_allowed("stats"):
+            deputy_rows.append([InlineKeyboardButton("🩺 صحة البوت", callback_data="health")])
+        if deputy_allowed("membership_notifications"):
+            deputy_rows.append([InlineKeyboardButton("🔔 التنبيهات", callback_data="alerts")])
+
+        # الخدمات والتفاعل
+        service_caps = ("executive", "settings", "welcome", "media_links", "publish", "tag", "inquiries", "archive")
+        if any(deputy_allowed(cap) for cap in service_caps):
+            deputy_rows.append([InlineKeyboardButton("━━ 🧠 الخدمات والتفاعل ━━", callback_data="noop")])
+        if deputy_allowed("settings"):
+            deputy_rows.append([InlineKeyboardButton("💬 الردود الآلية وإعدادات القروبات", callback_data="settings")])
+        if deputy_allowed("welcome"):
+            deputy_rows.append([InlineKeyboardButton("👋 الترحيب الذكي", callback_data="welcome")])
+        if deputy_allowed("media_links"):
+            deputy_rows.append([InlineKeyboardButton("🎬 مركز الوسائط", callback_data="media_admin")])
+        if deputy_allowed("publish"):
+            deputy_rows.append([InlineKeyboardButton("📣 الإعلانات والنشر", callback_data="campaign_center")])
+        if deputy_allowed("tag"):
+            deputy_rows.append([InlineKeyboardButton("📣 استدعاء التاق", callback_data="owner_tag_groups")])
+        if deputy_allowed("inquiries"):
+            deputy_rows.append([InlineKeyboardButton("📨 صندوق استفسارات الأعضاء", callback_data="inquiries_inbox")])
+        if deputy_allowed("archive"):
+            deputy_rows.append([InlineKeyboardButton("📨 سجل التحويلات والملفات", callback_data="archive")])
+
+        # الإدارة والصلاحيات
+        if deputy_allowed("manage_staff"):
+            deputy_rows.append([InlineKeyboardButton("━━ 👑 الإدارة والصلاحيات ━━", callback_data="noop")])
+            deputy_rows.append([InlineKeyboardButton("👮 إدارة الإشراف والصلاحيات", callback_data="unified_permissions")])
+            deputy_rows.append([InlineKeyboardButton("🧭 مركز الطاقم", callback_data="staff_center")])
+            deputy_rows.append([InlineKeyboardButton("📋 مشرفو القروبات وعزلهم", callback_data="owner_moderation_groups")])
+        if deputy_allowed("protection"):
+            deputy_rows.append([InlineKeyboardButton("⚠️ الإنذارات التفاعلية", callback_data="warnings_center")])
+        if deputy_allowed("mass_ban"):
+            deputy_rows.append([InlineKeyboardButton("🚫 الحظر الجماعي", callback_data="massban_menu")])
+
+        # الصيانة والنسخ الاحتياطي وتحديثات النظام تبقى حصرية لمالك البوت.
         deputy_rows.append([InlineKeyboardButton("❌ إغلاق اللوحة", callback_data="home")])
         return InlineKeyboardMarkup(deputy_rows)
     if is_delegated_owner(uid) and not is_owner(uid):
