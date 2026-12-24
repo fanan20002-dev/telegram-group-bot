@@ -2822,7 +2822,8 @@ def external_owner_panel_markup(uid):
     if has_publish:
         rows.append([InlineKeyboardButton("📢 النشر والإعلانات", callback_data="xowner_campaigns")])
     if groups:
-        rows.append([InlineKeyboardButton("👮 إدارة الإشراف والصلاحيات", callback_data="xowner_staff_groups")])
+        rows.append([InlineKeyboardButton("👑 إدارة نائب القروب ومنح/سحب الصلاحيات", callback_data="xowner_staff_groups")])
+        rows.append([InlineKeyboardButton("👮 إدارة المشرفين والمدراء", callback_data="xowner_staff_groups")])
         rows.append([InlineKeyboardButton("📊 متابعة قروباتي وتقاريرها", callback_data="xowner_home")])
     rows.append([InlineKeyboardButton("🔄 تحديث القروبات", callback_data="xowner_home")])
     rows.append([InlineKeyboardButton("❌ إغلاق اللوحة", callback_data="home")])
@@ -2869,7 +2870,8 @@ def external_owner_group_markup(uid, chat_id):
     if insight_rows: rows.append(insight_rows)
     if owner_view:
         rows.append([InlineKeyboardButton("👑 معلومات المالك والنائب",callback_data=f"xowner_role_owner:{chat_id}")])
-        rows.append([InlineKeyboardButton("👮 إدارة الإشراف",callback_data=f"xowner_staff:{chat_id}")])
+        rows.append([InlineKeyboardButton("👑 إدارة نائب القروب ومنح/سحب الصلاحيات",callback_data=f"xowner_staff:{chat_id}")])
+        rows.append([InlineKeyboardButton("👮 إدارة المشرفين والمدراء",callback_data=f"xowner_staff:{chat_id}")])
     rows.append([InlineKeyboardButton("⬅️ قروباتي",callback_data="xowner_home")])
     return InlineKeyboardMarkup(rows)
 
