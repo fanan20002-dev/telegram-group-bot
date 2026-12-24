@@ -2009,7 +2009,7 @@ async def warn_cmd(update, context):
         if not (external_target_owner or external_target_staff or internal_target_access):
             await msg.reply_text("⛔ ليس لديك صلاحية منح الإنذارات في هذا القروب، أو أن القروب غير مسجل/غير نشط.")
             return
-        reason = " ".join(args[2:])[:200 if len(args) > 2 else "مخالفة تعليمات القروب"
+        reason = " ".join(args[2:])[:200] if len(args) > 2 else "مخالفة تعليمات القروب"
         try:
             member = await context.bot.get_chat_member(target_chat_id, target_id)
             target = member.user
