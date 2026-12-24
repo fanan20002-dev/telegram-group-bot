@@ -738,8 +738,9 @@ DEFAULTS["public_protection"] = 1
 DEFAULTS["links"] = 1
 DEFAULTS["photos"] = 1
 DEFAULTS["videos"] = 1
-# Default member invitations and public join-service messages remain restricted.
-DEFAULTS["add_lock"] = 1
+# Member invitations remain enabled in every group. Join-request approval is a
+# separate flow and does not block direct additions by authorized owners/admins.
+DEFAULTS["add_lock"] = 0
 DEFAULTS["entry"] = 1
 
 
@@ -3172,42 +3173,63 @@ def panel_markup(uid):
             rows.append([InlineKeyboardButton("⚠️ الإنذارات التفاعلية", callback_data="warnings_center")])
         rows.append([InlineKeyboardButton("❌ إغلاق اللوحة", callback_data="home")])
         return InlineKeyboardMarkup(rows)
+    # لوحة المالك منظمة إلى أقسام واضحة مع الإبقاء على جميع وجهات الأزرار الحالية.
     owner_rows = [
-        [InlineKeyboardButton("🛡️📡 الحماية والرادار الأمني", callback_data="security"), InlineKeyboardButton("👥🧰 إدارة الأعضاء والإشراف", callback_data="administration")],
-        [InlineKeyboardButton("⚡ أوامر الحماية الجماعية", callback_data="bulk_security")],
-        [InlineKeyboardButton("👁️ مراقبة القروبات المسجلة", callback_data="monitor_groups")],
-        [InlineKeyboardButton("⚙️ تحكم الإحصائيات والإشعارات", callback_data="group_controls")],
-        [InlineKeyboardButton("🎛️ تحكم جماعي بالإحصائيات والردود الآلية", callback_data="owner_global_controls")],
-        [InlineKeyboardButton("🧠 إدارة الذكاء الاصطناعي لكل القروبات", callback_data="owner_ai_center")],
-        [InlineKeyboardButton("🏠 إدارة صلاحيات القروبات الداخلية", callback_data="internal_groups_controls")],
-        [InlineKeyboardButton("🚫 المحظورون والمرفوضون وطلبات العودة", callback_data="restricted_members")],
-        [InlineKeyboardButton("📋 سجل المطرودين المركزي وقائمة الأسماء", callback_data="global_ban_history")],
-        [InlineKeyboardButton("🔒 قفل الرسائل في قروبات محددة", callback_data="allmsg_open:lock"), InlineKeyboardButton("🔓 فتح الرسائل في قروبات محددة", callback_data="allmsg_open:unlock")],
-        [InlineKeyboardButton("📣📢 مركز الإعلانات والنشر", callback_data="campaign_center"), InlineKeyboardButton("👋🎉 الترحيب الذكي", callback_data="welcome")],
-        [InlineKeyboardButton("🌐 إدارة القروبات الخارجية وصلاحياتها", callback_data="external_groups")],
-        [InlineKeyboardButton("🔗 دليل روابط ومعلومات القروبات الخارجية", callback_data="external_group_links")],
+        [InlineKeyboardButton("━━ 🛡️ الحماية وإدارة القروبات ━━", callback_data="noop")],
+        [InlineKeyboardButton("🛡️ الحماية والرادار الأمني", callback_data="security"),
+         InlineKeyboardButton("👥 إدارة الأعضاء والإشراف", callback_data="administration")],
+        [InlineKeyboardButton("⚡ أوامر الحماية الجماعية", callback_data="bulk_security"),
+         InlineKeyboardButton("👁️ مراقبة القروبات المسجلة", callback_data="monitor_groups")],
+        [InlineKeyboardButton("🏠 القروبات الداخلية", callback_data="internal_groups_controls"),
+         InlineKeyboardButton("🌐 القروبات الخارجية", callback_data="external_groups")],
+        [InlineKeyboardButton("🚫 المحظورون والمرفوضون والعودة", callback_data="restricted_members"),
+         InlineKeyboardButton("📋 سجل المطرودين المركزي", callback_data="global_ban_history")],
+        [InlineKeyboardButton("🔒 قفل الرسائل", callback_data="allmsg_open:lock"),
+         InlineKeyboardButton("🔓 فتح الرسائل", callback_data="allmsg_open:unlock")],
+
+        [InlineKeyboardButton("━━ 📊 المتابعة والتقارير ━━", callback_data="noop")],
+        [InlineKeyboardButton("📊 الإحصائيات", callback_data="statistics"),
+         InlineKeyboardButton("📋 سجل المخالفات والعمليات", callback_data="logs")],
+        [InlineKeyboardButton("🩺 صحة البوت", callback_data="health"),
+         InlineKeyboardButton("🔔 التنبيهات", callback_data="alerts")],
+        [InlineKeyboardButton("⚙️ تحكم الإحصائيات والإشعارات", callback_data="group_controls"),
+         InlineKeyboardButton("🎛️ التحكم الجماعي بالميزات", callback_data="owner_global_controls")],
+
+        [InlineKeyboardButton("━━ 🧠 الخدمات والتفاعل ━━", callback_data="noop")],
+        [InlineKeyboardButton("🧠 إدارة الذكاء الاصطناعي", callback_data="owner_ai_center"),
+         InlineKeyboardButton("💬 الردود الآلية", callback_data="owner_autoreplies")],
+        [InlineKeyboardButton("👋 الترحيب الذكي", callback_data="welcome"),
+         InlineKeyboardButton("🎬 مركز الوسائط", callback_data="media_admin")],
+        [InlineKeyboardButton("📣 الإعلانات والنشر", callback_data="campaign_center"),
+         InlineKeyboardButton("📡 إدارة القنوات", callback_data="channels_manage")],
+        [InlineKeyboardButton("📣 استدعاء التاق", callback_data="owner_tag_groups"),
+         InlineKeyboardButton("🔗 روابط القروبات الخارجية", callback_data="external_group_links")],
         [InlineKeyboardButton("📣 نشر إعلان للقروبات الخارجية", callback_data="owner_external_broadcast")],
-        [InlineKeyboardButton("📊📈 الإحصائيات", callback_data="statistics"), InlineKeyboardButton("📋🧾 سجل المخالفات والعمليات", callback_data="logs")],
-        [InlineKeyboardButton("🎬 مركز الوسائط", callback_data="media_admin")],
-        [InlineKeyboardButton("⚙️ إعدادات القروبات", callback_data="settings"), InlineKeyboardButton("🏅🎖️ الرتب الإدارية", callback_data="roles_groups")],
-        [InlineKeyboardButton("🔔 التنبيهات", callback_data="alerts"), InlineKeyboardButton("🩺 صحة البوت", callback_data="health")],
-        [InlineKeyboardButton("📣 استدعاء التاق للقروبات", callback_data="owner_tag_groups")],
-        [InlineKeyboardButton("💬 إدارة الردود الآلية لكل القروبات", callback_data="owner_autoreplies")],
-        [InlineKeyboardButton("📨 صندوق استفسارات الأعضاء", callback_data="inquiries_inbox"), InlineKeyboardButton("🧭 مركز الطاقم", callback_data="staff_center")],
-        [InlineKeyboardButton("👮 إدارة الإشراف", callback_data="unified_permissions")],
-        [InlineKeyboardButton("📋 عرض مشرفي القروبات وعزلهم", callback_data="owner_moderation_groups")],
-        [InlineKeyboardButton("🗂️ استفسارات الطاقم", callback_data="staff_inquiries_inbox")],
-        [InlineKeyboardButton("📡 إدارة القنوات والنشر", callback_data="channels_manage")],
-        [InlineKeyboardButton("👑 إدارة نائب المالك", callback_data="deputy_owner_manage"), InlineKeyboardButton("🛡️ إدارة المالك المفوّض", callback_data="delegated_owner")],
-        [InlineKeyboardButton("💾 النسخ الاحتياطي", callback_data="owner_backup")],
-        [InlineKeyboardButton("⚠️ الإنذارات التفاعلية", callback_data="warnings_center"), InlineKeyboardButton("📨 سجل التحويلات والملفات", callback_data="archive")],
-        [InlineKeyboardButton("🧩 إعدادات النظام العليا", callback_data="owner_system")],
+
+        [InlineKeyboardButton("━━ 👑 الإدارة والصلاحيات ━━", callback_data="noop")],
+        [InlineKeyboardButton("👮 إدارة الإشراف والصلاحيات", callback_data="unified_permissions"),
+         InlineKeyboardButton("🧭 مركز الطاقم", callback_data="staff_center")],
+        [InlineKeyboardButton("👑 إدارة نائب المالك", callback_data="deputy_owner_manage"),
+         InlineKeyboardButton("🛡️ إدارة المالك المفوّض", callback_data="delegated_owner")],
+        [InlineKeyboardButton("📋 مشرفو القروبات وعزلهم", callback_data="owner_moderation_groups"),
+         InlineKeyboardButton("🏅 الرتب الإدارية", callback_data="roles_groups")],
+        [InlineKeyboardButton("⚠️ الإنذارات التفاعلية", callback_data="warnings_center"),
+         InlineKeyboardButton("📨 صندوق استفسارات الأعضاء", callback_data="inquiries_inbox")],
+        [InlineKeyboardButton("🗂️ استفسارات الطاقم", callback_data="staff_inquiries_inbox"),
+         InlineKeyboardButton("📨 سجل التحويلات والملفات", callback_data="archive")],
+
+        [InlineKeyboardButton("━━ ⚙️ النظام والصيانة ━━", callback_data="noop")],
+        [InlineKeyboardButton("💾 النسخ الاحتياطي والاستعادة", callback_data="owner_backup"),
+         InlineKeyboardButton("🧩 إعدادات النظام العليا", callback_data="owner_system")],
+        [InlineKeyboardButton("⚙️ إعدادات القروبات", callback_data="settings")],
     ]
     if is_owner(uid):
-        owner_rows.append([InlineKeyboardButton("🔗 دليل روابط القروبات الداخلية", callback_data="group_links")])
-        owner_rows.append([InlineKeyboardButton("🚫 الحظر الجماعي", callback_data="massban_menu"),
-                           InlineKeyboardButton("🛡️ المراجعة الأمنية الأسبوعية", callback_data="security_review_latest")])
-        owner_rows.append([InlineKeyboardButton("🔄 إدارة تحديثات البوت", callback_data="update_manager")])
+        owner_rows.extend([
+            [InlineKeyboardButton("🛡️ المراجعة الأمنية الأسبوعية", callback_data="security_review_latest"),
+             InlineKeyboardButton("🚫 الحظر الجماعي", callback_data="massban_menu")],
+            [InlineKeyboardButton("🔄 إدارة تحديثات البوت", callback_data="update_manager")],
+            [InlineKeyboardButton("🔗 دليل روابط القروبات الداخلية", callback_data="group_links")],
+        ])
     return InlineKeyboardMarkup(owner_rows)
 
 def settings_page_markup(chat_id, page=0, back_callback="home"):
@@ -4150,9 +4172,27 @@ async def panel(update, context):
     if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         register_group(chat)
     is_primary_owner = is_owner(uid)
+    if is_primary_owner:
+        try:
+            internal_total = int(db.execute("SELECT COUNT(*) FROM external_group_control WHERE is_external=0 AND is_member=1 AND COALESCE(enabled,1)=1").fetchone()[0] or 0)
+            external_total = int(db.execute("SELECT COUNT(*) FROM external_group_control WHERE is_external=1 AND is_member=1").fetchone()[0] or 0)
+            pending_total = int(db.execute("SELECT COUNT(*) FROM pending_verifications").fetchone()[0] or 0)
+            active_mutes_total = int(db.execute("SELECT COUNT(*) FROM automatic_mutes WHERE status='active'").fetchone()[0] or 0)
+            dashboard_summary = (
+                "📌 ملخص النظام\n"
+                f"🏠 القروبات الداخلية النشطة: {internal_total}\n"
+                f"🌐 القروبات الخارجية النشطة: {external_total}\n"
+                f"⏳ طلبات التحقق المسجلة: {pending_total}\n"
+                f"🔇 حالات الكتم النشطة: {active_mutes_total}\n\n"
+            )
+        except Exception:
+            dashboard_summary = "📌 ملخص النظام: تعذر تحميل بعض الإحصائيات حاليًا.\n\n"
+    else:
+        dashboard_summary = ""
     panel_intro = (
-        "👑 لوحة المالك الرئيسية\n\n"
-        f"🔐 الصلاحية: {role_name(uid)}\n\n"
+        "👑 لوحة المالك الرئيسية\\n\\n"
+        f"🔐 الصلاحية: {role_name(uid)}\\n\\n"
+        + dashboard_summary +
         "🛡️ الحماية وإدارة القروبات\n"
         "إدارة القروبات والأعضاء والمشرفين والتحكم بإعدادات الحماية.\n\n"
         "📊 الإحصائيات والمتابعة\n"
@@ -5086,8 +5126,10 @@ async def set_lock(update, context, field=None, value=None):
         label = {"links": "الروابط", "photos": "الصور", "videos": "الفيديو"}[field]
         await update.effective_message.reply_text(f"⛔ فتح {label} يتطلب صلاحية إعدادات الحماية أو صلاحية نشر الروابط والوسائط."); return
     if field == "add_lock":
-        old_value = int(get_settings(update.effective_chat.id).get("add_lock", 1))
-        set_setting(update.effective_chat.id, field, value)
+        # This control is retired: additions must stay enabled in every group.
+        value = 0
+        old_value = int(get_settings(update.effective_chat.id).get("add_lock", 0))
+        set_setting(update.effective_chat.id, field, 0)
         try:
             await enable_all_member_invites(context.bot, update.effective_chat.id)
         except Exception as exc:
@@ -5100,7 +5142,8 @@ async def set_lock(update, context, field=None, value=None):
             return
     else:
         set_setting(update.effective_chat.id, field, value)
-    state = "🔒 تم المنع." if value else "🔓 تم السماح."
+    state = ("➕ إضافة الأعضاء متاحة دائمًا في هذا القروب، ولا يتم تفعيل منع الإضافات."
+             if field == "add_lock" else ("🔒 تم المنع." if value else "🔓 تم السماح."))
     await update.effective_message.reply_text(state)
     log_action(update.effective_chat.id, update.effective_user.id, "setting", f"{field}={value}")
 
@@ -6554,15 +6597,14 @@ async def enable_all_member_invites(bot, chat_id):
         value = getattr(current, field, None)
         if value is not None:
             values[field] = bool(value)
-    settings = get_settings(chat_id)
-    locked = bool(settings.get("add_lock", 1))
-    values["can_invite_users"] = not locked
+    # Never apply a group-wide invite restriction: owners, deputies and supervisors
+    # must be able to add members without the bot changing the group's invite policy.
+    values["can_invite_users"] = True
     result = await bot.set_chat_permissions(chat_id=chat_id, permissions=ChatPermissions(**values))
     if result is False:
-        raise RuntimeError("Telegram did not confirm updating member invite permissions")
-    set_setting(chat_id, "add_lock", int(locked))
-    log_action(chat_id, 0, "member_invites_setting_applied",
-               "منع إضافة الأعضاء العاديين" if locked else "السماح للأعضاء بإضافة الأعضاء")
+        raise RuntimeError("Telegram did not confirm enabling member invitations")
+    set_setting(chat_id, "add_lock", 0)
+    log_action(chat_id, 0, "member_invites_setting_applied", "السماح بإضافة الأعضاء؛ منع الإضافة معطل")
     return True
 
 
@@ -6575,8 +6617,8 @@ async def enable_member_invites_existing_groups_worker(app):
     for (chat_id,) in rows:
         try:
             chat_id = int(chat_id)
-            if not group_setting_was_explicitly_changed(chat_id, "add_lock"):
-                set_setting(chat_id, "add_lock", 1)
+            # Clear legacy add-lock values: group additions must remain enabled.
+            set_setting(chat_id, "add_lock", 0)
             if not group_setting_was_explicitly_changed(chat_id, "entry"):
                 set_setting(chat_id, "entry", 1)
             await enable_all_member_invites(app.bot, chat_id)
@@ -6687,33 +6729,51 @@ async def my_chat_member_handler(update, context):
 
 
 def is_authorized_manual_add(chat_id, member, actor):
-    """Only owner/deputy/internal supervisors or external-group owner/staff may add members."""
+    """Allow the bot owner/deputies, group owners, Telegram admins and scoped supervisors to add members."""
     if not member or not actor:
         return False
     actor_id = int(getattr(actor, "id", 0) or 0)
     member_id = int(getattr(member, "id", 0) or 0)
     if not actor_id or actor_id == member_id:
         return False
+
+    # The primary bot owner and registered deputies are always trusted to add members.
+    if is_owner(actor_id) or is_deputy_owner(actor_id):
+        log.info("AUTHORIZED_DIRECT_ADD_GLOBAL_ROLE chat_id=%s actor_id=%s member_id=%s",
+                 chat_id, actor_id, member_id)
+        return True
+
     try:
-        row = db.execute("SELECT is_external,added_by,enabled,is_member FROM external_group_control WHERE chat_id=?", (int(chat_id),)).fetchone()
-        if not row or not int(row[2] or 0) or not int(row[3] or 0):
-            return False
-        if int(row[0] or 0) == 1:
+        row = db.execute(
+            "SELECT is_external,added_by,enabled,is_member FROM external_group_control WHERE chat_id=?",
+            (int(chat_id),)
+        ).fetchone()
+        is_external = bool(row and int(row[0] or 0) == 1)
+
+        if is_external:
+            if not row or not int(row[2] or 0) or not int(row[3] or 0):
+                return False
             owner_id = int(row[1] or 0)
             allowed = bool(owner_id and actor_id == owner_id) or bool(db.execute(
                 "SELECT 1 FROM external_owner_staff_caps c JOIN external_owner_staff s "
                 "ON s.owner_id=c.owner_id AND s.user_id=c.user_id AND s.chat_id=c.chat_id "
                 "WHERE s.owner_id=? AND s.user_id=? AND s.chat_id=? AND s.active=1 AND c.capability='members'",
-                (owner_id, actor_id, int(chat_id))).fetchone())
+                (owner_id, actor_id, int(chat_id))
+            ).fetchone())
         else:
-            allowed = bool(is_owner(actor_id) or is_deputy_owner(actor_id)
-                or can_use_capability(actor_id, "members", int(chat_id))
-                or group_role(int(chat_id), actor_id) in ("مشرف", "مشرف عام", "مدير", "مدير عام"))
+            allowed = bool(
+                can_use_capability(actor_id, "members", int(chat_id))
+                or group_role(int(chat_id), actor_id) in (
+                    "مالك", "مالك القروب", "مشرف", "مشرف عام", "مدير", "مدير عام", "نائب المالك"
+                )
+            )
     except Exception:
         log.exception("Could not verify direct-add authority actor=%s chat=%s", actor_id, chat_id)
         return False
+
     if allowed:
-        log.info("AUTHORIZED_DIRECT_ADD chat_id=%s actor_id=%s member_id=%s", chat_id, actor_id, member_id)
+        log.info("AUTHORIZED_DIRECT_ADD chat_id=%s actor_id=%s member_id=%s",
+                 chat_id, actor_id, member_id)
     return allowed
 
 
@@ -14970,6 +15030,8 @@ async def _callback_impl(update, context):
                     await safe_callback_answer(q, "لم يتم تفعيل الحماية: " + permission_error, show_alert=True)
                     return
             previous_value = int(get_settings(cid).get(field, 0))
+            if field == "add_lock":
+                value = 0
             set_setting(cid,field,value)
             if field == "add_lock":
                 try:
@@ -18087,6 +18149,8 @@ async def _callback_impl(update, context):
                 await safe_callback_answer(q, "الحماية غير مفعّلة لهذا القروب.", show_alert=True); return
         s = get_settings(chat_id)
         new_value = 0 if s[field] else 1
+        if field == "add_lock":
+            new_value = 0
         external_link_admin = bool(ext and ext[0] and external_group_cap_enabled(chat_id, "protection") and await is_telegram_group_admin(context.bot, uid, chat_id))
         if field == "links" and new_value == 0 and not (is_owner(uid) or (is_delegated_owner(uid) and can_use_capability(uid, "protection", chat_id)) or external_link_admin):
             await safe_callback_answer(q, "فتح الروابط للأعضاء يتطلب صلاحية المالك أو مشرف القروب الخارجي المخوّل.", show_alert=True); return
@@ -18218,6 +18282,8 @@ async def _callback_impl(update, context):
                         continue
                 for field, value in selection.items():
                     previous_value = int(get_settings(cid).get(field, 0))
+                    if field == "add_lock":
+                        value = 0
                     set_setting(cid, field, value)
                     if field == "add_lock":
                         try:
@@ -18309,6 +18375,8 @@ async def _callback_impl(update, context):
                         continue
                 for field in fields:
                     previous_value = int(get_settings(cid).get(field, 0))
+                    if field == "add_lock":
+                        value = 0
                     set_setting(cid, field, value)
                     if field == "add_lock":
                         try:
@@ -18370,6 +18438,8 @@ async def _callback_impl(update, context):
                         log.warning("Bulk add-lock skipped chat=%s: %s", cid, permission_error)
                         continue
                 previous_value = int(get_settings(cid).get(field, 0))
+                if field == "add_lock":
+                    value = 0
                 set_setting(cid, field, value)
                 if field == "add_lock":
                     try:
