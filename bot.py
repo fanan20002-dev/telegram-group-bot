@@ -3560,9 +3560,14 @@ async def process_private_workflows(update, context):
             except ValueError:
                 await msg.reply_text("❌ أرسل ID العضو فقط أو ID العضو ثم سبب الإنذار."); return
             if chat_id >= 0 or target_uid <= 0: await msg.reply_text("❌ تأكد من صحة معرّف القروب وID العضو."); return
-            if not (is_owner(user.id) or is_delegated_owner(user.id) or can_use_capability(user.id,"protection",chat_id) or is_general_manager(user.id) or is_protection_manager(user.id)):
+            external_group = db.execute("SELECT is_external,is_member,enabled,added_by FROM external_group_control WHERE chat_id=?",(chat_id,)).fetchone()
+            is_external_owner = bool(external_group and external_group[0] and external_group[1] and external_group[2] and int(external_group[3] or 0) == int(user.id))
+            external_warning_access = bool(external_group and external_group[0] and external_group[1] and external_group[2] and external_owner_can(user.id,chat_id,"protection") and external_group_cap_enabled(chat_id,"protection"))
+            internal_warning_access = bool(db.execute("SELECT 1 FROM watched_groups WHERE chat_id=?",(chat_id,)).fetchone())
+            if not (is_owner(user.id) or is_delegated_owner(user.id) or is_general_manager(user.id) or is_protection_manager(user.id) or can_use_capability(user.id,"protection",chat_id) or is_external_owner or external_warning_access):
                 await msg.reply_text("⛔ لا تملك صلاحية منح إنذار في هذا القروب."); return
-            if not db.execute("SELECT 1 FROM watched_groups WHERE chat_id=?",(chat_id,)).fetchone(): await msg.reply_text("القروب غير مسجل لدى البوت."); return
+            if not internal_warning_access and not (is_external_owner or external_warning_access):
+                await msg.reply_text("القروب غير مسجل أو أن البوت غير مفعّل فيه."); return
             try:
                 member=await context.bot.get_chat_member(chat_id,target_uid); target=member.user
             except Exception:
