@@ -1860,6 +1860,19 @@ async def bot_has_moderation_permissions(context, chat_id, *, delete_messages=Fa
         return False, "تعذر التحقق من صلاحيات البوت في تيليجرام؛ لم يتم تفعيل الإعداد."
 
 
+async def can_manage_warning_records(bot, uid, chat_id):
+    """Keep warning controls scoped to the correct internal or external group."""
+    ext = external_group_info(chat_id)
+    if ext and ext[0]:
+        return bool(external_group_active(chat_id)
+                    and external_owner_can(uid, chat_id, "protection")
+                    and external_group_cap_enabled(chat_id, "protection"))
+    return bool(is_owner(uid) or is_delegated_owner(uid) or is_manager(uid)
+                or is_protection_manager(uid)
+                or can_use_capability(uid, "protection", chat_id)
+                or await can_access_group(bot, uid, chat_id))
+
+
 async def register_warning_and_enforce(context, chat, user, reason, abusive=False, media_violation=False, force_penalty=False):
     """Record a group-local strike; mute after the third abusive-language/media strike, or immediately for a prohibited link."""
     warning_count, abuse_count, media_count = record_member_violation(
@@ -1996,8 +2009,7 @@ async def warn_cmd(update, context):
         if not (external_target_owner or external_target_staff or internal_target_access):
             await msg.reply_text("⛔ ليس لديك صلاحية منح الإنذارات في هذا القروب، أو أن القروب غير مسجل/غير نشط.")
             return
-            return
-        reason = " ".join(args[2:])[:200] if len(args) > 2 else "مخالفة تعليمات القروب"
+        reason = " ".join(args[2:])[:200 if len(args) > 2 else "مخالفة تعليمات القروب"
         try:
             member = await context.bot.get_chat_member(target_chat_id, target_id)
             target = member.user
@@ -16369,7 +16381,7 @@ async def _callback_impl(update, context):
     if data.startswith("warnreview:"):
         try: _, raw_chat, raw_user = data.split(":", 2); target_chat=int(raw_chat); target_user=int(raw_user)
         except (ValueError, TypeError): await safe_callback_answer(q,"بيانات المخالفة غير صحيحة.",show_alert=True); return
-        authorized = is_owner(uid) or is_delegated_owner(uid) or is_manager(uid) or is_protection_manager(uid) or can_use_capability(uid,"protection",target_chat) or external_owner_can(uid,target_chat,"protection") or await can_access_group(context.bot,uid,target_chat)
+        authorized = await can_manage_warning_records(context.bot, uid, target_chat)
         if not authorized: await safe_callback_answer(q,"مراجعة المخالفة للإدارة المخوّلة فقط.",show_alert=True); return
         row=db.execute("SELECT display_name,warning_count,abuse_count,last_reason,reasons_json,last_at FROM member_violations WHERE chat_id=? AND user_id=?",(target_chat,target_user)).fetchone()
         if not row: await safe_callback_answer(q,"لا توجد مخالفة مسجلة.",show_alert=True); return
@@ -16383,7 +16395,7 @@ async def _callback_impl(update, context):
     if data.startswith("warnremove_last:"):
         try: _, raw_chat, raw_user = data.split(":", 2); target_chat=int(raw_chat); target_user=int(raw_user)
         except (ValueError, TypeError): await safe_callback_answer(q,"بيانات الإنذار غير صحيحة.",show_alert=True); return
-        authorized = is_owner(uid) or is_delegated_owner(uid) or is_manager(uid) or is_protection_manager(uid) or can_use_capability(uid,"protection",target_chat) or external_owner_can(uid,target_chat,"protection") or await can_access_group(context.bot,uid,target_chat)
+        authorized = await can_manage_warning_records(context.bot, uid, target_chat)
         if not authorized: await safe_callback_answer(q,"إلغاء الإنذار متاح لمالك القروب أو الإدارة المخوّلة فيه فقط.",show_alert=True); return
         row=db.execute("SELECT warning_count,abuse_count,last_reason,reasons_json FROM member_violations WHERE chat_id=? AND user_id=?",(target_chat,target_user)).fetchone()
         if not row or int(row[0] or 0)<=0: await safe_callback_answer(q,"لا يوجد إنذار لإلغائه.",show_alert=True); return
@@ -16409,7 +16421,7 @@ async def _callback_impl(update, context):
             target_chat, target_user = int(raw_chat), int(raw_user)
         except (ValueError, TypeError):
             await safe_callback_answer(q, "بيانات الإنذار غير صحيحة.", show_alert=True); return
-        authorized = is_owner(uid) or is_delegated_owner(uid) or is_manager(uid) or is_protection_manager(uid) or can_use_capability(uid, "protection", target_chat) or external_owner_can(uid,target_chat,"protection") or await can_access_group(context.bot,uid,target_chat)
+        authorized = await can_manage_warning_records(context.bot, uid, target_chat)
         if not authorized:
             await safe_callback_answer(q, "إزالة الإنذارات متاحة لمالك القروب أو الإدارة المخوّلة فيه فقط.", show_alert=True); return
         db.execute("UPDATE member_violations SET warning_count=0,abuse_count=0,last_reason='تمت تصفير الإنذارات إداريًا',reasons_json='[]',last_at=? WHERE chat_id=? AND user_id=?", (now(),target_chat,target_user))
@@ -16426,7 +16438,7 @@ async def _callback_impl(update, context):
             target_chat, target_user = int(raw_chat), int(raw_user)
         except (ValueError, TypeError):
             await safe_callback_answer(q, "بيانات الإنذار غير صحيحة.", show_alert=True); return
-        authorized = is_owner(uid) or is_delegated_owner(uid) or is_manager(uid) or is_protection_manager(uid) or can_use_capability(uid, "protection", target_chat) or external_owner_can(uid,target_chat,"protection") or await can_access_group(context.bot,uid,target_chat)
+        authorized = await can_manage_warning_records(context.bot, uid, target_chat)
         if not authorized:
             await safe_callback_answer(q, "سجل الإنذارات متاح لمالك القروب أو الإدارة المخوّلة فيه فقط.", show_alert=True); return
         row = db.execute("SELECT display_name,username,warning_count,abuse_count,last_reason,reasons_json,last_at FROM member_violations WHERE chat_id=? AND user_id=?", (target_chat,target_user)).fetchone()
