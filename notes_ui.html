@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#142f4c"><title>دفتر ملاحظاتي</title>
+  <link rel="stylesheet" href="/notes/app.css"><script src="https://telegram.org/js/telegram-web-app.js"></script><script src="/notes/app.js" defer></script>
+</head>
+<body>
+<main class="frame">
+  <header><h1>📒 دفتر ملاحظاتي</h1><p>🔒 صفحاتك الخاصة محفوظة لحسابك فقط</p></header>
+  <div id="loading" class="notice" role="status">جاري فتح دفترك…</div>
+  <section id="content" hidden>
+    <div class="toolbar"><button id="create" class="gold">＋ صفحة جديدة</button><span id="capacity">0 / 100</span></div>
+    <label class="label" for="search">البحث في الملاحظات</label>
+    <input id="search" type="search" placeholder="ابحث بالعنوان أو المحتوى" maxlength="1000">
+    <label class="label" for="pages">صفحاتي</label>
+    <select id="pages"></select>
+    <div id="navigation" class="nav" hidden><button id="prev">◀ السابق</button><span id="pageNo">—</span><button id="next">التالي ▶</button></div>
+    <section id="editor" hidden>
+      <div class="paper">
+        <label class="label" for="title">عنوان الصفحة</label><input id="title" maxlength="70" placeholder="عنوان ملاحظتك">
+        <div class="format">
+          <label class="label">لون الكتابة<select id="color"><option value="navy">كحلي</option><option value="black">أسود</option><option value="green">أخضر</option><option value="blue">أزرق</option><option value="red">أحمر داكن</option></select></label>
+          <label class="label">حجم الخط<select id="size"><option value="small">صغير</option><option value="normal">متوسط</option><option value="large">كبير</option></select></label>
+        </div>
+        <textarea id="body" rows="10" dir="auto" aria-label="اكتب ملاحظاتك هنا" placeholder="اكتب ملاحظاتك هنا…"></textarea>
+        <div class="meta"><span id="count">0 / 1000</span><span id="date"></span></div>
+        <div id="limit" class="limit" hidden>وصلت إلى ١٠٠٠ حرف. يمكنك إضافة صفحة جديدة.</div>
+      </div>
+      <div class="actions"><button id="copy">📑 تكرار الصفحة</button><button id="delete" class="danger">حذف الصفحة</button><button id="preview">🖼️ معاينة</button><button id="png" class="gold">حفظ PNG</button><button id="pdf" class="gold">حفظ PDF</button></div>
+    </section>
+    <p id="empty" class="notice" hidden>دفترك فارغ. أضف صفحة لتبدأ الكتابة.</p>
+    <footer><span id="status" role="status" aria-live="polite">✓ تم الحفظ</span><button id="retry" hidden>إعادة الحفظ</button><button id="reload" hidden>إعادة التحميل</button></footer>
+  </section>
+</main>
+<dialog id="dialog"><div class="dialog-head"><b>معاينة الصفحة</b><button id="close">إغلاق</button></div><img id="image" alt="معاينة الملاحظة"></dialog>
+</body></html>
