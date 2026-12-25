@@ -80,8 +80,8 @@ async def run():
                 if q.visual:Image.open(g.render_color(q.visual) if q.visual[0]=="color" else a.image_bytes(q.visual)).verify()
     assert {k:len(a.BANKS[k]) for k in ("letters","colors","scramble","whoami")}=={"letters":250,"colors":200,"scramble":228,"whoami":223}
     Image.open(g.banner()).verify()
-    assert set(k for _,ks in g.CATEGORIES.values() for k in ks)==set(b.GAME_LABELS)
-    print("PASS 22 games, 901 new questions, bank diversity, category coverage, visual rendering")
+    assert set(k for _,ks in g.CATEGORIES.values() for k in ks)|{"million"}==set(b.GAME_LABELS)
+    print("PASS 23 games, 901 new questions, bank diversity, category coverage, visual rendering")
     b.game_record(I,'old-event',501,'old','quiz',19,True)
     await b.game_command(upd(I,501,text='/quiz'),ctx)
     s=g.SESSIONS[I];used=set()
@@ -171,7 +171,7 @@ async def run():
     print('PASS board: XO correct turns/winner, chess rejects illegal action, checkmate, central block cancels match, native games')
     # Titles and automatic virtual totals use legacy score events without resetting them.
     e=a.extra
-    assert len(b.GAME_LABELS)==22 and len(a.BANKS["logos"])==1200
+    assert len(b.GAME_LABELS)==23 and len(a.BANKS["logos"])==1200
     assert all(len(a.BANKS["logo_"+k])==200 for k in a.logos.TITLES)
     assert "لاعب جديد" in e.title(0) and "مبتدئ" in e.title(50) and "إمبراطور" in e.title(10000)
     assert all(str(n) in e.ladder().replace(",","") for n,_ in e.TITLES)
@@ -312,6 +312,86 @@ async def run():
     assert await b.automatic_unmute_due(new_mute,I,808,due,"")=="other_mute"
     assert not new_mute.restrict
     print("PASS automatic unmute: expired and departed accounts, overlapping manual/game mutes, confirmed recovery, retry on Telegram refusal")
+    # Million: anyone in an enabled group may launch; visible as its own button.
+    mil=a.million
+    assert any(x.callback_data=="gm:play:million" for row in g.menu().inline_keyboard for x in row)
+    launch=upd(I,901,text="/start");ctx.args=[]
+    await b.start(launch,ctx)
+    assert any(x.callback_data=="gm:play:million" for row in launch.effective_message.responses[-1][1]["reply_markup"].inline_keyboard for x in row)
+    assert [len(level) for level in mil.LOOKUP]==[200]*5
+    assert len({item.prompt for level in mil.LOOKUP for item in level.values()})==1000
+    for level in mil.LOOKUP:
+        assert all(len(set([item.answer,*item.wrong]))==4 for item in level.values())
+    for r in range(1,16):Image.open(mil.art("question",r)).verify()
+    Image.open(mil.art("winner",15)).verify()
+    a.ENTRY_LAST.clear()
+    await b.game_command(upd(I,901,text="/million"),ctx)
+    state=mil.SESSIONS[I]
+    assert state["phase"]=="lobby" and not state["players"]
+    async def mclick(uid,act,cid=I,stamp=None,mid=None):
+        q=upd(cid,uid,f"ax:mil:{stamp or state['stamp']}:{act}",mid or state["mid"])
+        await b.callback(q,ctx);return q
+    # Mismatch group can't join, consent is explicit and not shared.
+    await mclick(907,"join",cid=E)
+    assert not state["players"]
+    for uid in (901,902,903,904,905):await mclick(uid,"join")
+    assert len(state["players"])==5
+    await mclick(905,"decline");assert 905 not in state["players"]
+    await mclick(901,"begin");assert state["phase"]=="open"
+    assert state["deadline"]-a.time.monotonic()<=15
+    used=set()
+    for r in range(1,16):
+        assert state["round"]==r and state["phase"]=="open"
+        k=state["item"].prompt;assert k not in used;used.add(k)
+        right=str(state["correct"]);wrong=str((state["correct"]+1)%4)
+        if r==1:
+            # Spectator can submit real audience vote; lifelines private and one-use.
+            await mclick(908,right);assert 908 in state["audience"] and 908 not in state["players"]
+            await mclick(901,"half");assert state["players"][901]["half"]
+            await mclick(901,"audience");assert state["players"][901]["audience"]
+            await mclick(903,wrong);await mclick(903,right)
+            assert state["answers"][903]==int(wrong)
+            await mclick(901,right);await mclick(902,right)
+            # 904 never answers; deadline eliminates the player.
+            await mil.resolve(state)
+            assert state["players"][903]["status"]=="eliminated" and state["players"][904]["status"]=="eliminated"
+        else:
+            await mclick(901,right);await mclick(901,wrong);await mclick(902,right)
+        if r==3:
+            assert state["players"][901]["provisional"]==50000
+        if r<15:
+            assert state["phase"]=="between"
+            mil.cancel_timer(state);await mil.show(state)
+    assert I not in mil.SESSIONS
+    assert state["players"][901]["earned"]==1000000 and state["players"][902]["earned"]==1000000
+    assert state["players"][903]["earned"]==0 and state["players"][904]["earned"]==0
+    assert a.extra.total(I,901)==75 and a.extra.total(I,902)==15
+    assert "مليونير الألعاب" in a.extra.mytitle(I,901)
+    assert "1,000,000" in mil.scoreboard(I,"all") and "1,000,000" in mil.scoreboard(I,"mine",901)
+    assert mil.scoreboard(E,"mine",901).startswith("💰 رصيدك: 0")
+    assert any(isinstance(m,tuple) and "فوز بالمليون" in m[1] for m in fb.sent)
+    # New session does not reuse any previous question; expiry even before callback
+    # arrival is enforced and central disable cancels provisional balance.
+    a.ENTRY_LAST.clear();await b.game_start_round(upd(I,901),ctx,"million")
+    state=mil.SESSIONS[I];await mclick(901,"join");await mclick(901,"begin")
+    assert state["item"].prompt not in used
+    state["deadline"]=a.time.monotonic()-0.01
+    await mclick(901,str(state["correct"]));assert not state["answers"]
+    await mil.resolve(state);assert I not in mil.SESSIONS
+    assert "1,000,000" in mil.scoreboard(I,"mine",901)
+    a.ENTRY_LAST.clear();await b.game_start_round(upd(I,901),ctx,"million")
+    state=mil.SESSIONS[I];await mclick(901,"join")
+    b.game_set_state(I,100,blocked=True);assert I not in mil.SESSIONS
+    b.game_set_state(I,100,blocked=False)
+    # All 200 questions in a level are unique across draws, per group.
+    seen=set()
+    for j in range(200):
+        key,_=mil.draw(-100888,0);assert key not in seen;seen.add(key)
+    assert len(seen)==200
+    assert b.db.execute("SELECT cycle FROM tg_million_decks WHERE chat_id=? AND level=0",(-100888,)).fetchone()[0]==1
+    mil.draw(-100888,0)
+    assert b.db.execute("SELECT cycle FROM tg_million_decks WHERE chat_id=? AND level=0",(-100888,)).fetchone()[0]==2
+    print("PASS Million: visible to ordinary member, 1000 questions/5 stages, consent, 15s deadline, one answer, lifelines, elimination, two winners, saved cash/points/title, group and deck isolation")
     assert b.db.execute('PRAGMA integrity_check').fetchone()[0]=='ok' 
 asyncio.run(run())
 def fake_poll(self,**kwargs):
