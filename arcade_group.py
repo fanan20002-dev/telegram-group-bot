@@ -30,7 +30,7 @@ def install(a,g):
         chat_id INTEGER NOT NULL,kind TEXT NOT NULL,remaining TEXT NOT NULL,cycle INTEGER NOT NULL DEFAULT 1,
         PRIMARY KEY(chat_id,kind))""");g["db"].commit()
 def menu():
-    return kb([[btn(t,f"ax:gcat:{k}")] for k,(t,_) in CATEGORIES.items()]+[
+    return kb([[btn("💰 مسابقة المليون","gm:play:million")],[btn("🏆 مليونيرات القروب","ax:milboard:all")]]+[[btn(t,f"ax:gcat:{k}")] for k,(t,_) in CATEGORIES.items()]+[
         [btn("🏆 نخبة أبطال الألعاب","ax:t:elite")],
         [btn("🏅 تدرج الألقاب","ax:t:ladder"),btn("⭐ نقاطي ولقبي","ax:t:mine")],
         [btn("📅 المتصدرون أسبوعيًا","gm:top:week"),btn("🗓️ شهريًا","gm:top:month")],
@@ -200,6 +200,7 @@ async def start(up,ctx,kind):
     if not await A.valid(ctx.bot,up.effective_chat,up.effective_user):return await A.say(up,"الألعاب غير متاحة.")
     cid=up.effective_chat.id
     if not A.enabled(cid):return await A.say(up,"الألعاب متوقفة.")
+    if cid in A.million.SESSIONS:return await A.say(up,"مسابقة المليون جارية؛ انتظر نهايتها.")
     if cid in SESSIONS:
         return await A.say(up,"توجد مسابقة جماعية جارية؛ شارك في السؤال الحالي أو انتظر نهايتها.")
     s=fresh_state(up,ctx,kind);SESSIONS[cid]=s
