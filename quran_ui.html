@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#124b38">
+<title>القرآن الكريم — ماهر المعيقلي</title>
+<link rel="stylesheet" href="/quran/app.css">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="/quran/app.js" defer></script>
+</head>
+<body>
+<main class="frame">
+  <header class="hero">
+    <div class="emblem" aria-hidden="true">۞</div>
+    <p class="bismillah">بسم الله الرحمن الرحيم</p>
+    <h1>القرآن الكريم</h1>
+    <p class="reciter">الشيخ ماهر المعيقلي</p>
+    <p class="rewaya">حفص عن عاصم · المصحف المرتل</p>
+  </header>
+  <section class="player" aria-label="مشغل التلاوة">
+    <div class="current">
+      <div class="disc" aria-hidden="true">۞</div>
+      <div class="name"><span id="currentIndex">السورة 1 من 114</span><h2 id="currentTitle">الفاتحة</h2></div>
+      <button id="bookmark" type="button" class="bookmark" aria-label="آخر سورة مختارة">🔖<span>آخر سورة</span></button>
+    </div>
+    <audio id="audio" controls preload="none" aria-label="تلاوة السورة"></audio>
+    <div class="controls">
+      <button id="prev" type="button">السابق</button>
+      <button id="play" type="button" class="play">▶ تشغيل</button>
+      <button id="next" type="button">التالي</button>
+    </div>
+    <div class="settings">
+      <label class="switch"><input id="continuous" type="checkbox" role="switch"><span>الانتقال تلقائيًا للسورة التالية</span></label>
+    </div>
+    <p id="status" role="status" aria-live="polite">اختر سورة ثم اضغط تشغيل.</p>
+  </section>
+  <section class="library">
+    <div class="library-title"><h2>سور القرآن الكريم</h2><div class="count" id="count">114 سورة</div></div>
+    <label class="search" for="search"><span>🔎</span><input id="search" type="search" placeholder="ابحث باسم السورة أو رقمها" autocomplete="off"></label>
+    <div id="surahs" class="surahs" aria-label="قائمة السور"></div>
+    <p id="empty" class="empty" hidden>لم يتم العثور على سورة بهذا الاسم.</p>
+  </section>
+  <footer>
+    <span id="saveHint">استمع إلى التلاوة مباشرة من مصدرها.</span>
+    <a href="https://www.mp3quran.net/ar/maher" target="_blank" rel="noopener noreferrer">المصدر: المكتبة الصوتية للقرآن الكريم</a>
+  </footer>
+</main>
+</body>
+</html>
