@@ -229,7 +229,9 @@ def cancel_timer(cid):
     if task and task is not asyncio.current_task() and not task.done():task.cancel()
 
 def arm(match,seconds):
-    cid=match["cid"];cancel_timer(cid)
+    cid=match["cid"]
+    if MATCHES.get(cid) is not match:return
+    cancel_timer(cid)
     stamp=nonce();match["timer"]=stamp
     async def expire():
         try:
@@ -263,9 +265,10 @@ async def edit_m(m,text,markup=None):
         if "not modified" not in str(exc).lower():
             sent=await m["bot"].send_message(chat_id=m["cid"],text=text,reply_markup=markup);m["message_id"]=sent.message_id
 
-async def finish(m,text,penalty=False):
+async def finish(m,text,penalty=False,query=None):
     if MATCHES.get(m["cid"]) is not m:return False
     MATCHES.pop(m["cid"],None);cancel_timer(m["cid"])
+    if query:await group.stop_ack(query)
     try:await edit_m(m,text,kb([[btn("🔄 مباراة جديدة",f"gm:play:{m['kind']}"),btn("⬅️ الألعاب","gm:menu")]]))
     except Exception:log.exception("Could not display final match")
     return True
@@ -330,7 +333,7 @@ async def multi_start(update,context,kind):
     if update.callback_query:await update.callback_query.answer()
     rows=[]
     if kind in BOARD_GAMES:rows.append([btn("✅ قبول المباراة",mkey(m,"join"))])
-    rows.append([btn("❌ إلغاء الدعوة",mkey(m,"cancel"))])
+    rows.append([btn("⏹ إيقاف الدعوة",mkey(m,"stop"))])
     try:
         sent=await context.bot.send_message(chat_id=cid,text=invite_text(m),reply_markup=kb(rows));m["message_id"]=sent.message_id
         arm(m,60)
@@ -414,7 +417,7 @@ async def duel_show(m):
     k,i=m["questions"][m["round"]];item=BANKS[k][i]
     opts=[item.answer,*item.wrong];random.shuffle(opts);m["options"]=opts;m["correct"]=opts.index(item.answer);m["answers"]={}
     rows=[[btn(v,mkey(m,f"a:{m['round']}:{i}"))] for i,v in enumerate(opts)]
-    rows.append([btn("❌ انسحاب",mkey(m,"cancel"))])
+    rows.append([btn("⏹ إيقاف اللعبة",mkey(m,"stop"))])
     text=f"⚔️ تحدي المتسابقين — السؤال {m['round']+1}/15\n{mname(m,m['a'])}: {m['points'][m['a']]} | {mname(m,m['b'])}: {m['points'][m['b']]}\n\n{item.prompt}\n⏳ 60 ثانية؛ لكل لاعب إجابة واحدة."
     if m.get("previous"):text=m["previous"]+"\n\n"+text
     await edit_m(m,text,kb(rows));arm(m,60)
@@ -448,7 +451,7 @@ async def duel_advance(m):
 
 async def chair_ask(m):
     m["phase"]="ask"
-    await edit_m(m,f"🪑 كرسي الاعتراف — السؤال {m['round']+1}/13\nالمتحدّي: {mname(m,m['a'])}\nالمجيب: {mname(m,m['b'])}\n\nالمتحدّي يكتب «سؤال: ...» في القروب، أو يختار من بنك الأسئلة بكتابة «سؤال 1» حتى «سؤال 200». اكتب «أسئلة» لعرض أمثلة. الأسئلة الحساسة ممنوعة.",kb([[btn("❌ انسحاب",mkey(m,"cancel"))]]));arm(m,120)
+    await edit_m(m,f"🪑 كرسي الاعتراف — السؤال {m['round']+1}/13\nالمتحدّي: {mname(m,m['a'])}\nالمجيب: {mname(m,m['b'])}\n\nالمتحدّي يكتب «سؤال: ...» في القروب، أو يختار من بنك الأسئلة بكتابة «سؤال 1» حتى «سؤال 200». اكتب «أسئلة» لعرض أمثلة. الأسئلة الحساسة ممنوعة.",kb([[btn("⏹ إيقاف اللعبة",mkey(m,"stop"))]]));arm(m,120)
 
 SENSITIVE=re.compile(r"رقم\s*(الهاتف|الجوال|الهوية|البطاقة|الحساب)|كلمة\s*المرور|عنوان\s*منزلك|اسم\s*عائلتك|سر\s*خاص|مرض|راتب|علاقة\s*حميم|جنس|عار|فضيحة|صور\s*خاصة|مكان\s*سكن",re.IGNORECASE)
 async def chair_question(m,prompt,safe):
@@ -460,7 +463,7 @@ async def chair_question(m,prompt,safe):
     cancel_timer(m["cid"])
     m["used"].add(prompt);m["phase"]="answer";m["safe_question"]=safe
     text=f"🪑 سؤال {m['round']+1}/13 من {mname(m,m['a'])} إلى {mname(m,m['b'])}\n\n{prompt}\n\n⏳ 35 ثانية للإجابة. أجب بالرد على هذه الرسالة أو اكتب «جواب: ...».\n"+("رفض السؤال الآمن أو تجاوزه أو الانسحاب الآن = خسارة وكتم 15 دقيقة." if safe else "السؤال مخصص؛ يمكن رفضه أو الانسحاب دون كتم.")+""
-    await edit_m(m,text,kb([[btn("❌ انسحاب",mkey(m,"cancel"))]]));arm(m,35)
+    await edit_m(m,text,kb([[btn("⏹ إيقاف اللعبة",mkey(m,"stop"))]]));arm(m,35)
 
 async def chair_answer(m,skip=False):
     if m["phase"]!="answer":return
@@ -501,7 +504,7 @@ def board_markup(m):
     else:
         rows=[]
         if m.get("promotion"):
-            return kb([[btn(x,mkey(m,"promo:"+p)) for p,x in (("q","♛"),("r","♜"),("b","♝"),("n","♞"))],[btn("استسلام",mkey(m,"cancel"))]])
+            return kb([[btn(x,mkey(m,"promo:"+p)) for p,x in (("q","♛"),("r","♜"),("b","♝"),("n","♞"))],[btn("🏳️ استسلام",mkey(m,"resign")),btn("⏹ إيقاف اللعبة",mkey(m,"stop"))]])
         for rank in range(7,-1,-1):
             row=[]
             for file in range(8):
@@ -510,7 +513,7 @@ def board_markup(m):
                 if m.get("selected")==sq:shown="🔸"+shown
                 row.append(btn(shown,mkey(m,f"cell:{sq}")))
             rows.append(row)
-    rows.append([btn("🏳️ استسلام",mkey(m,"cancel"))]);return kb(rows)
+    rows.append([btn("🏳️ استسلام",mkey(m,"resign")),btn("⏹ إيقاف اللعبة",mkey(m,"stop"))]);return kb(rows)
 
 async def board_show(m):
     await edit_m(m,board_text(m),board_markup(m));arm(m,180)
@@ -537,10 +540,16 @@ async def chess_move(m,move):
 
 async def match_callback(update,context,parts):
     q,user,chat=update.callback_query,update.effective_user,update.effective_chat
-    if not groupchat(chat) or not await valid(context.bot,chat,user):return await q.answer("الألعاب غير متاحة.",show_alert=True)
+    if not groupchat(chat) or not user or user.is_bot or not enabled(chat.id):return await q.answer("الألعاب غير متاحة.",show_alert=True)
     m=MATCHES.get(chat.id)
-    if not m or len(parts)<4 or parts[2]!=m["id"] or q.message.message_id!=m["message_id"]:return await q.answer("انتهت الدعوة أو المباراة.",show_alert=True)
+    if not m or len(parts)<4 or parts[2]!=m["id"]:return await q.answer("انتهت الدعوة أو المباراة.",show_alert=True)
     action=parts[3]
+    if action in ("stop","cancel"):
+        if user.id!=m["a"]:return await q.answer("إيقاف اللعبة لمن بدأها فقط.",show_alert=True)
+        if m["phase"]=="finishing":return await q.answer("اكتملت النتيجة بالفعل.")
+        return await finish(m,"⏹ أوقف منشئ اللعبة المباراة؛ النقاط المكتسبة محفوظة، دون عقوبة.",query=q)
+    if not await valid(context.bot,chat,user):return await q.answer("الألعاب غير متاحة.",show_alert=True)
+    if MATCHES.get(chat.id) is not m or q.message.message_id!=m["message_id"]:return await q.answer("انتهت الدعوة أو المباراة.",show_alert=True)
     if m["phase"] in ("scoring","finishing"):return await q.answer("جاري تسجيل النتيجة.")
     if action=="join":
         if m["kind"] not in BOARD_GAMES or m["phase"]!="invite":return await q.answer("اكتب موافق في العام.",show_alert=True)
@@ -548,12 +557,12 @@ async def match_callback(update,context,parts):
         await q.answer()
         await accept(m,user);return
     if user.id not in (m["a"],m.get("b")):return await q.answer("المواجهة للاعبين المحددين فقط.",show_alert=True)
-    if action=="cancel":
-        if m["phase"]=="invite" and user.id!=m["a"]:return await q.answer("الدعوة للاعب الآخر.")
-        await q.answer()
-        if m["phase"]=="board":return await board_finish(m,"استسلام أحد اللاعبين.",other(m,user.id))
-        if m["kind"]=="chair" and m.get("b") and m["phase"]!="finishing":return await finish_chair(m,"انسحب أحد الطرفين؛ انتهى التحدي.",penalty=(user.id==m["b"] and m["phase"]=="answer" and bool(m.get("safe_question"))),cancelled=(user.id==m["a"]))
-        return await finish(m,"أُلغي التحدي؛ النقاط المكتسبة محفوظة، ولا كتم.")
+    if action=="resign":
+        if m["kind"] not in BOARD_GAMES or m["phase"]!="board":return await q.answer("الاستسلام متاح أثناء المباراة فقط.")
+        # Resignation is a scored game result, not manual cancellation.
+        try:await q.answer("استسلام.")
+        except Exception:pass
+        return await board_finish(m,"استسلام أحد اللاعبين.",other(m,user.id))
     if action=="a" and m["kind"]=="duel" and m["phase"]=="duel" and len(parts)==6:
         try:r,ix=int(parts[4]),int(parts[5]);assert r==m["round"] and 0<=ix<4
         except (ValueError,AssertionError):return await q.answer("انتهى هذا السؤال.",show_alert=True)
