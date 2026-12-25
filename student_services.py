@@ -21,6 +21,7 @@ from telegram.error import BadRequest, Forbidden, RetryAfter
 import student_art as art
 import saudi_prayer as prayer
 import student_web
+import notes_web
 
 log=logging.getLogger("groupbot.student_services")
 CORE=None; SERVICES=None
@@ -38,7 +39,7 @@ GRADES={
 }
 GRADE_AR={"أ+":"A+","ا+":"A+","أ":"A","ا":"A","ب+":"B+","ب":"B","ج+":"C+","ج":"C","د+":"D+","د":"D","هـ":"F","ه":"F","ه‍":"F","راسب":"F"}
 GPA_MODES={"s":"الفصلي","c":"التراكمي","e":"المتوقع"}
-PRIVATE_ALIASES={"جدول المتابعة":"study","جدول متابعة":"study","جدول متابعة الأعمال الفصلية":"study","جدولي":"study","حاسبة المعدل":"gpa","حساب المعدل":"gpa","المعدل":"gpa","المعدل التراكمي":"gpa","المعدل الفصلي":"gpa"}
+PRIVATE_ALIASES={"دفتر الملاحظات":"notes","دفتر ملاحظاتي":"notes","ملاحظاتي":"notes","جدول المتابعة":"study","جدول متابعة":"study","جدول متابعة الأعمال الفصلية":"study","جدولي":"study","حاسبة المعدل":"gpa","حساب المعدل":"gpa","المعدل":"gpa","المعدل التراكمي":"gpa","المعدل الفصلي":"gpa"}
 PRAYER_ALIASES={"مواقيت الصلاة","اوقات الصلاة","أوقات الصلاة","وقت الصلاة","الصلاة","مواقيت الصلاه","اوقات الصلاه"}
 
 def panel_lock(pid):
@@ -66,6 +67,7 @@ def install(core,services):
     CREATE INDEX IF NOT EXISTS idx_prayer_active ON tg_prayer_views(active,cid,used);
     """);db().commit()
     student_web.install(db())
+    notes_web.install(db())
     # Readiness diagnostic: inspect Arabic shaping and the embedded font without exposing any student data.
     try:
         shaped=art.features.check("raqm")
@@ -79,7 +81,7 @@ def mini_button(label,tab="study",pid=None):
     # This is only placed on private-chat keyboards.
     base=os.environ.get("RENDER_EXTERNAL_URL","https://telegram-group-bot-kfba.onrender.com").rstrip("/")
     if not base.startswith("https://"):base="https://telegram-group-bot-kfba.onrender.com"
-    url=base+"/student/?tab="+("gpa" if tab=="gpa" else "study")
+    url=base+("/notes/" if tab=="notes" else "/student/?tab="+("gpa" if tab=="gpa" else "study"))
     if pid:url+="&page="+pid
     return Button(label,web_app=WebAppInfo(url=url))
 def markup(rows):return Markup(rows)
@@ -133,7 +135,7 @@ def clean(s,maxlen=MAX_VALUE):
 async def private_link(up,ctx,kind):
     username=getattr(ctx.bot,"username",None) or (await ctx.bot.get_me()).username
     url=f"https://t.me/{username}?start={kind}"
-    label="📋 فتح جدول المتابعة بالخاص" if kind=="study" else "🎓 فتح حاسبة المعدل بالخاص"
+    label={"study":"📋 فتح جدول المتابعة بالخاص","gpa":"🎓 فتح حاسبة المعدل بالخاص","notes":"📒 فتح دفتر ملاحظاتي بالخاص"}[kind]
     if up.callback_query:
         # Telegram answerCallbackQuery supports t.me start deep links. Also
         # offer a normal link if the client does not open it automatically.
@@ -157,12 +159,14 @@ async def student_home(up,ctx,kind):
     clear_input(up.effective_user.id)
     if up.callback_query:await ack(up.callback_query)
     if kind=="study":await list_pages(up,ctx)
+    elif kind=="notes":
+        await show_text(up,ctx,"📒 دفتر ملاحظاتي\n\n١٠٠ صفحة خاصة، و١٠٠٠ حرف لكل صفحة. اكتب وعدّل ملاحظاتك مباشرة، وتُحفظ تلقائيًا. تصدير PNG وPDF إلى الخاص.",[[mini_button("📒 فتح الدفتر التفاعلي","notes")],[button("📋 جدول المتابعة","student:study"),button("🎓 حاسبة المعدل","student:gpa")]])
     else:await gpa_menu(up,ctx)
 async def list_pages(up,ctx):
     uid=up.effective_user.id;pages=db().execute("SELECT id,title FROM tg_student_pages WHERE uid=? ORDER BY modified DESC",(uid,)).fetchall()
     rows=[[mini_button("✏️ فتح صفحة الجدول التفاعلية")],[button("➕ إنشاء جدول جديد","s:new")]]
     rows.extend([[button("📋 "+title[:40],"s:"+pid+":open")] for pid,title in pages])
-    rows.append([button("🎓 حاسبة المعدل","student:gpa")])
+    rows.append([button("🎓 حاسبة المعدل","student:gpa"),button("📒 دفتر ملاحظاتي","student:notes")])
     await show_text(up,ctx,"📋 جدول متابعة الأعمال الفصلية\n\nجداولك الخاصة: "+str(len(pages))+"\nتُحفظ التعديلات تلقائيًا. لا تظهر بيانات الجدول في القروبات.",rows)
 def page_rows(pid):
     p="s:"+pid+":"
@@ -282,7 +286,7 @@ def weighted_gpa(raw,scale,mode):
     return semester,cumulative,hours,previous_hours+hours
 def fmt_gpa(n):return str(n.quantize(Decimal(".01"),rounding=ROUND_HALF_UP))
 async def gpa_menu(up,ctx):
-    await show_text(up,ctx,"🎓 حاسبة المعدل الجامعي\n\nافتح صفحة الفصول الأربعة؛ ست مواد لكل فصل، وحساب فصلي وتراكمي تلقائي مع حفظ بياناتك. ويمكنك إدخال معدل فصل سابق.",[[mini_button("🎓 صفحة المعدل لأربعة فصول","gpa")],[button("📘 المعدل الفصلي","g:s"),button("📚 المعدل التراكمي","g:c")],[button("📈 المعدل المتوقع","g:e")],[button("📋 جدول المتابعة","student:study")]])
+    await show_text(up,ctx,"🎓 حاسبة المعدل الجامعي\n\nافتح صفحة الفصول الأربعة؛ ست مواد لكل فصل، وحساب فصلي وتراكمي تلقائي مع حفظ بياناتك. ويمكنك إدخال معدل فصل سابق.",[[mini_button("🎓 صفحة المعدل لأربعة فصول","gpa")],[button("📘 المعدل الفصلي","g:s"),button("📚 المعدل التراكمي","g:c")],[button("📈 المعدل المتوقع","g:e")],[button("📋 جدول المتابعة","student:study"),button("📒 دفتر ملاحظاتي","student:notes")]])
 async def gpa_callback(up,ctx,parts):
     q=up.callback_query
     if not private(up):return await ack(q,"الخدمة الشخصية متاحة بالخاص فقط.",show_alert=True)
@@ -497,7 +501,7 @@ async def handle_group_text(up,ctx):
 async def callback(up,ctx):
     q=up.callback_query;parts=(q.data or "").split(":")
     if len(parts)<3:return await ack(q)
-    if parts[1]=="student" and len(parts)==3 and parts[2] in ("study","gpa"):return await student_home(up,ctx,parts[2])
+    if parts[1]=="student" and len(parts)==3 and parts[2] in ("study","gpa","notes"):return await student_home(up,ctx,parts[2])
     if parts[1]=="s":return await track_callback(up,ctx,parts)
     if parts[1]=="g":return await gpa_callback(up,ctx,parts)
     if parts[1]=="p":return await prayer_callback(up,ctx,parts)
