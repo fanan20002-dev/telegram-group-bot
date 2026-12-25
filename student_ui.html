@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#142f4c">
+  <title>الخدمات الطلابية</title>
+  <link rel="stylesheet" href="/student/app.css">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="/student/app.js" defer></script>
+</head>
+<body>
+<main class="frame" id="app">
+  <header class="header">
+    <span class="eyebrow">الخدمات الطلابية</span>
+    <h1 id="mainTitle">جدول متابعة الأعمال الفصلية</h1>
+    <div class="privacy">🔒 صفحاتك الخاصة لا تظهر لأعضاء القروبات</div>
+  </header>
+  <nav class="tabs" aria-label="الخدمات">
+    <button id="studyTab" class="active" type="button">جدول المتابعة</button>
+    <button id="gpaTab" type="button">حاسبة المعدل</button>
+  </nav>
+  <div id="loadState" class="notice" role="status">جاري فتح صفحتك الآمنة…</div>
+  <section id="studySection" hidden>
+    <div class="toolbar">
+      <label class="select-wrap">جداولي
+        <select id="pageList" aria-label="اختر الجدول"></select>
+      </label>
+      <button id="newPage" type="button" class="gold">＋ جديد</button>
+      <button id="copyPage" type="button">تكرار</button>
+      <button id="deletePage" type="button" class="danger">حذف</button>
+    </div>
+    <div id="studyEditor" hidden>
+      <label class="field titleField">اسم الجدول
+        <input id="pageTitle" maxlength="70" placeholder="جدول 1">
+      </label>
+      <div class="meta">
+        <label class="field">الاسم<input id="studentName" maxlength="70" placeholder="اسم الطالب"></label>
+        <label class="field">التخصص<input id="studentMajor" maxlength="70" placeholder="التخصص"></label>
+        <label class="field">المستوى الدراسي<input id="studentLevel" maxlength="70" placeholder="المستوى"></label>
+      </div>
+      <div class="section-head">
+        <div><h2>الأعمال الفصلية</h2><p class="hint">اكتب في الخانات واضغط الدوائر لتسجيل الإنجاز. اسحب الجدول أفقيًا عند الحاجة.</p></div>
+        <div class="score"><b id="doneCount">0</b><span>/ 204 منجز</span></div>
+      </div>
+      <div class="scroll-table" tabindex="0" aria-label="جدول الأعمال، يمكن تمريره أفقياً">
+        <table class="study-table">
+          <thead><tr><th class="subject-col">اسم المادة</th><th class="lecture-col">المحاضرة / المناقشة</th><th class="follow-col">جدول المتابعة</th><th>المحاضرة المباشرة</th><th>الواجبات</th></tr></thead>
+          <tbody id="studyBody"></tbody>
+        </table>
+      </div>
+      <div class="legend"><span class="legend-circle"></span> غير منجز <span class="legend-circle complete">✓</span> منجز</div>
+      <div class="actions">
+        <button id="studyPreview" type="button">معاينة الصورة</button>
+        <button id="studyExport" class="gold" type="button">حفظ الصورة في الخاص</button>
+      </div>
+    </div>
+  </section>
+  <section id="gpaSection" hidden>
+    <div class="gpa-hero">
+      <span>المعدل التراكمي الحالي</span>
+      <div><strong id="finalGpa">—</strong><small> / 5.00</small></div>
+      <p>الساعات المحتسبة: <b id="totalHours">0</b></p>
+    </div>
+    <h2>الفصول الدراسية الأربعة</h2>
+    <p class="hint">أدخل المعدل الفصلي الفعلي وعدد الساعات المحتسبة. يُعاد حساب التراكمي عند كل تعديل.</p>
+    <div class="gpa-container">
+      <table class="gpa-table">
+        <thead><tr><th>الفصل</th><th>المعدل الفصلي / 5</th><th>الساعات</th><th>التراكمي</th></tr></thead>
+        <tbody id="gpaBody"></tbody>
+      </table>
+    </div>
+    <p class="gpa-note">الفصول غير المكتملة لا تدخل في الحساب. النتيجة مرجّحة بالساعات وبالدقة التي أدخلتها؛ قد تختلف عن السجل الرسمي إذا كانت المعدلات المدخلة مقرّبة أو تغيرت الساعات المحتسبة.</p>
+    <div class="actions">
+      <button id="gpaPreview" type="button">معاينة الصورة</button>
+      <button id="gpaExport" class="gold" type="button">حفظ الصورة في الخاص</button>
+    </div>
+  </section>
+  <footer id="saveBar" hidden>
+    <div id="status" role="status" aria-live="polite">تم تحميل البيانات</div>
+    <button id="retry" type="button" hidden>إعادة الحفظ</button>
+    <button id="reload" type="button" hidden>إعادة التحميل</button>
+  </footer>
+</main>
+<dialog id="imageDialog">
+  <div class="dialog-header"><h2>معاينة الصورة المحفوظة</h2><button id="closeImage" type="button" aria-label="إغلاق">إغلاق</button></div>
+  <img id="snapshot" alt="صورة جدول الطالب أو المعدل">
+</dialog>
+</body>
+</html>
