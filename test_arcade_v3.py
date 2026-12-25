@@ -420,6 +420,77 @@ async def run():
     mil.draw(-100888,0)
     assert b.db.execute("SELECT cycle FROM tg_million_decks WHERE chat_id=? AND level=0",(-100888,)).fetchone()[0]==2
     print("PASS Million: visible to ordinary member, 1000 questions/5 stages, consent, 15s deadline, one answer, lifelines, elimination, two winners, saved cash/points/title, group and deck isolation")
+    # Stop is creator-only, independent of rotating question/turn tokens.
+    # Even the bot owner cannot use another member's stop button; central
+    # game management is still separately authorized.
+    stopper=930;other_uid=931
+    a.ENTRY_LAST.clear();await a.start_round(upd(I,stopper),ctx,"quiz")
+    s=g.SESSIONS[I];stop_data=g.stop_key(s);old_mid=s["mid"]
+    for uid in (other_uid,100):
+        u=upd(I,uid,stop_data,old_mid);await b.callback(u,ctx)
+        assert I in g.SESSIONS and "بدأها فقط" in u.callback_query.answers[-1][0][0]
+    await answer(s,other_uid);assert score(other_uid)==3
+    assert s["phase"]=="between";await next_question(s)
+    assert g.stop_key(s)==stop_data and s["mid"]!=old_mid
+    # Even if Telegram's callback answer has expired, stopping still completes.
+    async def expired(*args,**kwargs):raise RuntimeError("Query is too old")
+    u=upd(I,stopper,stop_data,old_mid);u.callback_query.answer=expired
+    await b.callback(u,ctx)
+    assert I not in g.SESSIONS and I not in g.TIMERS and score(other_uid)==3
+    a.ENTRY_LAST.clear();await a.start_round(upd(I,stopper),ctx,"quiz")
+    fresh=g.SESSIONS[I]
+    await b.callback(upd(I,stopper,stop_data,old_mid),ctx)
+    assert g.SESSIONS[I] is fresh
+    await b.callback(upd(I,stopper,g.stop_key(fresh),fresh["mid"]),ctx)
+    for kind in ("riddle","math","guess","whoami","letters","scramble","colors","image","speed","poetry","duel","challenge","dice","football","basketball"):
+        a.ENTRY_LAST.clear();await a.start_round(upd(I,stopper),ctx,kind)
+        s=g.SESSIONS[I];data=g.stop_key(s)
+        await b.callback(upd(I,100,data,s["mid"]),ctx);assert I in g.SESSIONS
+        await b.callback(upd(I,stopper,data,s["mid"]),ctx);assert I not in g.SESSIONS
+    # XO, chess and chair: separate manual stop from scored forfeit/refusal.
+    for kind in ("xo","chess","chair"):
+        m=await start_match(kind,stopper,other_uid if kind=="chair" else None)
+        await accept(m,other_uid)
+        if kind=="chair":await a.handle_text(upd(I,stopper,text="سؤال 1"),ctx)
+        old=(score(stopper),score(other_uid));mute_count=len(fb.restrict)
+        await callback(m,100,"stop");await callback(m,other_uid,"stop")
+        assert I in a.MATCHES
+        await callback(m,stopper,"stop")
+        assert I not in a.MATCHES and I not in a.MATCH_TIMERS
+        assert (score(stopper),score(other_uid))==old and len(fb.restrict)==mute_count
+    m=await start_match("xo",stopper,other_uid);await accept(m,other_uid)
+    old=(score(stopper),score(other_uid));await callback(m,other_uid,"resign")
+    assert I not in a.MATCHES and (score(stopper),score(other_uid))==(old[0]+3,old[1]+1)
+    a.ENTRY_LAST.clear();await a.start_round(upd(I,stopper),ctx,"snake")
+    sn=e.SNAKES[(I,0)];data=f"ax:n:{sn['id']}:stop:end";sn["food"]=(4,4)
+    await b.callback(upd(I,other_uid,f"ax:n:{sn['id']}:{sn['step']}:r",sn["mid"]),ctx)
+    saved=score(other_uid);assert sn["step"]==1
+    await b.callback(upd(I,100,data,sn["mid"]),ctx);assert (I,0) in e.SNAKES
+    await b.callback(upd(I,stopper,data,sn["mid"]),ctx)
+    assert (I,0) not in e.SNAKES and score(other_uid)==saved
+    a.ENTRY_LAST.clear();await a.start_round(upd(I,stopper),ctx,"baloot")
+    m=e.BALLOTS[I];data=e.baloot_key(m,"stop")
+    for i in (other_uid,932,933):await b.callback(upd(I,i,e.baloot_key(m,"join"),m["mid"]),ctx)
+    assert m["phase"]=="bid" and data==e.baloot_key(m,"stop")
+    await b.callback(upd(I,other_uid,e.baloot_key(m,"quit"),m["mid"]),ctx)
+    await b.callback(upd(I,100,data,m["mid"]),ctx)
+    assert I in e.BALLOTS
+    await b.callback(upd(I,stopper,data,m["mid"]),ctx)
+    assert I not in e.BALLOTS and m["id"] not in e.BALLOT_IDS and I not in e.BALLOT_TIMERS
+    a.ENTRY_LAST.clear();await a.start_round(upd(I,stopper),ctx,"million")
+    state=mil.SESSIONS[I];data=mil.cb(state,"stop");lobby_mid=state["mid"]
+    await b.callback(upd(I,100,data,lobby_mid),ctx);assert I in mil.SESSIONS
+    await mclick(other_uid,"join");await mclick(stopper,"begin")
+    await mclick(other_uid,str(state["correct"]));await mil.resolve(state)
+    saved=score(other_uid)
+    assert state["phase"]=="between" and mil.cb(state,"stop")==data
+    await b.callback(upd(I,other_uid,data,lobby_mid),ctx);assert I in mil.SESSIONS
+    mil.cancel_timer(state);await mil.show(state)
+    assert state["phase"]=="open" and state["mid"]!=lobby_mid
+    await b.callback(upd(I,stopper,data,lobby_mid),ctx)
+    assert I not in mil.SESSIONS and I not in mil.TIMERS and score(other_uid)==saved
+    assert b.db.execute("SELECT status FROM tg_million_games WHERE chat_id=? AND session=?",(I,state["id"])).fetchone()[0]=="cancelled"
+    print("PASS creator-only stop across group questions, native games, XO, chess, chair, Snake, Baloot and Million; stale callback, saved scores, no revived timer")
     assert b.db.execute('PRAGMA integrity_check').fetchone()[0]=='ok' 
 asyncio.run(run())
 def fake_poll(self,**kwargs):
