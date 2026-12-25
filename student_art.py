@@ -94,3 +94,25 @@ def prayer_image(city,date_label,hijri_label,rows):
     fit(d,"الحساب الفلكي بطريقة أم القرى",(65,910,w-65,956),29,DARK_GREEN)
     fit(d,"الإقامة تقديرية حسب المدة المحددة وقد تختلف بين المساجد",(65,961,w-65,1012),26,BRONZE)
     return output(im,"prayer.jpg","JPEG")
+
+def gpa_image(terms,result):
+    """Four linked academic terms, navy and gold, matching the study tracker."""
+    w,h=1200,980;im,d=frame(w,h)
+    d.rounded_rectangle((55,50,w-55,252),radius=24,fill=NAVY)
+    fit(d,"حاسبة المعدل الجامعي",(65,55,w-65,126),50,"#F3D995")
+    fit(d,(result.get("final") or "—")+" / 5.00",(65,128,w-65,200),62,"#FFFFFF")
+    fit(d,"المعدل التراكمي",(65,202,w-65,246),31,"#F3D995")
+    edges=[60,350,580,890,1140]
+    for i,label in enumerate(["المعدل التراكمي","الساعات","المعدل الفصلي","الفصل الدراسي"]):
+        d.rounded_rectangle((edges[i]+5,282,edges[i+1]-5,356),radius=13,fill=NAVY)
+        fit(d,label,(edges[i],285,edges[i+1],353),33,"#F3D995")
+    for j,t in enumerate(terms):
+        y=373+j*110
+        labels=[result["cumulative"][j] or "—",t["hours"] or "—",t["gpa"] or "—",("الأول","الثاني","الثالث","الرابع")[j]]
+        for i,label in enumerate(labels):
+            d.rounded_rectangle((edges[i]+5,y,edges[i+1]-5,y+96),radius=12,fill="#E1EFE7" if i==0 else LIGHT)
+            fit(d,label,(edges[i]+5,y,edges[i+1]-5,y+96),39,GREEN if i==0 else NAVY)
+    d.rounded_rectangle((60,820,w-60,890),radius=15,fill=NAVY)
+    fit(d,"مجموع الساعات المحتسبة: "+str(result["total_hours"]),(75,822,w-75,888),35,"#F3D995")
+    fit(d,"الحساب مرجح بالساعات ويتضمن الفصول المكتملة فقط",(65,905,w-65,946),27,BRONZE)
+    return output(im,"المعدل_الجامعي.png","PNG")
