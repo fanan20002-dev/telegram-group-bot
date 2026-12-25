@@ -26,15 +26,17 @@ def title(points):return next(t for n,t in reversed(TITLES) if points>=n)
 def next_title(points):return next(((n,t) for n,t in TITLES if points<n),None)
 def ladder():
     return "🏅 تدرج الألقاب (ثابت لكل القروبات)\nاجمع النقاط في أي لعبة لترتقي تلقائيًا. لا تُصفّر ألقابك.\n\n"+"\n".join(f"{n:,} نقطة — {t}" for n,t in TITLES)
+def million_badge(cid,uid):
+    return " | 👑 مليونير الألعاب" if CORE["db"].execute("SELECT 1 FROM tg_million_players WHERE chat_id=? AND user_id=? AND status='winner' LIMIT 1",(cid,uid)).fetchone() else ""
 def elite(cid):
     rows=CORE["game_scores"](cid)
     lines=["🏆 نخبة أبطال الألعاب | أفضل 10","بحسب إجمالي النقاط المحفوظة في هذا القروب.",""]
-    lines.extend(f"{i}. {safe_name(r[4])}\n   {title(int(r[1]))} — {int(r[1]):,} نقطة" for i,r in enumerate(rows,1))
+    lines.extend(f"{i}. {safe_name(r[4])}\n   {title(int(r[1]))}{million_badge(cid,r[0])} — {int(r[1]):,} نقطة" for i,r in enumerate(rows,1))
     if not rows:lines.append("لا توجد مشاركات مسجلة بعد.")
     return "\n".join(lines)
 def mytitle(cid,uid):
     pts=total(cid,uid); nxt=next_title(pts)
-    return f"⭐ نقاطي ولقبي\n{pts:,} نقطة\n{title(pts)}\n"+(f"اللقب التالي: {nxt[1]}\nالمتبقي: {nxt[0]-pts:,} نقطة." if nxt else "بلغت أعلى لقب!")
+    return f"⭐ نقاطي ولقبي\n{pts:,} نقطة\n{title(pts)}{million_badge(cid,uid)}\n"+(f"اللقب التالي: {nxt[1]}\nالمتبقي: {nxt[0]-pts:,} نقطة." if nxt else "بلغت أعلى لقب!")
 def elite_kb():
     return kb([[bn("🔄 تحديث","ax:t:elite"),bn("🏅 تدرج الألقاب","ax:t:ladder")],[bn("⬅️ الألعاب","gm:menu")]])
 def forget_board(cid,mid):
