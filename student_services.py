@@ -282,7 +282,7 @@ def weighted_gpa(raw,scale,mode):
     return semester,cumulative,hours,previous_hours+hours
 def fmt_gpa(n):return str(n.quantize(Decimal(".01"),rounding=ROUND_HALF_UP))
 async def gpa_menu(up,ctx):
-    await show_text(up,ctx,"🎓 حاسبة المعدل الجامعي\n\nافتح صفحة الفصول الأربعة لحفظ المعدلات والساعات وحساب التراكمي تلقائيًا، أو استخدم حاسبة المواد.",[[mini_button("🎓 صفحة المعدل لأربعة فصول","gpa")],[button("📘 المعدل الفصلي","g:s"),button("📚 المعدل التراكمي","g:c")],[button("📈 المعدل المتوقع","g:e")],[button("📋 جدول المتابعة","student:study")]])
+    await show_text(up,ctx,"🎓 حاسبة المعدل الجامعي\n\nافتح صفحة الفصول الأربعة؛ ست مواد لكل فصل، وحساب فصلي وتراكمي تلقائي مع حفظ بياناتك. ويمكنك إدخال معدل فصل سابق.",[[mini_button("🎓 صفحة المعدل لأربعة فصول","gpa")],[button("📘 المعدل الفصلي","g:s"),button("📚 المعدل التراكمي","g:c")],[button("📈 المعدل المتوقع","g:e")],[button("📋 جدول المتابعة","student:study")]])
 async def gpa_callback(up,ctx,parts):
     q=up.callback_query
     if not private(up):return await ack(q,"الخدمة الشخصية متاحة بالخاص فقط.",show_alert=True)
