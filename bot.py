@@ -5070,6 +5070,20 @@ async def mute(update, context):
     except Exception as e:
         await update.message.reply_text(f"❌ تعذر الكتم: {e}")
 
+async def release_arcade_mute(bot,chat_id,uid):
+    row=db.execute("SELECT expires_at FROM tg_arcade_v4_mutes WHERE chat_id=? AND user_id=?",(chat_id,uid)).fetchone()
+    if not row or row[0]<=int(time.time()):return False
+    if db.execute("SELECT 1 FROM group_mutes WHERE chat_id=? AND user_id=?",(chat_id,uid)).fetchone() or db.execute("SELECT 1 FROM automatic_mutes WHERE chat_id=? AND user_id=? AND status='active'",(chat_id,uid)).fetchone():
+        return False
+    info=await bot.get_chat(chat_id)
+    permissions=getattr(info,"permissions",None)
+    if permissions is None:raise RuntimeError("تعذر قراءة صلاحيات القروب")
+    result=await bot.restrict_chat_member(chat_id,uid,permissions=permissions,use_independent_chat_permissions=True)
+    if result is False:raise RuntimeError("تعذر فك الكتم")
+    db.execute("DELETE FROM tg_arcade_v4_mutes WHERE chat_id=? AND user_id=?",(chat_id,uid));db.commit()
+    return True
+
+
 async def unmute(update, context):
     if not await require_group_permission(update, "unmute"): return
     target = target_from_update(update, context)
@@ -5078,6 +5092,10 @@ async def unmute(update, context):
         return
     uid = target.id if hasattr(target, "id") else target
     try:
+        if await release_arcade_mute(context.bot,update.effective_chat.id,uid):
+            log_action(update.effective_chat.id,update.effective_user.id,"game_unmute",str(uid))
+            await update.message.reply_text("✅ تم فك كتم الألعاب عن العضو في هذا القروب.")
+            return
         await context.bot.restrict_chat_member(
             update.effective_chat.id, uid,
             permissions=ChatPermissions(
@@ -5097,6 +5115,9 @@ async def unmute(update, context):
 async def muted_cmd(update, context):
     if not await require_group_permission(update, "unmute"): return
     rows = db.execute("SELECT user_id,muted_at FROM group_mutes WHERE chat_id=? ORDER BY muted_at DESC LIMIT 50", (update.effective_chat.id,)).fetchall()
+    extra_rows = db.execute("SELECT user_id,expires_at FROM tg_arcade_v4_mutes WHERE chat_id=? AND expires_at>? ORDER BY expires_at LIMIT 50",(update.effective_chat.id,int(time.time()))).fetchall()
+    seen={r[0] for r in rows}
+    rows += [(uid,"كتم ألعاب — حتى "+datetime.fromtimestamp(expires,ZoneInfo("Asia/Riyadh")).strftime("%H:%M")) for uid,expires in extra_rows if uid not in seen]
     if not rows:
         await update.message.reply_text("🔇 لا توجد أسماء في قائمة المكتومين التي يتابعها البوت."); return
     body = "\n".join(f"• {uid} — {when}" for uid, when in rows)
@@ -5105,12 +5126,14 @@ async def muted_cmd(update, context):
 async def unmuteall_cmd(update, context):
     if not await require_group_permission(update, "unmute"): return
     chat_id = update.effective_chat.id
-    rows = db.execute("SELECT user_id FROM group_mutes WHERE chat_id=?", (chat_id,)).fetchall()
+    rows = db.execute("SELECT user_id FROM group_mutes WHERE chat_id=? UNION SELECT user_id FROM tg_arcade_v4_mutes WHERE chat_id=? AND expires_at>?", (chat_id,chat_id,int(time.time()))).fetchall()
     if not rows:
         await update.message.reply_text("لا توجد قائمة مكتومين مسجلة لدى البوت."); return
     success, failed = 0, 0
     for (uid,) in rows:
         try:
+            if await release_arcade_mute(context.bot,chat_id,uid):
+                log_action(chat_id,update.effective_user.id,"game_unmute",str(uid));success+=1;continue
             await context.bot.restrict_chat_member(chat_id, uid, permissions=ChatPermissions(
                 can_send_messages=True, can_send_audios=True, can_send_documents=True,
                 can_send_photos=True, can_send_videos=True, can_send_video_notes=True,
@@ -14600,7 +14623,8 @@ async def broadcast_draft_message(update, context):
                 await context.bot.restrict_chat_member(chat_id, target_id, permissions=ChatPermissions(can_send_messages=False))
                 db.execute("INSERT OR REPLACE INTO group_mutes(chat_id,user_id,muted_by,muted_at) VALUES(?,?,?,?)", (chat_id, target_id, user.id, now())); db.commit()
             elif action == "unmute":
-                await context.bot.restrict_chat_member(chat_id, target_id, permissions=ChatPermissions(can_send_messages=True, can_send_audios=True, can_send_documents=True, can_send_photos=True, can_send_videos=True, can_send_video_notes=True, can_send_voice_notes=True, can_send_polls=True, can_send_other_messages=True, can_add_web_page_previews=True))
+                if not await release_arcade_mute(context.bot,chat_id,target_id):
+                    await context.bot.restrict_chat_member(chat_id, target_id, permissions=ChatPermissions(can_send_messages=True, can_send_audios=True, can_send_documents=True, can_send_photos=True, can_send_videos=True, can_send_video_notes=True, can_send_voice_notes=True, can_send_polls=True, can_send_other_messages=True, can_add_web_page_previews=True))
                 db.execute("DELETE FROM group_mutes WHERE chat_id=? AND user_id=?", (chat_id, target_id)); db.commit()
             elif action == "delete":
                 await context.bot.delete_message(chat_id, target_id)
@@ -19832,6 +19856,8 @@ async def callback(update, context):
     q = update.callback_query
     callback_data = (q.data or "") if q else ""
     try:
+        if q and q.message and update.effective_chat and callback_data not in ("ax:t:elite","ax:t:mine"):
+            arcade_v3.extra.forget_board(update.effective_chat.id,q.message.message_id)
         if callback_data.startswith("ax:"):
             return await arcade_v3.callback(update,context)
         if callback_data.startswith("ga:"):
@@ -20412,6 +20438,7 @@ async def post_init(app):
     """Start background workers and publish readiness only after Telegram/SQLite checks."""
     global HEALTH_RUNTIME_READY
     HEALTH_RUNTIME_READY = False
+    arcade_v3.extra.bind_bot(app.bot)
     try:
         await app.bot.get_me()
         db.execute("SELECT 1").fetchone()
@@ -20709,7 +20736,9 @@ def game_button(text, data):
 def game_menu():
     keys = list(GAME_LABELS)
     rows = [[game_button(GAME_LABELS[k],f"gm:play:{k}") for k in keys[i:i+2]] for i in range(0,len(keys),2)]
-    rows += [[game_button("🏆 المتصدرون","gm:top:all"),game_button("⭐ نقاطي","gm:me:all")],
+    rows += [[game_button("🏆 نخبة أبطال الألعاب (أفضل 10)","ax:t:elite")],
+             [game_button("🏅 تدرج الألقاب","ax:t:ladder"),game_button("⭐ نقاطي ولقبي","ax:t:mine")],
+             [game_button("🏆 المتصدرون","gm:top:all")],
              [game_button("📅 أسبوعي","gm:top:week"),game_button("🗓️ شهري","gm:top:month")],
              [game_button("⚙️ إعدادات الألعاب","gm:settings")],
              [game_button("⬅️ مركز خدمات الأعضاء","public:back")]]
@@ -20922,7 +20951,7 @@ async def game_command(update,context):
         if period not in ("all","week","month"): period="all"
         await msg.reply_text(game_score_text(chat.id,period,user.id if cmd=="mypoints" else None))
     else:
-        await msg.reply_text("🎮 مركز الألعاب والتحديات\nاختر لعبة أو اعرض ترتيب القروب. النقاط افتراضية فقط.",reply_markup=game_menu())
+        await msg.reply_text(arcade_v3.extra.MENU,reply_markup=game_menu())
 
 
 async def game_admin_callback(update,context):
@@ -21002,10 +21031,10 @@ async def game_play_callback(update,context):
     if not await game_valid_player(context.bot,chat,user):
         await q.answer("الألعاب غير متاحة لك حاليًا.",show_alert=True); return
     if action=="menu":
-        await q.answer(); await q.edit_message_text("🎮 مركز الألعاب والتحديات",reply_markup=game_menu()); return
+        await q.answer(); await q.edit_message_text(arcade_v3.extra.MENU,reply_markup=game_menu()); return
     if action in ("top","me") and len(parts)==3 and parts[2] in ("all","week","month"):
         if action=="me":
-            await q.answer(game_score_text(cid,parts[2],user.id),show_alert=True)
+            await q.answer(arcade_v3.extra.mytitle(cid,user.id) if parts[2]=="all" else game_score_text(cid,parts[2],user.id),show_alert=True)
         else:
             await q.answer()
             await q.edit_message_text(game_score_text(cid,parts[2]),reply_markup=InlineKeyboardMarkup([[game_button("إجمالي","gm:top:all"),game_button("أسبوعي","gm:top:week"),game_button("شهري","gm:top:month")],[game_button("⬅️ الألعاب","gm:menu")]]))
