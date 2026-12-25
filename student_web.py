@@ -69,7 +69,16 @@ def verify_init_data(raw,token,now=None):
 
 def empty_page():
     return {"name":"","major":"","level":"","subjects":[{"name":"","lecture":"","discussion":"","follow":0,"live":0,"homework":0} for _ in range(6)]}
-def empty_terms():return [{"gpa":"","hours":""} for _ in range(4)]
+def empty_courses():
+    return [{"name":"","hours":"","score":""} for _ in range(6)]
+def empty_terms():
+    return [{"mode":"courses","gpa":"","hours":"","courses":empty_courses()} for _ in range(4)]
+# Match the existing bot's five-point letter scale. Score bands are explicit in the UI.
+SCORE_BANDS=((95,"A+","5"),(90,"A","4.75"),(85,"B+","4.5"),(80,"B","4"),(75,"C+","3.5"),(70,"C","3"),(65,"D+","2.5"),(60,"D","2"),(0,"F","1"))
+def score_grade(score):
+    if score=="":return None
+    value=Decimal(score)
+    return next((label,Decimal(points)) for minimum,label,points in SCORE_BANDS if value>=minimum)
 def text_field(value,limit=MAX_TEXT):
     if not isinstance(value,str):raise Problem(400,"قيمة نصية غير صالحة.")
     if len(value)>limit:raise Problem(400,f"الحد الأقصى {limit} حرفًا في الخانة.")
@@ -98,23 +107,45 @@ def valid_terms(raw):
         grade=t.get("gpa","");hours=t.get("hours","")
         if not isinstance(grade,str) or not isinstance(hours,str):raise Problem(400,"المعدل والساعات يجب أن يكونا رقمين.")
         grade=grade.translate(TRANSLATE).strip();hours=hours.translate(TRANSLATE).strip()
-        if grade:
-            # Allow leading/trailing decimal point while editing only if the value is numeric.
-            if not re.fullmatch(r"(?:[0-5](?:\.\d{0,6})?|\.\d{1,6})",grade) or not 0<=Decimal(grade)<=5:
-                raise Problem(400,"المعدل الفصلي يجب أن يكون بين 0 و5.")
+        if grade and (not re.fullmatch(r"(?:[0-5](?:\.\d{0,6})?|\.\d{1,6})",grade) or not 0<=Decimal(grade)<=5):
+            raise Problem(400,"المعدل الفصلي يجب أن يكون بين 0 و5.")
         if hours and (not re.fullmatch(r"\d{1,3}",hours) or not 1<=int(hours)<=200):
             raise Problem(400,"عدد الساعات يجب أن يكون عددًا صحيحًا من 1 إلى 200.")
-        terms.append({"gpa":grade,"hours":hours})
+        # Legacy saved semesters are retained in summary mode, without inventing course data.
+        mode=t.get("mode","summary" if grade or hours else "courses")
+        if mode not in ("courses","summary"):raise Problem(400,"طريقة حساب الفصل غير صالحة.")
+        courses=t.get("courses",empty_courses())
+        if not isinstance(courses,list) or len(courses)!=6:raise Problem(400,"يجب أن يحتوي كل فصل على ست مواد.")
+        clean=[]
+        for c in courses:
+            if not isinstance(c,dict):raise Problem(400,"بيانات المادة غير صحيحة.")
+            name=text_field(c.get("name",""))
+            h=c.get("hours","");score=c.get("score","")
+            if not isinstance(h,str) or not isinstance(score,str):raise Problem(400,"الساعات والدرجة يجب أن تكونا رقمين.")
+            h=h.translate(TRANSLATE).strip();score=score.translate(TRANSLATE).strip()
+            if h and (not re.fullmatch(r"\d{1,2}",h) or not 1<=int(h)<=30):
+                raise Problem(400,"ساعات المادة يجب أن تكون من 1 إلى 30.")
+            if score and (not re.fullmatch(r"(?:\d{1,3}(?:\.\d{0,2})?|\.\d{1,2})",score) or not 0<=Decimal(score)<=100):
+                raise Problem(400,"درجة المادة يجب أن تكون من 0 إلى 100.")
+            clean.append({"name":name,"hours":h,"score":score})
+        terms.append({"mode":mode,"gpa":grade,"hours":hours,"courses":clean})
     return terms
 def calc_terms(terms):
-    total_h=0;total_p=Decimal(0);cumulative=[]
+    total_h=0;total_p=Decimal(0);cumulative=[];semester=[];semester_hours=[];grades=[]
+    def rounded(points,hours):
+        return str((points/hours).quantize(Decimal(".01"),rounding=ROUND_HALF_UP)) if hours else None
     for t in terms:
-        if t["gpa"]!="" and t["hours"]!="":
-            h=int(t["hours"]);total_h+=h;total_p+=Decimal(t["gpa"])*h
-            cumulative.append(str((total_p/total_h).quantize(Decimal(".01"),rounding=ROUND_HALF_UP)))
-        else:cumulative.append(None)
-    final=str((total_p/total_h).quantize(Decimal(".01"),rounding=ROUND_HALF_UP)) if total_h else None
-    return {"cumulative":cumulative,"total_hours":total_h,"final":final}
+        h=0;p=Decimal(0);labels=[]
+        for c in t["courses"]:
+            grade=score_grade(c["score"]);labels.append(grade[0] if grade else None)
+            if t["mode"]=="courses" and grade is not None and c["hours"]:
+                hours=int(c["hours"]);h+=hours;p+=grade[1]*hours
+        if t["mode"]=="summary" and t["gpa"]!="" and t["hours"]!="":
+            h=int(t["hours"]);p=Decimal(t["gpa"])*h
+        semester.append(rounded(p,h));semester_hours.append(h);grades.append(labels)
+        total_h+=h;total_p+=p
+        cumulative.append(rounded(total_p,total_h) if h else None)
+    return {"cumulative":cumulative,"semester":semester,"semester_hours":semester_hours,"grades":grades,"total_hours":total_h,"final":rounded(total_p,total_h)}
 def encode(obj):return json.dumps(obj,ensure_ascii=False,separators=(",",":"))
 def uid_page(db,uid,pid):
     if not isinstance(pid,str) or not re.fullmatch(r"[a-f0-9]{12}",pid):raise Problem(404,"الجدول غير متاح.")
@@ -125,7 +156,7 @@ def list_pages(db,uid):
     return [{"id":p,"title":t} for p,t in db.execute("SELECT id,title FROM tg_student_pages WHERE uid=? ORDER BY modified DESC,id",(uid,))]
 def get_gpa(db,uid):
     row=db.execute("SELECT data,modified FROM tg_student_gpa WHERE uid=?",(uid,)).fetchone()
-    terms=json.loads(row[0]) if row else empty_terms()
+    terms=valid_terms(json.loads(row[0])) if row else empty_terms()
     return {"terms":terms,"revision":str(row[1]) if row else "0","result":calc_terms(terms)}
 def new_page(db,uid,title=None,data=None):
     used=list_pages(db,uid)
