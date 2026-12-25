@@ -48,6 +48,15 @@ async def test():
         try:st.weighted_gpa(text,5,"s");raise AssertionError(text)
         except ValueError:pass
     # Group access exposes only a private deep link; no student data.
+    for gid in (common.I,common.E):
+        assert await s.handle_text(pp(a,"دفتر ملاحظاتي",chat=gid),ctx)
+        text,mk=bot.messages[(gid,last_mid(gid))]
+        assert mk.inline_keyboard[0][0].url=="https://t.me/example_bot?start=notes"
+    await st.student_home(pp(a),ctx,"notes")
+    text,mk=bot.messages[(a,last_mid(a))]
+    assert mk.inline_keyboard[0][0].web_app.url.endswith("/notes/")
+    assert "notes" in s.COMMANDS and "quran" not in s.COMMANDS
+    assert not any("svc:q:" in (b.callback_data or "") for row in s.public_rows() for b in row)
     await s.handle_text(pp(a,"جدول المتابعة",chat=common.I),ctx)
     text,mk=bot.messages[(common.I,last_mid(common.I))]
     assert "https://t.me/example_bot?start=study"==mk.inline_keyboard[0][0].url
