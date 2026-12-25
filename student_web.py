@@ -1,0 +1,257 @@
+"""Authenticated Telegram student Mini App, sharing the bot's persistent SQLite data.
+Only static assets are public. Every data operation validates Telegram initData
+and derives the account ID from its signed user object, never request fields.
+"""
+from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import hashlib
+import hmac
+import json
+import logging
+import re
+import sqlite3
+import threading
+import time
+import unicodedata
+import uuid
+import httpx
+import student_art
+
+log=logging.getLogger("groupbot.student_web")
+BASE=Path(__file__).resolve().parent
+LIMIT=32768
+MAX_PAGES=30
+MAX_TEXT=70
+AUTH_AGE=21600
+RENDER_SLOTS=threading.BoundedSemaphore(2)
+EXPORT_LOCK=threading.Lock()
+EXPORT_TIMES={}
+TRANSLATE=str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٫،","01234567890123456789..")
+TEXT_FIELDS=("name","major","level")
+SUB_FIELDS=("name","lecture","discussion")
+MASKS={"follow":28,"live":3,"homework":3}
+ASSETS={
+ "/student":("student_ui.html","text/html; charset=utf-8"),
+ "/student/":("student_ui.html","text/html; charset=utf-8"),
+ "/student/app.css":("student_ui.css","text/css; charset=utf-8"),
+ "/student/app.js":("student_ui.js","application/javascript; charset=utf-8")
+}
+
+class Problem(Exception):
+    def __init__(self,status,message):self.status=status;self.message=message;super().__init__(message)
+
+def install(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS tg_student_gpa(
+       uid INTEGER PRIMARY KEY, data TEXT NOT NULL, modified REAL NOT NULL
+    )""")
+    db.commit()
+
+def verify_init_data(raw,token,now=None):
+    """Telegram first-party bot-token HMAC. Reject duplicates and stale launch data."""
+    if not isinstance(raw,str) or not raw or len(raw)>16384 or not token:return None
+    try:
+        parsed=parse_qsl(raw,keep_blank_values=True,strict_parsing=True,max_num_fields=50,encoding="utf-8",errors="strict")
+        pairs=dict(parsed)
+        if len(pairs)!=len(parsed):return None
+        supplied=pairs.pop("hash","")
+        if not re.fullmatch(r"[a-fA-F0-9]{64}",supplied):return None
+        check="\n".join(f"{key}={value}" for key,value in sorted(pairs.items()))
+        secret=hmac.new(b"WebAppData",token.encode("utf-8"),hashlib.sha256).digest()
+        actual=hmac.new(secret,check.encode("utf-8"),hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(actual,supplied.lower()):return None
+        age=(time.time() if now is None else now)-int(pairs.get("auth_date","0"))
+        if not -60<=age<=AUTH_AGE:return None
+        user=json.loads(pairs["user"]);uid=user.get("id")
+        if type(uid) is not int or not 0<uid<2**63 or user.get("is_bot"):return None
+        return uid
+    except (ValueError,TypeError,KeyError,AttributeError,UnicodeError,OverflowError):return None
+
+def empty_page():
+    return {"name":"","major":"","level":"","subjects":[{"name":"","lecture":"","discussion":"","follow":0,"live":0,"homework":0} for _ in range(6)]}
+def empty_terms():return [{"gpa":"","hours":""} for _ in range(4)]
+def text_field(value,limit=MAX_TEXT):
+    if not isinstance(value,str):raise Problem(400,"قيمة نصية غير صالحة.")
+    if len(value)>limit:raise Problem(400,f"الحد الأقصى {limit} حرفًا في الخانة.")
+    return "".join(c for c in value.replace("\n"," ").replace("\r"," ") if not unicodedata.category(c).startswith("C"))
+def validate_page(raw):
+    if not isinstance(raw,dict):raise Problem(400,"بيانات الجدول غير صحيحة.")
+    result={k:text_field(raw.get(k,"")) for k in TEXT_FIELDS}
+    subs=raw.get("subjects")
+    if not isinstance(subs,list) or len(subs)!=6:raise Problem(400,"يجب أن يحتوي الجدول على ست مواد.")
+    rows=[]
+    for s in subs:
+        if not isinstance(s,dict):raise Problem(400,"بيانات المادة غير صحيحة.")
+        row={k:text_field(s.get(k,"")) for k in SUB_FIELDS}
+        for k,bits in MASKS.items():
+            v=s.get(k,0)
+            if type(v) is not int or not 0<=v<(1<<bits):raise Problem(400,"قيمة الإنجاز غير صحيحة.")
+            row[k]=v
+        rows.append(row)
+    result["subjects"]=rows
+    return result
+def valid_terms(raw):
+    if not isinstance(raw,list) or len(raw)!=4:raise Problem(400,"يجب أن تحتوي الصفحة على أربعة فصول.")
+    terms=[]
+    for t in raw:
+        if not isinstance(t,dict):raise Problem(400,"بيانات الفصل غير صحيحة.")
+        grade=t.get("gpa","");hours=t.get("hours","")
+        if not isinstance(grade,str) or not isinstance(hours,str):raise Problem(400,"المعدل والساعات يجب أن يكونا رقمين.")
+        grade=grade.translate(TRANSLATE).strip();hours=hours.translate(TRANSLATE).strip()
+        if grade:
+            # Allow leading/trailing decimal point while editing only if the value is numeric.
+            if not re.fullmatch(r"(?:[0-5](?:\.\d{0,6})?|\.\d{1,6})",grade) or not 0<=Decimal(grade)<=5:
+                raise Problem(400,"المعدل الفصلي يجب أن يكون بين 0 و5.")
+        if hours and (not re.fullmatch(r"\d{1,3}",hours) or not 1<=int(hours)<=200):
+            raise Problem(400,"عدد الساعات يجب أن يكون عددًا صحيحًا من 1 إلى 200.")
+        terms.append({"gpa":grade,"hours":hours})
+    return terms
+def calc_terms(terms):
+    total_h=0;total_p=Decimal(0);cumulative=[]
+    for t in terms:
+        if t["gpa"]!="" and t["hours"]!="":
+            h=int(t["hours"]);total_h+=h;total_p+=Decimal(t["gpa"])*h
+            cumulative.append(str((total_p/total_h).quantize(Decimal(".01"),rounding=ROUND_HALF_UP)))
+        else:cumulative.append(None)
+    final=str((total_p/total_h).quantize(Decimal(".01"),rounding=ROUND_HALF_UP)) if total_h else None
+    return {"cumulative":cumulative,"total_hours":total_h,"final":final}
+def encode(obj):return json.dumps(obj,ensure_ascii=False,separators=(",",":"))
+def uid_page(db,uid,pid):
+    if not isinstance(pid,str) or not re.fullmatch(r"[a-f0-9]{12}",pid):raise Problem(404,"الجدول غير متاح.")
+    row=db.execute("SELECT title,data,modified FROM tg_student_pages WHERE id=? AND uid=?",(pid,uid)).fetchone()
+    if not row:raise Problem(404,"الجدول غير متاح.")
+    return {"id":pid,"title":row[0],"data":json.loads(row[1]),"revision":str(row[2])}
+def list_pages(db,uid):
+    return [{"id":p,"title":t} for p,t in db.execute("SELECT id,title FROM tg_student_pages WHERE uid=? ORDER BY modified DESC,id",(uid,))]
+def get_gpa(db,uid):
+    row=db.execute("SELECT data,modified FROM tg_student_gpa WHERE uid=?",(uid,)).fetchone()
+    terms=json.loads(row[0]) if row else empty_terms()
+    return {"terms":terms,"revision":str(row[1]) if row else "0","result":calc_terms(terms)}
+def new_page(db,uid,title=None,data=None):
+    used=list_pages(db,uid)
+    if len(used)>=MAX_PAGES:raise Problem(400,"الحد الأقصى 30 جدولًا لكل طالب.")
+    if title is None:
+        n=len(used)+1;existing={x["title"] for x in used}
+        while f"جدول {n}" in existing:n+=1
+        title=f"جدول {n}"
+    pid=uuid.uuid4().hex[:12];now=time.time()
+    db.execute("INSERT INTO tg_student_pages(id,uid,created,modified,title,data) VALUES(?,?,?,?,?,?)",(pid,uid,now,now,title,encode(data if data is not None else empty_page())))
+    return uid_page(db,uid,pid)
+def check_revision(actual,expected):
+    if not isinstance(expected,str) or actual!=expected:
+        raise Problem(409,"تغيّرت البيانات في نافذة أخرى. أعد تحميل الصفحة قبل المتابعة.")
+def operation(db,uid,action,body):
+    """Mutations use short transactions and optimistic revision checking."""
+    if not isinstance(body,dict):raise Problem(400,"طلب غير صالح.")
+    if action=="load":return {"pages":list_pages(db,uid),"gpa":get_gpa(db,uid)}
+    if action=="page":return {"page":uid_page(db,uid,body.get("id"))}
+    if action not in {"create","copy","delete","save","save-gpa"}:raise Problem(404,"الخدمة غير موجودة.")
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        if action=="create":
+            result={"page":new_page(db,uid),"pages":list_pages(db,uid)}
+        elif action=="save-gpa":
+            old=get_gpa(db,uid);check_revision(old["revision"],body.get("revision"))
+            terms=valid_terms(body.get("terms"))
+            db.execute("INSERT INTO tg_student_gpa(uid,data,modified) VALUES(?,?,?) ON CONFLICT(uid) DO UPDATE SET data=excluded.data,modified=excluded.modified",(uid,encode(terms),time.time()))
+            result={"gpa":get_gpa(db,uid)}
+        else:
+            old=uid_page(db,uid,body.get("id"))
+            check_revision(old["revision"],body.get("revision"))
+            if action=="copy":
+                result={"page":new_page(db,uid,(old["title"]+" - نسخة")[:MAX_TEXT],old["data"]),"pages":list_pages(db,uid)}
+            elif action=="delete":
+                db.execute("DELETE FROM tg_student_pages WHERE uid=? AND id=?",(uid,old["id"]))
+                result={"pages":list_pages(db,uid)}
+            else:
+                title=text_field(body.get("title","")).strip() or "جدول"
+                data=validate_page(body.get("data"))
+                db.execute("UPDATE tg_student_pages SET title=?,data=?,modified=? WHERE uid=? AND id=?",(title,encode(data),time.time(),uid,old["id"]))
+                result={"page":uid_page(db,uid,old["id"]),"pages":list_pages(db,uid)}
+        db.commit();return result
+    except Exception:db.rollback();raise
+
+def export_image(db,uid,body):
+    if body.get("kind")=="gpa":
+        gpa=get_gpa(db,uid)
+        return student_art.gpa_image(gpa["terms"],gpa["result"])
+    if body.get("kind")=="study":
+        page=uid_page(db,uid,body.get("id"))
+        return student_art.tracker_image(page["data"],png=True)
+    raise Problem(400,"نوع الصورة غير صالح.")
+def reserve_export(uid):
+    now=time.monotonic()
+    with EXPORT_LOCK:
+        for k,t in list(EXPORT_TIMES.items()):
+            if now-t>120:EXPORT_TIMES.pop(k,None)
+        if now-EXPORT_TIMES.get(uid,-1000)<3:raise Problem(429,"انتظر قليلًا قبل طلب صورة أخرى.")
+        EXPORT_TIMES[uid]=now
+
+def send_private_png(token,uid,photo):
+    # Only the authenticated account's own private chat can receive its export.
+    name=photo.name;photo.seek(0)
+    try:
+        r=httpx.post(f"https://api.telegram.org/bot{token}/sendDocument",data={"chat_id":str(uid),"caption":"صورتك المحفوظة من الخدمات الطلابية."},
+            files={"document":(name,photo,"image/png")},timeout=httpx.Timeout(25.0,connect=5.0))
+        if r.status_code!=200 or not r.json().get("ok"):raise Problem(502,"تعذر إرسال الصورة إلى محادثتك الخاصة مع البوت. حاول مجددًا.")
+    except (httpx.HTTPError,ValueError):
+        raise Problem(502,"تعذر إرسال الصورة إلى محادثتك الخاصة مع البوت. حاول مجددًا.")
+
+def send(handler,status,content,ctype,extra=None):
+    handler.send_response(status)
+    handler.send_header("Content-Type",ctype);handler.send_header("Content-Length",str(len(content)))
+    handler.send_header("Cache-Control","no-store, private, max-age=0")
+    handler.send_header("X-Content-Type-Options","nosniff");handler.send_header("Referrer-Policy","no-referrer")
+    if ctype.startswith("text/html"):
+        handler.send_header("Content-Security-Policy","default-src 'none'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org; object-src 'none'")
+    if extra:
+        for name,value in extra.items():handler.send_header(name,value)
+    handler.end_headers()
+    try:handler.wfile.write(content)
+    except (BrokenPipeError,ConnectionResetError):pass
+def response(handler,status,data):send(handler,status,encode(data).encode("utf-8"),"application/json; charset=utf-8")
+def handle_get(handler,path):
+    spec=ASSETS.get(path)
+    if not spec:return False
+    name,ctype=spec
+    try:content=(BASE/name).read_bytes()
+    except OSError:
+        return response(handler,503,{"error":"واجهة الطلاب غير متاحة."}) or True
+    send(handler,200,content,ctype);return True
+
+def handle_post(handler,path,token,db_path):
+    if not path.startswith("/api/student/"):return False
+    uid=verify_init_data(handler.headers.get("X-Telegram-Init-Data",""),token)
+    if not uid:
+        response(handler,401,{"error":"افتح الصفحة من زر البوت في تيليجرام من جديد."});return True
+    try:
+        length=int(handler.headers.get("Content-Length","0"))
+        if length<2 or length>LIMIT:raise Problem(413,"حجم الطلب غير صالح.")
+        if handler.headers.get("Content-Type","").split(";")[0].strip().lower()!="application/json":raise Problem(415,"صيغة الطلب غير صالحة.")
+        body=json.loads(handler.rfile.read(length).decode("utf-8"))
+        if not isinstance(body,dict):raise Problem(400,"طلب غير صالح.")
+        action=path[len("/api/student/"):]
+        # Independent connection per request, sharing the mounted bot database.
+        db=sqlite3.connect(db_path,timeout=8)
+        try:
+            if action in ("preview","export"):
+                if not RENDER_SLOTS.acquire(blocking=False):raise Problem(503,"يتم إعداد صور أخرى. حاول مجددًا بعد قليل.")
+                try:photo=export_image(db,uid,body)
+                finally:RENDER_SLOTS.release()
+            else:
+                result=operation(db,uid,action,body)
+        finally:db.close()
+        if action=="preview":send(handler,200,photo.getvalue(),"image/png")
+        elif action=="export":
+            reserve_export(uid)
+            send_private_png(token,uid,photo)
+            response(handler,200,{"ok":True})
+        else:response(handler,200,result)
+    except Problem as exc:response(handler,exc.status,{"error":exc.message})
+    except (ValueError,UnicodeError,InvalidOperation):response(handler,400,{"error":"بيانات الطلب غير صالحة."})
+    except sqlite3.OperationalError:response(handler,503,{"error":"قاعدة البيانات مشغولة. حاول الحفظ مجددًا."})
+    except Exception as exc:
+        # Never log request payload, student data, initData or token.
+        log.error("Student Mini App operation failed: %s",type(exc).__name__)
+        response(handler,500,{"error":"تعذر تنفيذ الطلب. حاول مجددًا."})
+    return True
