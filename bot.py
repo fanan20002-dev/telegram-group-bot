@@ -453,6 +453,8 @@ if "original_permissions_json" not in _mute_cols:
 _violation_cols = {r[1] for r in db.execute("PRAGMA table_info(member_violations)").fetchall()}
 if "abuse_count" not in _violation_cols:
     db.execute("ALTER TABLE member_violations ADD COLUMN abuse_count INTEGER NOT NULL DEFAULT 0")
+if "media_violation_count" not in _violation_cols:
+    db.execute("ALTER TABLE member_violations ADD COLUMN media_violation_count INTEGER NOT NULL DEFAULT 0")
 db.commit()
 db.execute("""CREATE TABLE IF NOT EXISTS global_bans(
     user_id INTEGER PRIMARY KEY, display_name TEXT DEFAULT '', username TEXT DEFAULT '',
@@ -1860,20 +1862,27 @@ async def bot_has_moderation_permissions(context, chat_id, *, delete_messages=Fa
         return False, "تعذر التحقق من صلاحيات البوت في تيليجرام؛ لم يتم تفعيل الإعداد."
 
 
-async def can_manage_warning_records(bot, uid, chat_id):
-    """Keep warning controls scoped to the correct internal or external group."""
-    ext = external_group_info(chat_id)
+def warning_group_access(uid, chat_id):
+    """One permission check for grants, records and group-scoped warning panels."""
+    ext=db.execute("SELECT is_external,is_member,enabled FROM external_group_control WHERE chat_id=?",(chat_id,)).fetchone()
     if ext and ext[0]:
-        return bool(external_group_active(chat_id)
-                    and external_owner_can(uid, chat_id, "protection")
-                    and external_group_cap_enabled(chat_id, "protection"))
-    return bool(is_owner(uid) or is_delegated_owner(uid) or is_manager(uid)
-                or is_protection_manager(uid)
-                or can_use_capability(uid, "protection", chat_id)
-                or await can_access_group(bot, uid, chat_id))
+        # External workspace remains isolated: only its owner or specifically authorized staff.
+        return bool(ext[1] and ext[2] and external_owner_can(uid,chat_id,"protection")
+                    and external_group_cap_enabled(chat_id,"protection"))
+    if not db.execute("SELECT 1 FROM watched_groups WHERE chat_id=?",(chat_id,)).fetchone():
+        return False
+    return bool(is_owner(uid) or is_delegated_owner(uid) or is_general_manager(uid)
+                or is_protection_manager(uid) or can_use_capability(uid,"protection",chat_id)
+                or group_role(chat_id,uid) in {"مشرف","مشرف عام","مدير","مدير عام"})
 
+def warning_group_rows(uid):
+    rows=db.execute("SELECT chat_id,title FROM watched_groups UNION SELECT chat_id,title FROM external_group_control WHERE is_external=1 AND is_member=1 AND enabled=1 ORDER BY title").fetchall()
+    return [(cid,title) for cid,title in rows if warning_group_access(uid,cid)]
 
-async def register_warning_and_enforce(context, chat, user, reason, abusive=False, media_violation=False, force_penalty=False):
+async def can_manage_warning_records(bot, uid, chat_id):
+    return warning_group_access(uid,chat_id)
+
+async def register_warning_and_enforce(context, chat, user, reason, abusive=False, media_violation=False, force_penalty=False, delivery=None):
     """Record a group-local strike; mute after the third abusive-language/media strike, or immediately for a prohibited link."""
     warning_count, abuse_count, media_count = record_member_violation(
         chat.id, user, reason, abusive=abusive, media_violation=media_violation
@@ -1959,7 +1968,9 @@ async def register_warning_and_enforce(context, chat, user, reason, abusive=Fals
     try:
         await context.bot.send_message(chat_id=chat.id, text=body, parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup(buttons) if buttons else None, disable_web_page_preview=True)
+        if delivery is not None:delivery["sent"]=True
     except Exception as exc:
+        if delivery is not None:delivery["sent"]=False
         log.warning("Warning card send failed chat=%s user=%s (%s)", chat.id, user.id, type(exc).__name__)
     # Public notice requested by the group owner: name, reason and the exact 14-day action.
     if penalty_applied:
@@ -1997,16 +2008,7 @@ async def warn_cmd(update, context):
         except (ValueError, TypeError):
             await msg.reply_text("تأكد من إدخال معرّف القروب ثم ID العضو. مثال: /warn -1001234567890 123456789 رابط مخالف")
             return
-        external_target = db.execute("SELECT is_external,is_member,enabled,added_by FROM external_group_control WHERE chat_id=?", (target_chat_id,)).fetchone()
-        external_target_active = bool(external_target and external_target[0] and external_target[1] and external_target[2])
-        external_target_owner = bool(external_target_active and int(external_target[3] or 0) == int(actor.id))
-        external_target_staff = bool(external_target_active and external_owner_can(actor.id, target_chat_id, "protection")
-                                     and external_group_cap_enabled(target_chat_id, "protection"))
-        internal_target_access = bool(
-            (is_owner(actor.id) or is_delegated_owner(actor.id) or can_use_capability(actor.id, "protection", target_chat_id))
-            and db.execute("SELECT 1 FROM watched_groups WHERE chat_id=?", (target_chat_id,)).fetchone()
-        )
-        if not (external_target_owner or external_target_staff or internal_target_access):
+        if not warning_group_access(actor.id,target_chat_id):
             await msg.reply_text("⛔ ليس لديك صلاحية منح الإنذارات في هذا القروب، أو أن القروب غير مسجل/غير نشط.")
             return
         reason = " ".join(args[2:])[:200] if len(args) > 2 else "مخالفة تعليمات القروب"
@@ -2016,29 +2018,25 @@ async def warn_cmd(update, context):
         except Exception:
             from telegram import User
             target = User(id=target_id, first_name=f"ID {target_id}", is_bot=False)
-        if target.is_bot or is_owner(target.id) or is_delegated_owner(target.id):
-            await msg.reply_text("لا يمكن منح إنذار لحساب بوت أو للمالك/المفوّض.")
+        if target.is_bot or is_owner(target.id) or is_delegated_owner(target.id) or is_deputy_owner(target.id) or is_general_manager(target.id) or is_protection_manager(target.id):
+            await msg.reply_text("لا يمكن منح إنذار لحساب بوت أو للمالك/الإدارة العليا.")
             return
-        fake_chat = await context.bot.get_chat(target_chat_id)
-        count, _, _ = await register_warning_and_enforce(context, fake_chat, target, reason, abusive=False)
-        log_action(target_chat_id, actor.id, "manual_warning_private", f"target={target.id}; count={count}; reason={reason[:150]}")
-        await msg.reply_text(f"✅ تم تسجيل الإنذار رقم {count} للعضو {target.id} في القروب {target_chat_id}.")
+        try:
+            fake_chat=await context.bot.get_chat(target_chat_id)
+            delivery={}
+            count,_,_=await register_warning_and_enforce(context,fake_chat,target,reason,abusive=False,delivery=delivery)
+            log_action(target_chat_id,actor.id,"manual_warning_private",f"target={target.id}; count={count}; reason={reason[:150]}")
+            await msg.reply_text(f"✅ تم تسجيل الإنذار رقم {count} للعضو {target.id}." if delivery.get("sent") else f"⚠️ سُجل الإنذار رقم {count}، لكن تعذر إرسال الكرت إلى القروب. تحقق من صلاحية الإرسال ولا تكرر الإنذار.")
+        except Exception as exc:
+            log.warning("Private warning failed (%s)",type(exc).__name__)
+            await msg.reply_text("تعذر إكمال الإنذار. راجع سجل الإنذارات والصلاحيات قبل إعادة المحاولة.")
         return
     if chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
         await msg.reply_text("استخدم /warn من الخاص مع CHAT_ID وID العضو، أو داخل القروب بالرد على رسالته.")
         return
     if not await require_admin(update):
         return
-    ext_info = external_group_info(chat.id)
-    is_external_chat = bool(ext_info and ext_info[0] and external_group_active(chat.id))
-    external_warn_allowed = bool(is_external_chat and external_owner_can(actor.id, chat.id, "protection")
-                                 and external_group_cap_enabled(chat.id, "protection"))
-    internal_warn_allowed = bool(
-        is_owner(actor.id) or is_delegated_owner(actor.id) or is_general_manager(actor.id)
-        or is_protection_manager(actor.id) or can_use_capability(actor.id, "protection", chat.id)
-        or group_role(chat.id, actor.id) in {"مشرف", "مشرف عام", "مدير", "مدير عام"}
-    )
-    if not (external_warn_allowed if is_external_chat else internal_warn_allowed):
+    if not warning_group_access(actor.id,chat.id):
         await msg.reply_text("⛔ لا تملك صلاحية منح الإنذارات في هذا القروب. تحقق من صلاحية الحماية الممنوحة لك.")
         return
     target = None
@@ -2071,12 +2069,17 @@ async def warn_cmd(update, context):
     if target.is_bot:
         await msg.reply_text("لا يمكن منح إنذار لحساب بوت.")
         return
-    if is_owner(target.id) or is_delegated_owner(target.id) or is_general_manager(target.id) or is_protection_manager(target.id):
+    if is_owner(target.id) or is_delegated_owner(target.id) or is_deputy_owner(target.id) or is_general_manager(target.id) or is_protection_manager(target.id):
         await msg.reply_text("⛔ لا يمكن منح إنذار للمالك أو الإدارة العليا من خلال هذه الأداة.")
         return
-    count, _, muted = await register_warning_and_enforce(context, chat, target, reason, abusive=False)
-    log_action(chat.id, actor.id, "manual_warning", f"target={target.id}; count={count}; reason={reason[:150]}")
-    await msg.reply_text(f"✅ تم تسجيل الإنذار رقم {count} للعضو ID {target.id}.")
+    delivery={}
+    try:
+        count,_,_=await register_warning_and_enforce(context,chat,target,reason,abusive=False,delivery=delivery)
+        log_action(chat.id,actor.id,"manual_warning",f"target={target.id}; count={count}; reason={reason[:150]}")
+        await msg.reply_text(f"✅ تم تسجيل الإنذار رقم {count} للعضو ID {target.id}." if delivery.get("sent") else f"⚠️ سُجل الإنذار رقم {count} لكن تعذر إرسال الكرت. لا تكرر الإنذار.")
+    except Exception as exc:
+        log.warning("Group warning failed (%s)",type(exc).__name__)
+        await msg.reply_text("تعذر إكمال الإنذار. راجع سجل الإنذارات والصلاحيات قبل إعادة المحاولة.")
 
 
 async def automatic_unmute_due(bot, chat_id, user_id, muted_until, original_permissions_json):
@@ -2892,6 +2895,7 @@ def external_owner_panel_markup(uid):
         rows.append([InlineKeyboardButton("━━ 🧰 أدوات إدارة قروباتي ━━", callback_data="noop")])
     if has_protection:
         rows.append([InlineKeyboardButton("🛡️ أوامر الحماية الجماعية لقروباتي", callback_data="bulk_security")])
+        rows.append([InlineKeyboardButton("⚠️ الإنذارات التفاعلية", callback_data="warnings_center")])
     if has_publish:
         rows.append([InlineKeyboardButton("📢 النشر والإعلانات", callback_data="xowner_campaigns")])
     if groups:
@@ -2912,6 +2916,8 @@ def external_owner_group_markup(uid, chat_id):
     # الأقسام مرتبة بحسب الاستخدام، وكل زر يحتفظ بمسار التنفيذ والصلاحية الحاليين.
     if owner_view or external_owner_can(uid,chat_id,"protection"):
         rows.append([InlineKeyboardButton("🛡️ مركز الحماية وقفل/فتح المحتوى",callback_data=f"xowner_locks:{chat_id}")])
+        if warning_group_access(uid,chat_id):
+            rows.append([InlineKeyboardButton("➕ منح إنذار للعضو",callback_data=f"warnings_grant_group:{chat_id}")])
     member_rows=[]
     if owner_view or external_owner_can(uid,chat_id,"members"):
         member_rows.append(InlineKeyboardButton("👥 الأعضاء والنشاط",callback_data=f"xowner_members:{chat_id}"))
@@ -3648,30 +3654,25 @@ async def process_private_workflows(update, context):
             except ValueError:
                 await msg.reply_text("❌ أرسل ID العضو فقط أو ID العضو ثم سبب الإنذار."); return
             if chat_id >= 0 or target_uid <= 0: await msg.reply_text("❌ تأكد من صحة معرّف القروب وID العضو."); return
-            external_group = db.execute("SELECT is_external,is_member,enabled,added_by FROM external_group_control WHERE chat_id=?",(chat_id,)).fetchone()
-            is_external_owner = bool(external_group and external_group[0] and external_group[1] and external_group[2] and int(external_group[3] or 0) == int(user.id))
-            external_warning_access = bool(external_group and external_group[0] and external_group[1] and external_group[2] and external_owner_can(user.id,chat_id,"protection") and external_group_cap_enabled(chat_id,"protection"))
-            internal_warning_access = bool(db.execute("SELECT 1 FROM watched_groups WHERE chat_id=?",(chat_id,)).fetchone())
-            if not (is_owner(user.id) or is_delegated_owner(user.id) or is_general_manager(user.id) or is_protection_manager(user.id) or can_use_capability(user.id,"protection",chat_id) or is_external_owner or external_warning_access):
-                await msg.reply_text("⛔ لا تملك صلاحية منح إنذار في هذا القروب."); return
-            if not internal_warning_access and not (is_external_owner or external_warning_access):
-                await msg.reply_text("القروب غير مسجل أو أن البوت غير مفعّل فيه."); return
+            if not warning_group_access(user.id,chat_id):
+                await msg.reply_text("⛔ لا تملك صلاحية منح إنذار في هذا القروب أو القروب غير مسجل."); return
             try:
                 member=await context.bot.get_chat_member(chat_id,target_uid); target=member.user
             except Exception:
                 from telegram import User
                 target=User(id=target_uid,first_name=f"ID {target_uid}",is_bot=False)
-            if target.is_bot or is_owner(target.id) or is_delegated_owner(target.id) or is_general_manager(target.id) or is_protection_manager(target.id):
+            if target.is_bot or is_owner(target.id) or is_delegated_owner(target.id) or is_deputy_owner(target.id) or is_general_manager(target.id) or is_protection_manager(target.id):
                 await msg.reply_text("⛔ لا يمكن منح إنذار لحساب بوت أو للمالك/الإدارة العليا."); return
             reason=" ".join(reason_parts)[:200] if reason_parts else "مخالفة تعليمات القروب"
             try:
                 target_chat=await context.bot.get_chat(chat_id)
-                count,_,_=await register_warning_and_enforce(context,target_chat,target,reason,abusive=False)
+                delivery={}
+                count,_,_=await register_warning_and_enforce(context,target_chat,target,reason,abusive=False,delivery=delivery)
                 log_action(chat_id,user.id,"manual_warning_owner_ui",f"target={target_uid}; count={count}; reason={reason}")
-                await msg.reply_text(f"✅ تم تسجيل الإنذار رقم {count} للعضو {target_uid} في القروب {chat_id}.")
+                await msg.reply_text(f"✅ تم تسجيل الإنذار رقم {count} للعضو {target_uid} في القروب {chat_id}." if delivery.get("sent") else f"⚠️ سُجل الإنذار رقم {count}، لكن تعذر إرسال الكرت إلى القروب. لا تكرر الإنذار؛ تحقق من صلاحية الإرسال.")
             except Exception as exc:
                 log.warning("Owner warning UI failed chat=%s target=%s: %s",chat_id,target_uid,exc)
-                await msg.reply_text("تعذر تنفيذ الإنذار. تحقق من صلاحية البوت في القروب ومن وجوده فيه.")
+                await msg.reply_text("تعذر إكمال الإنذار بسبب خطأ في قاعدة البيانات. راجع سجل الإنذارات قبل إعادة المحاولة." if isinstance(exc,sqlite3.Error) else "تعذر إكمال الإنذار. تحقق من وجود البوت وصلاحياته وسجل الإنذارات قبل إعادة المحاولة.")
             return
         if pending == "awaiting_warning_log_search":
             context.user_data.pop(pending,None)
@@ -3680,7 +3681,7 @@ async def process_private_workflows(update, context):
                 await msg.reply_text("❌ الصيغة: CHAT_ID USER_ID"); return
             try: chat_id=int(parts[0]); target_uid=int(parts[1])
             except ValueError: await msg.reply_text("❌ أدخل معرّفين رقميين."); return
-            if not (is_owner(user.id) or is_delegated_owner(user.id) or is_general_manager(user.id) or is_protection_manager(user.id) or can_use_capability(user.id,"protection",chat_id)):
+            if not warning_group_access(user.id,chat_id):
                 await msg.reply_text("⛔ لا تملك صلاحية هذا السجل."); return
             row=db.execute("SELECT display_name,username,warning_count,abuse_count,last_reason,reasons_json,last_at FROM member_violations WHERE chat_id=? AND user_id=?",(chat_id,target_uid)).fetchone()
             if not row: await msg.reply_text("لا يوجد سجل إنذارات لهذا العضو في هذا القروب."); return
@@ -4140,11 +4141,7 @@ async def get_verified_active_watched_groups(bot, limit=None):
 async def start(update, context):
     remember_delegated_user(update.effective_user)
     if update.effective_chat.type == ChatType.PRIVATE:
-        if context.args and (context.args[0]=="quran" or re.fullmatch(r"quran_\d{1,3}",context.args[0])):
-            n=int(context.args[0].split("_")[1]) if "_" in context.args[0] else None
-            if n is not None and not 1<=n<=114:n=None
-            return await member_services.quran_services.show(update,context,n=n)
-        if context.args and context.args[0] in ("study","gpa","prayer"):
+        if context.args and context.args[0] in ("study","gpa","prayer","notes"):
             return await member_services.student_services.command(update, context, context.args[0])
         # Deep-link from an external group opens the isolated external-owner panel directly.
         if context.args and context.args[0] == "external_panel":
@@ -4181,7 +4178,7 @@ async def start(update, context):
             "⚙️ للوصول إلى لوحة الإدارة وإدارة الخدمات، استخدم الأمر:\n\n"
             "/panel\n\n"
             "✨ حــمــايــة مــوثــوقــة، وإدارة مــنــظــمــة، وتــحــكــم أكــثــر كــفــاءة.",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🎓 حاسبة المعدل",callback_data="svc:student:gpa"),InlineKeyboardButton("📋 جدول المتابعة",callback_data="svc:student:study")],[InlineKeyboardButton("🕋 مواقيت الصلاة",callback_data="svc:p:menu"),InlineKeyboardButton("📖 القرآن الكريم",callback_data="svc:q:menu")]])
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🎓 حاسبة المعدل",callback_data="svc:student:gpa"),InlineKeyboardButton("📋 جدول المتابعة",callback_data="svc:student:study")],[InlineKeyboardButton("🕋 مواقيت الصلاة",callback_data="svc:p:menu"),InlineKeyboardButton("📒 دفتر ملاحظاتي",callback_data="svc:student:notes")]])
         )
     else:
         register_group(update.effective_chat, update.effective_user)
@@ -4221,7 +4218,7 @@ async def help_cmd(update, context):
         "🕰️ /time أو /date — الوقت والتاريخ | /calendar — التقويم المزدوج.\n"
         "☀️ /morning — أذكار الصباح | /evening — أذكار المساء. أو اكتب «الوقت»، «التاريخ»، «التقويم».\n"
         "🕋 /prayer — مواقيت الصلاة السعودية | 🎓 /gpa — حاسبة المعدل | 📋 /study — جدول المتابعة الشخصي بالخاص.\n"
-        "📖 /quran — القرآن الكريم بصوت الشيخ ماهر المعيقلي، أو اكتب /quran الكهف."
+        "📒 /notes — دفتر ملاحظاتي الخاص؛ حتى ١٠٠ صفحة، و١٠٠٠ حرف لكل صفحة."
     )
     if is_owner(uid):
         text += (
@@ -16401,42 +16398,37 @@ async def _callback_impl(update, context):
         await safe_callback_answer(q,action); await q.edit_message_text(f"{action}.",reply_markup=unified_group_markup(target_uid,chat_id)); return
 
     if data == "warnings_grant_id":
-        if not (is_owner(uid) or is_delegated_owner(uid) or is_general_manager(uid) or is_protection_manager(uid) or can_use_capability(uid,"protection")):
-            await safe_callback_answer(q,"ليس لديك صلاحية منح الإنذارات.",show_alert=True); return
-        groups=db.execute("SELECT chat_id,title FROM watched_groups ORDER BY title LIMIT 100").fetchall()
-        if not (is_owner(uid) or is_delegated_owner(uid) or is_general_manager(uid) or is_protection_manager(uid)):
-            groups=[(cid,title) for cid,title in groups if can_use_capability(uid,"protection",cid)]
+        groups=warning_group_rows(uid)
+        if not groups:
+            await safe_callback_answer(q,"ليس لديك قروب مصرح لك بمنح الإنذارات فيه.",show_alert=True); return
         rows=[[InlineKeyboardButton(f"📍 {title or chat_id}",callback_data=f"warnings_grant_group:{chat_id}")] for chat_id,title in groups[:60]]
         rows.append([InlineKeyboardButton("⬅️ مركز الإنذارات",callback_data="warnings_center")])
         await q.edit_message_text("اختر القروب الذي تريد منح الإنذار فيه:",reply_markup=InlineKeyboardMarkup(rows)); return
     if data.startswith("warnings_grant_group:"):
         try: target_chat=int(data.split(":",1)[1])
         except ValueError: await safe_callback_answer(q,"معرّف القروب غير صحيح.",show_alert=True); return
-        if not (is_owner(uid) or is_delegated_owner(uid) or is_general_manager(uid) or is_protection_manager(uid) or can_use_capability(uid,"protection",target_chat)):
+        if not warning_group_access(uid,target_chat):
             await safe_callback_answer(q,"لا تملك صلاحية منح الإنذارات في هذا القروب.",show_alert=True); return
-        if not db.execute("SELECT 1 FROM watched_groups WHERE chat_id=?",(target_chat,)).fetchone(): await safe_callback_answer(q,"القروب غير مسجل.",show_alert=True); return
         context.user_data["awaiting_warning_grant"] = target_chat
         await q.message.reply_text(f"أرسل الآن ID العضو في القروب {target_chat}، ويمكنك إضافة السبب بعد المعرّف.\nمثال: 123456789 رابط مخالف\nأرسل /cancel للإلغاء.")
         return
     if data == "warnings_log_search":
-        if not (is_owner(uid) or is_delegated_owner(uid) or is_general_manager(uid) or is_protection_manager(uid) or can_use_capability(uid,"protection")):
+        if not warning_group_rows(uid):
             await safe_callback_answer(q,"ليس لديك صلاحية عرض سجل الإنذارات.",show_alert=True); return
         context.user_data["awaiting_warning_log_search"] = True
         await q.message.reply_text("أرسل معرّف القروب ثم معرّف العضو:\nCHAT_ID USER_ID\nمثال: -1001234567890 123456789\nأرسل /cancel للإلغاء.")
         return
     if data == "warnings_group_list":
-        if not (is_owner(uid) or is_delegated_owner(uid) or is_general_manager(uid) or is_protection_manager(uid) or can_use_capability(uid,"protection")):
+        groups=warning_group_rows(uid)
+        if not groups:
             await safe_callback_answer(q,"ليس لديك صلاحية عرض المخالفين.",show_alert=True); return
-        groups=db.execute("SELECT chat_id,title FROM watched_groups UNION SELECT chat_id,title FROM external_group_control WHERE is_external=1 AND is_member=1 AND enabled=1 ORDER BY title LIMIT 200").fetchall()
-        if not is_owner(uid):
-            groups=[(chat_id,title) for chat_id,title in groups if can_use_capability(uid,"protection",chat_id) or external_owner_can(uid,chat_id,"protection")]
         rows=[[InlineKeyboardButton(f"⚠️ {title or chat_id}",callback_data=f"warnings_group:{chat_id}")] for chat_id,title in groups[:60]]
         rows.append([InlineKeyboardButton("⬅️ مركز الإنذارات",callback_data="warnings_center")])
         await q.edit_message_text("اختر القروب لعرض أعلى الأعضاء في سجل المخالفات.",reply_markup=InlineKeyboardMarkup(rows)); return
     if data.startswith("warnings_group:"):
         try: target_chat=int(data.split(":",1)[1])
         except ValueError: await safe_callback_answer(q,"معرّف القروب غير صحيح.",show_alert=True); return
-        if not (is_owner(uid) or is_delegated_owner(uid) or is_general_manager(uid) or is_protection_manager(uid) or can_use_capability(uid,"protection",target_chat) or external_owner_can(uid,target_chat,"protection") or external_owner_can(uid,target_chat,"members")):
+        if not warning_group_access(uid,target_chat):
             await safe_callback_answer(q,"لا تملك صلاحية هذا القروب.",show_alert=True); return
         rows=db.execute("SELECT user_id,display_name,warning_count,last_reason FROM member_violations WHERE chat_id=? ORDER BY warning_count DESC,last_at DESC LIMIT 12",(target_chat,)).fetchall()
         title_row=db.execute("SELECT title FROM watched_groups WHERE chat_id=?",(target_chat,)).fetchone()
@@ -16459,8 +16451,7 @@ async def _callback_impl(update, context):
         return
 
     if data == "warnings_center":
-        allowed = (is_owner(uid) or is_delegated_owner(uid) or is_general_manager(uid)
-                   or is_protection_manager(uid) or can_use_capability(uid, "protection"))
+        allowed=bool(warning_group_rows(uid))
         if not allowed:
             await safe_callback_answer(q, "ليس لديك صلاحية إدارة الإنذارات.", show_alert=True)
             return
@@ -16510,17 +16501,19 @@ async def _callback_impl(update, context):
         except (ValueError, TypeError): await safe_callback_answer(q,"بيانات الإنذار غير صحيحة.",show_alert=True); return
         authorized = await can_manage_warning_records(context.bot, uid, target_chat)
         if not authorized: await safe_callback_answer(q,"إلغاء الإنذار متاح لمالك القروب أو الإدارة المخوّلة فيه فقط.",show_alert=True); return
-        row=db.execute("SELECT warning_count,abuse_count,last_reason,reasons_json FROM member_violations WHERE chat_id=? AND user_id=?",(target_chat,target_user)).fetchone()
+        row=db.execute("SELECT warning_count,abuse_count,media_violation_count,last_reason,reasons_json FROM member_violations WHERE chat_id=? AND user_id=?",(target_chat,target_user)).fetchone()
         if not row or int(row[0] or 0)<=0: await safe_callback_answer(q,"لا يوجد إنذار لإلغائه.",show_alert=True); return
-        count,abuse,last_reason,reasons_json=row
+        count,abuse,media,last_reason,reasons_json=row
         try: reasons=json.loads(reasons_json or "[]")
         except Exception: reasons=[]
         removed=reasons.pop() if reasons else {"reason":last_reason or "إنذار سابق","at":now()}
         removed_reason=str(removed.get("reason","") if isinstance(removed,dict) else removed)
-        if "لفظ مسيء" in removed_reason and int(abuse or 0)>0: abuse=int(abuse)-1
+        removed_type=removed.get("type") if isinstance(removed,dict) else None
+        if (removed_type=="abusive" or (not removed_type and "لفظ مسيء" in removed_reason)) and int(abuse or 0)>0: abuse=int(abuse)-1
+        if removed_type=="media" and int(media or 0)>0: media=int(media)-1
         new_count=max(0,int(count)-1)
         new_last=(reasons[-1].get("reason","") if reasons and isinstance(reasons[-1],dict) else "تم إلغاء آخر إنذار إداريًا")
-        db.execute("UPDATE member_violations SET warning_count=?,abuse_count=?,last_reason=?,reasons_json=?,last_at=? WHERE chat_id=? AND user_id=?",(new_count,abuse,new_last,json.dumps(reasons,ensure_ascii=False),now(),target_chat,target_user))
+        db.execute("UPDATE member_violations SET warning_count=?,abuse_count=?,media_violation_count=?,last_reason=?,reasons_json=?,last_at=? WHERE chat_id=? AND user_id=?",(new_count,abuse,media,new_last,json.dumps(reasons,ensure_ascii=False),now(),target_chat,target_user))
         db.commit(); log_action(target_chat,uid,"warning_removed",f"target={target_user}; removed_reason={removed_reason[:150]}; remaining={new_count}")
         active=db.execute("SELECT status FROM automatic_mutes WHERE chat_id=? AND user_id=?",(target_chat,target_user)).fetchone()
         extra="\nتنبيه: إذا كان العضو مكتومًا بالفعل، فلن يُفك الكتم تلقائيًا بهذا الإجراء؛ راجع حالة الكتم يدويًا." if active and active[0]=="active" else ""
@@ -16537,7 +16530,7 @@ async def _callback_impl(update, context):
         authorized = await can_manage_warning_records(context.bot, uid, target_chat)
         if not authorized:
             await safe_callback_answer(q, "إزالة الإنذارات متاحة لمالك القروب أو الإدارة المخوّلة فيه فقط.", show_alert=True); return
-        db.execute("UPDATE member_violations SET warning_count=0,abuse_count=0,last_reason='تمت تصفير الإنذارات إداريًا',reasons_json='[]',last_at=? WHERE chat_id=? AND user_id=?", (now(),target_chat,target_user))
+        db.execute("UPDATE member_violations SET warning_count=0,abuse_count=0,media_violation_count=0,last_reason='تمت تصفير الإنذارات إداريًا',reasons_json='[]',last_at=? WHERE chat_id=? AND user_id=?", (now(),target_chat,target_user))
         db.commit()
         log_action(target_chat, uid, "member_warnings_cleared", f"target={target_user}")
         await safe_callback_answer(q, "تم تصفير سجل الإنذارات.", show_alert=True)
@@ -19676,7 +19669,7 @@ class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         from urllib.parse import urlparse
         path = urlparse(self.path).path
-        if member_services.quran_services.quran_web.handle_get(self,path):return
+        if member_services.student_services.notes_web.handle_get(self,path):return
         if member_services.student_services.student_web.handle_get(self,path):return
         if path == "/health":
             try:
@@ -19696,7 +19689,7 @@ class HealthHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         from urllib.parse import urlparse
         path=urlparse(self.path).path
-        if member_services.quran_services.quran_web.handle_post(self,path,TOKEN,DB_PATH):return
+        if member_services.student_services.notes_web.handle_post(self,path,TOKEN,DB_PATH):return
         if member_services.student_services.student_web.handle_post(self,path,TOKEN,DB_PATH):return
         uid=self._user_id()
         if not uid: self._json(401,{"error":"تعذر التحقق من تيليجرام؛ افتح الواجهة من زر البوت."}); return
@@ -21177,8 +21170,6 @@ member_services.install(globals())
 async def student_private_input(update, context):
     # Consume personal inputs before owner workflows or general filters.
     if await member_services.student_services.handle_private_text(update, context):
-        raise ApplicationHandlerStop
-    if await member_services.quran_services.handle_text(update, context):
         raise ApplicationHandlerStop
 
 
