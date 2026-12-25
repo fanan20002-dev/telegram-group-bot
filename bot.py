@@ -4183,6 +4183,7 @@ async def start(update, context):
         rows = [
             [InlineKeyboardButton("🛡️", callback_data=f"group_panel_home:{chat.id}")],
             [InlineKeyboardButton("🎮 🏆 مركز الألعاب والتحديات 🎮", callback_data="gm:menu")],
+            [InlineKeyboardButton("💰 مسابقة المليون", callback_data="gm:play:million")],
             [InlineKeyboardButton("📚 خدمات الأعضاء", callback_data="public:back")],
         ]
         if await arcade_v3.moderation.allowed(context.bot,update.effective_user.id,chat.id,"id"):
@@ -19912,6 +19913,8 @@ async def callback(update, context):
     try:
         if q and q.message and update.effective_chat and callback_data not in ("ax:t:elite","ax:t:mine"):
             arcade_v3.extra.forget_board(update.effective_chat.id,q.message.message_id)
+        if q and q.message and update.effective_chat and not callback_data.startswith("ax:milboard:"):
+            arcade_v3.million.forget_board(update.effective_chat.id,q.message.message_id)
         if callback_data.startswith("ax:"):
             return await arcade_v3.callback(update,context)
         if callback_data.startswith("ga:"):
