@@ -8,17 +8,19 @@ import asyncio
 import copy
 import json
 import logging
+import os
 import re
 import time
 import uuid
 import weakref
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from datetime import timedelta
-from telegram import InlineKeyboardButton as Button, InlineKeyboardMarkup as Markup, InputMediaPhoto, ForceReply
+from telegram import InlineKeyboardButton as Button, InlineKeyboardMarkup as Markup, InputMediaPhoto, ForceReply, WebAppInfo
 from telegram.constants import ChatType
 from telegram.error import BadRequest, Forbidden, RetryAfter
 import student_art as art
 import saudi_prayer as prayer
+import student_web
 
 log=logging.getLogger("groupbot.student_services")
 CORE=None; SERVICES=None
@@ -63,6 +65,7 @@ def install(core,services):
     );
     CREATE INDEX IF NOT EXISTS idx_prayer_active ON tg_prayer_views(active,cid,used);
     """);db().commit()
+    student_web.install(db())
     # Readiness diagnostic: inspect Arabic shaping and the embedded font without exposing any student data.
     try:
         shaped=art.features.check("raqm")
@@ -72,6 +75,13 @@ def install(core,services):
         log.warning("Student services initialized; Arabic font preflight failed")
 def ident():return uuid.uuid4().hex[:12]
 def button(label,action):return Button(label,callback_data="svc:"+action)
+def mini_button(label,tab="study",pid=None):
+    # This is only placed on private-chat keyboards.
+    base=os.environ.get("RENDER_EXTERNAL_URL","https://telegram-group-bot-kfba.onrender.com").rstrip("/")
+    if not base.startswith("https://"):base="https://telegram-group-bot-kfba.onrender.com"
+    url=base+"/student/?tab="+("gpa" if tab=="gpa" else "study")
+    if pid:url+="&page="+pid
+    return Button(label,web_app=WebAppInfo(url=url))
 def markup(rows):return Markup(rows)
 def private(up):
     c=up.effective_chat;u=up.effective_user
@@ -150,13 +160,14 @@ async def student_home(up,ctx,kind):
     else:await gpa_menu(up,ctx)
 async def list_pages(up,ctx):
     uid=up.effective_user.id;pages=db().execute("SELECT id,title FROM tg_student_pages WHERE uid=? ORDER BY modified DESC",(uid,)).fetchall()
-    rows=[[button("➕ إنشاء جدول جديد","s:new")]]
+    rows=[[mini_button("✏️ فتح صفحة الجدول التفاعلية")],[button("➕ إنشاء جدول جديد","s:new")]]
     rows.extend([[button("📋 "+title[:40],"s:"+pid+":open")] for pid,title in pages])
     rows.append([button("🎓 حاسبة المعدل","student:gpa")])
     await show_text(up,ctx,"📋 جدول متابعة الأعمال الفصلية\n\nجداولك الخاصة: "+str(len(pages))+"\nتُحفظ التعديلات تلقائيًا. لا تظهر بيانات الجدول في القروبات.",rows)
 def page_rows(pid):
     p="s:"+pid+":"
-    return [[button("🖼️ معاينة الجدول",p+"preview"),button("📥 حفظ صورة PNG",p+"export")],
+    return [[mini_button("✏️ الكتابة مباشرة داخل الجدول",pid=pid)],
+            [button("🖼️ معاينة الجدول",p+"preview"),button("📥 حفظ صورة PNG",p+"export")],
             [button("✏️ بيانات الطالب",p+"meta"),button("📚 تعديل المواد",p+"subjects")],
             [button("✅ متابعة الإنجاز",p+"progress"),button("📑 تكرار الجدول",p+"copy")],
             [button("📝 تغيير اسم الجدول",p+"rename"),button("🗑️ حذف الجدول",p+"remove")],
@@ -229,7 +240,7 @@ async def track_callback(up,ctx,parts):
         try:
             photo=await asyncio.to_thread(art.tracker_image,data,act=="export")
             if act=="export":await ctx.bot.send_document(chat_id=uid,document=photo,caption="📋 "+title)
-            else:await ctx.bot.send_photo(chat_id=uid,photo=photo,caption="📋 "+title,reply_markup=markup([[button("✏️ تعديل الجدول",p+"open"),button("📥 حفظ PNG",p+"export")]]))
+            else:await ctx.bot.send_photo(chat_id=uid,photo=photo,caption="📋 "+title,reply_markup=markup([[mini_button("✏️ الكتابة مباشرة داخل الجدول",pid=pid)],[button("✏️ تعديل بالأزرار",p+"open"),button("📥 حفظ PNG",p+"export")]]))
         except RuntimeError:
             await ctx.bot.send_message(chat_id=uid,text="تعذر إنشاء الصورة حاليًا. بياناتك محفوظة.")
         return
@@ -271,7 +282,7 @@ def weighted_gpa(raw,scale,mode):
     return semester,cumulative,hours,previous_hours+hours
 def fmt_gpa(n):return str(n.quantize(Decimal(".01"),rounding=ROUND_HALF_UP))
 async def gpa_menu(up,ctx):
-    await show_text(up,ctx,"🎓 حاسبة المعدل الجامعي\n\nاختر نوع الحساب. النتائج تقديرية وفق سلم التقديرات الذي تختاره.",[[button("📘 المعدل الفصلي","g:s"),button("📚 المعدل التراكمي","g:c")],[button("📈 المعدل المتوقع","g:e")],[button("📋 جدول المتابعة","student:study")]])
+    await show_text(up,ctx,"🎓 حاسبة المعدل الجامعي\n\nافتح صفحة الفصول الأربعة لحفظ المعدلات والساعات وحساب التراكمي تلقائيًا، أو استخدم حاسبة المواد.",[[mini_button("🎓 صفحة المعدل لأربعة فصول","gpa")],[button("📘 المعدل الفصلي","g:s"),button("📚 المعدل التراكمي","g:c")],[button("📈 المعدل المتوقع","g:e")],[button("📋 جدول المتابعة","student:study")]])
 async def gpa_callback(up,ctx,parts):
     q=up.callback_query
     if not private(up):return await ack(q,"الخدمة الشخصية متاحة بالخاص فقط.",show_alert=True)
