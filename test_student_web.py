@@ -81,7 +81,7 @@ def run():
             assert send.call_args.args[1]==A
         terms=[{"gpa":g,"hours":h} for g,h in [("4.50","15"),("4.80","18"),("4.90","16"),("5.00","15")]]
         gpa=req("save-gpa",{"terms":terms,"revision":"0"}).json()["gpa"]
-        assert gpa["result"]=={"cumulative":["4.50","4.66","4.74","4.80"],"total_hours":64,"final":"4.80"}
+        assert {k:gpa["result"][k] for k in ("cumulative","total_hours","final")}=={"cumulative":["4.50","4.66","4.74","4.80"],"total_hours":64,"final":"4.80"}
         assert req("load",uid=B).json()["gpa"]["result"]["final"] is None
         assert req("save-gpa",{"terms":terms,"revision":"0"}).status_code==409
         terms[0]["gpa"]="3.50";terms[0]["hours"]="15";terms[2]["gpa"]="";terms[3]["hours"]=""
@@ -92,6 +92,43 @@ def run():
         assert req("load").json()["gpa"]==gpa
         r=req("preview",{"kind":"gpa"});assert r.status_code==200
         with Image.open(io.BytesIO(r.content)) as im:assert im.size==(1200,980) and im.format=="PNG"
+        # Load a literal old-version SQLite row, not just a new API request.
+        with sqlite3.connect(path) as db:
+            legacy=[{"gpa":"4.25","hours":"12"}]+[{"gpa":"","hours":""} for _ in range(3)]
+            db.execute("INSERT INTO tg_student_gpa VALUES(?,?,?)",(B,w.encode(legacy),123.0))
+        old=req("load",uid=B).json()["gpa"]
+        assert old["terms"][0]["mode"]=="summary" and old["result"]["final"]=="4.25"
+        assert all(len(t["courses"])==6 for t in old["terms"])
+        assert old["revision"]=="123.0"
+        with sqlite3.connect(path) as db:
+            assert json.loads(db.execute("SELECT data FROM tg_student_gpa WHERE uid=?",(B,)).fetchone()[0])==legacy
+            db.execute("DELETE FROM tg_student_gpa WHERE uid=?",(B,))
+        # New course fields + backward-compatible summary GPA. Legacy grades retained.
+        assert all(t["mode"]=="summary" and len(t["courses"])==6 for t in gpa["terms"])
+        terms=w.empty_terms()
+        for i,t in enumerate(terms):assert len(t["courses"])==6
+        terms[0]["courses"][:4]=[{"name":"محاسبة","hours":"٣","score":"٩٥"},{"name":"إدارة","hours":"2","score":"80"},{"name":"حاسب","hours":"1","score":"59"},{"name":"لغة","hours":"","score":"100"}]
+        terms[1]["courses"][:2]=[{"name":"رياضيات","hours":"3","score":"90"},{"name":"إحصاء","hours":"1","score":"85"}]
+        terms[2].update(mode="summary",gpa="4.50",hours="3")
+        gpa=req("save-gpa",{"terms":terms,"revision":gpa["revision"]}).json()["gpa"]
+        result=gpa["result"]
+        assert result["semester"]==["4.00","4.69","4.50",None],result
+        assert result["semester_hours"]==[6,4,3,0]
+        assert result["cumulative"]==["4.00","4.28","4.33",None]
+        assert result["final"]=="4.33" and result["total_hours"]==13
+        assert result["grades"][0]==["A+","B","F","A+",None,None]
+        assert req("load").json()["gpa"]==gpa
+        assert req("load",uid=B).json()["gpa"]["terms"]==w.empty_terms()
+        terms=gpa["terms"]
+        for invalid in ("100.01","-1","NaN"):
+            terms[0]["courses"][0]["score"]=invalid
+            assert req("save-gpa",{"terms":terms,"revision":gpa["revision"]}).status_code==400
+        terms[0]["courses"][0]["score"]="95"
+        terms[0]["courses"].pop()
+        assert req("save-gpa",{"terms":terms,"revision":gpa["revision"]}).status_code==400
+        r=req("preview",{"kind":"gpa"});assert r.status_code==200
+        with Image.open(io.BytesIO(r.content)) as im:assert im.size==(1200,1890) and im.format=="PNG"
+        assert req("load").json()["gpa"]["result"]["final"]=="4.33"
         with sqlite3.connect(path) as db:
             assert db.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
             assert db.execute("SELECT count(*) FROM tg_student_gpa WHERE uid=?",(A,)).fetchone()[0]==1
