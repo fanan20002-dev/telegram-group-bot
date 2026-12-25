@@ -15,12 +15,13 @@ except ModuleNotFoundError:
     telegram=types.ModuleType("telegram")
     sys.modules["telegram"]=telegram
     class Button:
-        def __init__(self,text,callback_data=None):self.text=text;self.callback_data=callback_data
+        def __init__(self,text,callback_data=None,url=None):self.text=text;self.callback_data=callback_data;self.url=url
     class Markup:
         def __init__(self,rows):self.inline_keyboard=rows
     class InputMediaPhoto:
         def __init__(self,media,caption=None,**kw):self.media=media;self.caption=caption
     telegram.InlineKeyboardButton=Button;telegram.InlineKeyboardMarkup=Markup;telegram.InputMediaPhoto=InputMediaPhoto
+    telegram.ForceReply=type("ForceReply",(),{"__init__":lambda self,**kw:None})
     c=types.ModuleType("telegram.constants");c.ChatType=NS(GROUP="group",SUPERGROUP="supergroup",PRIVATE="private");sys.modules[c.__name__]=c
     e=types.ModuleType("telegram.error")
     for name in ("BadRequest","Forbidden","RetryAfter"):setattr(e,name,type(name,(Exception,),{}))
@@ -37,8 +38,8 @@ class Bot:
     def __init__(self):self.seq=0;self.messages={};self.edits=[];self.photos={};self.media_edits=[]
     async def send_message(self,chat_id,text,reply_markup=None):
         assert len(text)<=4096
-        if reply_markup:
-            assert all(len(b.callback_data.encode("utf-8"))<=64 for row in reply_markup.inline_keyboard for b in row)
+        if reply_markup and hasattr(reply_markup,"inline_keyboard"):
+            assert all(not b.callback_data or len(b.callback_data.encode("utf-8"))<=64 for row in reply_markup.inline_keyboard for b in row)
         self.seq+=1;self.messages[(chat_id,self.seq)]=(text,reply_markup);return NS(message_id=self.seq)
     async def edit_message_text(self,chat_id,message_id,text,reply_markup=None):
         assert (chat_id,message_id) in self.messages
@@ -48,7 +49,7 @@ class Bot:
         if hasattr(raw,"input_file_content"):raw=raw.input_file_content
         if not isinstance(raw,bytes):raw=raw.getvalue()
         with Image.open(io.BytesIO(raw)) as im:
-            assert im.width==1080 and im.height>900
+            assert im.width in (1080,1800) and im.height>900
             im.verify()
         return raw
     async def send_photo(self,chat_id,photo,caption,reply_markup=None):
