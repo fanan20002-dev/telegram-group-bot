@@ -63,14 +63,19 @@
       <p>الساعات المحتسبة: <b id="totalHours">0</b></p>
     </div>
     <h2>الفصول الدراسية الأربعة</h2>
-    <p class="hint">أدخل المعدل الفصلي الفعلي وعدد الساعات المحتسبة. يُعاد حساب التراكمي عند كل تعديل.</p>
+    <div id="termTabs" class="term-tabs" aria-label="اختر الفصل الدراسي"></div>
+    <div id="termPanels"></div>
+    <h2>ملخص الفصول</h2>
     <div class="gpa-container">
       <table class="gpa-table">
         <thead><tr><th>الفصل</th><th>المعدل الفصلي / 5</th><th>الساعات</th><th>التراكمي</th></tr></thead>
         <tbody id="gpaBody"></tbody>
       </table>
     </div>
-    <p class="gpa-note">الفصول غير المكتملة لا تدخل في الحساب. النتيجة مرجّحة بالساعات وبالدقة التي أدخلتها؛ قد تختلف عن السجل الرسمي إذا كانت المعدلات المدخلة مقرّبة أو تغيرت الساعات المحتسبة.</p>
+    <details class="grade-scale"><summary>سلم التقديرات من 5</summary>
+      <p>A+ (95–100) = 5، A (90–أقل من 95) = 4.75، B+ (85–أقل من 90) = 4.5، B (80–أقل من 85) = 4، C+ (75–أقل من 80) = 3.5، C (70–أقل من 75) = 3، D+ (65–أقل من 70) = 2.5، D (60–أقل من 65) = 2، F (أقل من 60) = 1.</p>
+    </details>
+    <p class="gpa-note">تُحتسب المواد التي أُدخلت درجتها وساعاتها فقط. التراكمي مرجّح بالساعات دون تقريب المعدلات الوسيطة. الحساب وفق السلم الموضح؛ قد يختلف عن السجل الرسمي.</p>
     <div class="actions">
       <button id="gpaPreview" type="button">معاينة الصورة</button>
       <button id="gpaExport" class="gold" type="button">حفظ الصورة في الخاص</button>
