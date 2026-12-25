@@ -7,6 +7,8 @@ from telegram.constants import ChatType
 from telegram.error import BadRequest
 from arcade_banks import BANKS, CHAIR_QUESTIONS, image_bytes as base_image_bytes, q as bank_question
 import arcade_extra as extra
+import arcade_group as group
+import arcade_moderation as moderation
 import arcade_logo_bank as logos
 BANKS["logos"]=logos.build(bank_question)
 for _i,_cat in enumerate(("companies","clubs","cars","symbols","people","fiction")):
@@ -79,6 +81,8 @@ def install(g):
         game TEXT NOT NULL,PRIMARY KEY(chat_id,user_id))""")
     db().commit()
     extra.install(__import__(__name__),g)
+    group.install(__import__(__name__),g)
+    moderation.install(g)
 
 def set_state(cid,uid,enabled=None,blocked=None):
     OLD_SET(cid,uid,enabled=enabled,blocked=blocked)
@@ -86,6 +90,7 @@ def set_state(cid,uid,enabled=None,blocked=None):
         match=MATCHES.pop(cid,None)
         if match:cancel_timer(cid)
         extra.disabled(cid)
+        group.drop(cid)
 
 def get_progress(cid,uid,kind):
     row=db().execute("SELECT remaining,stage,cycle,correct,token,message_id FROM tg_arcade_v3_progress WHERE chat_id=? AND user_id=? AND kind=?",(cid,uid,kind)).fetchone()
@@ -309,7 +314,7 @@ async def multi_start(update,context,kind):
     cid=chat.id
     if cid in MATCHES:return await say(update,"يوجد تحدٍّ ثنائي جارٍ في هذا القروب. انتظر نهايته.")
     msg=update.effective_message
-    target=getattr(getattr(msg,"reply_to_message",None),"from_user",None) if not update.callback_query else None
+    target=getattr(getattr(msg,"reply_to_message",None),"from_user",None) if kind=="chair" and not update.callback_query else None
     if kind in ("duel","chair") and not target:
         return await say(update,f"أرسل /{kind} بالرد على رسالة العضو المطلوب تحدّيه." + (" أكمل 13 سؤالًا خلال 35 ثانية لكل سؤال. رفض سؤال آمن من البنك بعد الموافقة: خسارة وكتم 15 دقيقة." if kind=="chair" else ""))
     if target and (target.is_bot or target.id==user.id or not await valid(context.bot,chat,target)):
@@ -331,7 +336,7 @@ async def multi_start(update,context,kind):
 
 async def start_round(update,context,kind):
     extra.bind_bot(context.bot)
-    if kind in BANK_KINDS or kind in MULTI or kind in ("snake","baloot"):
+    if group.is_group_kind(kind) or kind in MULTI or kind in ("snake","baloot"):
         if not groupchat(update.effective_chat) or not update.effective_user:
             return await say(update,"الألعاب متاحة داخل القروبات المفعّلة فقط.")
         if not enabled(update.effective_chat.id):
@@ -348,7 +353,7 @@ async def start_round(update,context,kind):
         if kind=="snake":return await extra.snake_start(update,context)
         if kind=="baloot":return await extra.baloot_start(update,context)
         if kind=="logos":return await logo_menu(update,context)
-        if kind in BANK_KINDS:return await solo_start(update,context,kind)
+        if group.is_group_kind(kind):return await group.start(update,context,kind)
         return await multi_start(update,context,kind)
     return await OLD_START(update,context,kind)
 
@@ -356,9 +361,9 @@ async def command(update,context):
     msg=update.effective_message
     if not msg or not getattr(msg,"text",None):return
     cmd=msg.text.split()[0].split("@",1)[0].lstrip("/").lower()
-    if cmd=="type" and groupchat(update.effective_chat):return await typing(update,context)
+    if cmd=="type" and groupchat(update.effective_chat):return await group.text_answer(update,context,typing=True)
     extra.bind_bot(context.bot)
-    if cmd in BANK_KINDS or cmd in MULTI or cmd in ("snake","baloot"):return await start_round(update,context,cmd)
+    if group.is_group_kind(cmd) or cmd in MULTI or cmd in ("snake","baloot"):return await start_round(update,context,cmd)
     return await OLD_CMD(update,context)
 
 async def logo_menu(update,context):
@@ -379,7 +384,7 @@ async def logo_callback(update,context,parts):
     key=(*_ids(update),kind,"category");now=time.monotonic()
     if now-ENTRY_LAST.get(key,-1e9)<1.5:return await update.callback_query.answer("انتظر لحظة.")
     ENTRY_LAST[key]=now
-    return await solo_start(update,context,kind)
+    return await group.start(update,context,kind)
 
 def duel_bank():
     pool=[(k,i) for k in ("quiz","riddle","math","guess","poetry","challenge") for i in range(len(BANKS[k]))]
@@ -583,7 +588,10 @@ async def callback(update,context):
     extra.bind_bot(context.bot)
     parts=(update.callback_query.data or "").split(":")
     if len(parts)<2:return await update.callback_query.answer("زر غير صالح.")
-    if parts[1] in ("s","p"):return await solo_callback(update,context,parts)
+    if parts[1] in ("s","p"):return await update.callback_query.answer("تم تحديث الألعاب إلى مسابقات جماعية. افتح /games.",show_alert=True)
+    if parts[1]=="g":return await group.callback(update,context,parts)
+    if parts[1]=="gcat":return await group.category(update,context,parts)
+    if parts[1]=="mod":return await moderation.callback(update,context,parts)
     if parts[1]=="m":return await match_callback(update,context,parts)
     if parts[1]=="t":return await extra.titles_callback(update,context,parts)
     if parts[1]=="l":return await logo_callback(update,context,parts)
@@ -595,7 +603,11 @@ async def handle_text(update,context):
     extra.bind_bot(context.bot)
     msg,chat,user=update.effective_message,update.effective_chat,update.effective_user
     if not msg or not getattr(msg,"text",None) or not groupchat(chat) or not user or user.is_bot:return
+    if await moderation.handle_text(update,context):return
     m=MATCHES.get(chat.id)
+    # Explicit chair responses have priority; other members can still race.
+    chair_turn=bool(m and m["kind"]=="chair" and user.id in (m["a"],m.get("b"),m.get("target")))
+    if not chair_turn and await group.text_answer(update,context):return
     if not m or not enabled(chat.id) or m["phase"] in ("scoring","finishing"):return
     text=msg.text.strip()
     if m["phase"]=="invite":
