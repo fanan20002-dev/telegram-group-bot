@@ -15,13 +15,14 @@ except ModuleNotFoundError:
     telegram=types.ModuleType("telegram")
     sys.modules["telegram"]=telegram
     class Button:
-        def __init__(self,text,callback_data=None,url=None):self.text=text;self.callback_data=callback_data;self.url=url
+        def __init__(self,text,callback_data=None,url=None,web_app=None):self.text=text;self.callback_data=callback_data;self.url=url;self.web_app=web_app
     class Markup:
         def __init__(self,rows):self.inline_keyboard=rows
     class InputMediaPhoto:
         def __init__(self,media,caption=None,**kw):self.media=media;self.caption=caption
     telegram.InlineKeyboardButton=Button;telegram.InlineKeyboardMarkup=Markup;telegram.InputMediaPhoto=InputMediaPhoto
     telegram.ForceReply=type("ForceReply",(),{"__init__":lambda self,**kw:None})
+    telegram.WebAppInfo=type("WebAppInfo",(),{"__init__":lambda self,url:setattr(self,"url",url)})
     c=types.ModuleType("telegram.constants");c.ChatType=NS(GROUP="group",SUPERGROUP="supergroup",PRIVATE="private");sys.modules[c.__name__]=c
     e=types.ModuleType("telegram.error")
     for name in ("BadRequest","Forbidden","RetryAfter"):setattr(e,name,type(name,(Exception,),{}))
