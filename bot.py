@@ -19832,6 +19832,8 @@ async def callback(update, context):
     q = update.callback_query
     callback_data = (q.data or "") if q else ""
     try:
+        if callback_data.startswith("ax:"):
+            return await arcade_v3.callback(update,context)
         if callback_data.startswith("ga:"):
             return await game_admin_callback(update,context)
         if callback_data.startswith("gm:"):
@@ -20843,7 +20845,7 @@ async def game_start_round(update,context,kind):
         # No bets or prizes; points have no monetary value.
         if game_enabled(cid):
             game_record(cid,f"dice:{sent.message_id}",user.id,game_name(user),kind,points,won)
-            await context.bot.send_message(chat_id=cid,text=f"{GAME_LABELS[kind]}\n{game_name(user)} — {points} نقطة افتراضية {'🎉' if won else ''}")
+            await context.bot.send_message(chat_id=cid,text=f"{GAME_LABELS[kind]}\n{game_name(user)} — {points} نقطة افتراضية {'🎉' if won else ''}",reply_markup=InlineKeyboardMarkup([[game_button("🔄 جولة أخرى",f"gm:play:{kind}"),game_button("⬅️ الألعاب","gm:menu")]]))
         return
     nonce=uuid.uuid4().hex[:16]
     s={"id":nonce,"kind":kind,"starter":user.id,"starter_name":game_name(user),"expires":time.monotonic()+(180 if kind=="xo" else 60),"message_id":None,"attempts":set()}
@@ -21058,6 +21060,10 @@ async def game_play_callback(update,context):
 # --- End optional games center ------------------------------------------------
 
 
+# Install the persistent arcade after the original permission and scoring helpers.
+import arcade_v3
+arcade_v3.install(globals())
+
 def main():
     if not TOKEN:
         raise RuntimeError("BOT_TOKEN غير موجود في Environment Variables.")
@@ -21111,6 +21117,7 @@ def main():
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, ArabicTextCommand), group=2)
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, message_filter), group=3)
     app.add_handler(MessageHandler(filters.UpdateType.EDITED_MESSAGE, edited_filter), group=4)
+    app.add_handler(MessageHandler(filters.ChatType.GROUPS & filters.UpdateType.MESSAGE & filters.TEXT & ~filters.COMMAND, arcade_v3.handle_text), group=5)
     async def error_handler(update, context):
         # Avoid noisy failures for idempotent UI edits and explain polling conflicts clearly.
         error = context.error
