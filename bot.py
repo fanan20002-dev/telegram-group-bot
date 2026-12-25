@@ -20509,6 +20509,8 @@ async def owner_activity_audit_worker(app):
 
 # --- Optional, isolated games center (approved 2026-12-25) --------------------
 # No publishing jobs are started. Events are separate from moderation/reputation.
+# Use versioned table/index names so legacy games tables with incompatible
+# schemas can remain intact on persistent disks. The new center starts opt-in.
 GAME_LABELS = {
     "quiz": "🧠 أسئلة ثقافية", "riddle": "🧩 ألغاز", "math": "🔢 تحدي الحساب",
     "guess": "🎯 تخمين الرقم", "speed": "⚡ سرعة الكتابة",
@@ -20550,19 +20552,19 @@ GAME_NATIVE_LAST = {}
 GAME_XO_LINES = ((0,1,2),(3,4,5),(6,7,8),(0,3,6),(1,4,7),(2,5,8),(0,4,8),(2,4,6))
 
 db.executescript("""
-CREATE TABLE IF NOT EXISTS game_group_settings(
+CREATE TABLE IF NOT EXISTS tg_arcade_v2_group_settings(
     chat_id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0,
     owner_blocked INTEGER NOT NULL DEFAULT 0, updated_by INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL DEFAULT ''
 );
-CREATE TABLE IF NOT EXISTS game_score_events(
+CREATE TABLE IF NOT EXISTS tg_arcade_v2_score_events(
     chat_id INTEGER NOT NULL, event_id TEXT NOT NULL, user_id INTEGER NOT NULL,
     display_name TEXT NOT NULL, game TEXT NOT NULL, points INTEGER NOT NULL,
     won INTEGER NOT NULL, play_date TEXT NOT NULL,
     PRIMARY KEY(chat_id,event_id,user_id)
 );
-CREATE INDEX IF NOT EXISTS game_score_group_date ON game_score_events(chat_id,play_date,user_id);
-CREATE TABLE IF NOT EXISTS game_daily_results(
+CREATE INDEX IF NOT EXISTS tg_arcade_v2_score_group_date ON tg_arcade_v2_score_events(chat_id,play_date,user_id);
+CREATE TABLE IF NOT EXISTS tg_arcade_v2_daily_results(
     chat_id INTEGER NOT NULL, play_date TEXT NOT NULL,
     PRIMARY KEY(chat_id,play_date)
 );
@@ -20575,7 +20577,7 @@ def game_group_row(cid):
 
 
 def game_group_state(cid):
-    row = db.execute("SELECT enabled,owner_blocked FROM game_group_settings WHERE chat_id=?", (int(cid),)).fetchone()
+    row = db.execute("SELECT enabled,owner_blocked FROM tg_arcade_v2_group_settings WHERE chat_id=?", (int(cid),)).fetchone()
     return (bool(row[0]), bool(row[1])) if row else (False, False)
 
 
@@ -20634,7 +20636,7 @@ def game_set_state(cid, uid, enabled=None, blocked=None):
     old_enabled, old_blocked = game_group_state(cid)
     enabled = old_enabled if enabled is None else bool(enabled)
     blocked = old_blocked if blocked is None else bool(blocked)
-    db.execute("""INSERT INTO game_group_settings(chat_id,enabled,owner_blocked,updated_by,updated_at)
+    db.execute("""INSERT INTO tg_arcade_v2_group_settings(chat_id,enabled,owner_blocked,updated_by,updated_at)
         VALUES(?,?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET enabled=excluded.enabled,
         owner_blocked=excluded.owner_blocked,updated_by=excluded.updated_by,updated_at=excluded.updated_at""",
         (cid,int(enabled),int(blocked),uid,now()))
@@ -20654,7 +20656,7 @@ def game_day():
 
 def game_record(cid, event_id, uid, name, game, points, won=False):
     # Unique event per player prevents double awards from repeated button presses.
-    db.execute("INSERT OR IGNORE INTO game_score_events(chat_id,event_id,user_id,display_name,game,points,won,play_date) VALUES(?,?,?,?,?,?,?,?)",
+    db.execute("INSERT OR IGNORE INTO tg_arcade_v2_score_events(chat_id,event_id,user_id,display_name,game,points,won,play_date) VALUES(?,?,?,?,?,?,?,?)",
                (cid,event_id,uid,name,game,int(points),int(won),game_day().isoformat()))
     db.commit()
 
@@ -20667,8 +20669,8 @@ def game_scores(cid, period="all", uid=None):
     if uid is not None:
         where += " AND user_id=?"; params.append(uid)
     return db.execute(f"""SELECT user_id,SUM(points),COUNT(*),SUM(won),
-        (SELECT display_name FROM game_score_events recent WHERE recent.chat_id=e.chat_id AND recent.user_id=e.user_id ORDER BY recent.rowid DESC LIMIT 1)
-        FROM game_score_events e WHERE {where} GROUP BY user_id
+        (SELECT display_name FROM tg_arcade_v2_score_events recent WHERE recent.chat_id=e.chat_id AND recent.user_id=e.user_id ORDER BY recent.rowid DESC LIMIT 1)
+        FROM tg_arcade_v2_score_events e WHERE {where} GROUP BY user_id
         ORDER BY SUM(points) DESC,SUM(won) DESC,user_id LIMIT 10""",params).fetchall()
 
 
@@ -20810,7 +20812,7 @@ async def game_start_round(update,context,kind):
     if time.monotonic()-GAME_NATIVE_LAST.get(cid,-1e9)<8:
         if q: await q.answer("انتظر قليلًا قبل بدء جولة أخرى.")
         return
-    if kind=="challenge" and db.execute("SELECT 1 FROM game_daily_results WHERE chat_id=? AND play_date=?",(cid,game_day().isoformat())).fetchone():
+    if kind=="challenge" and db.execute("SELECT 1 FROM tg_arcade_v2_daily_results WHERE chat_id=? AND play_date=?",(cid,game_day().isoformat())).fetchone():
         if q: await q.answer("تم إكمال تحدي اليوم في هذا القروب.",show_alert=True)
         else: await msg.reply_text("🏅 تم إكمال تحدي اليوم. انتظر الغد بتوقيت الرياض.")
         return
@@ -20987,7 +20989,7 @@ async def game_play_callback(update,context):
         GAME_SESSIONS.pop(cid,None); GAME_NATIVE_LAST[cid]=time.monotonic()
         pts=10 if s["kind"]=="challenge" else 5
         if s["kind"]=="challenge":
-            db.execute("INSERT OR IGNORE INTO game_daily_results(chat_id,play_date) VALUES(?,?)",(cid,game_day().isoformat()))
+            db.execute("INSERT OR IGNORE INTO tg_arcade_v2_daily_results(chat_id,play_date) VALUES(?,?)",(cid,game_day().isoformat()))
         game_record(cid,s["id"],user.id,game_name(user),s["kind"],pts,True)
         await q.answer("إجابة صحيحة! 🎉")
         await q.edit_message_text(f"🏆 {game_name(user)} فاز بالجولة!\nالإجابة: {s['options'][ix]}\n+{pts} نقاط افتراضية."); return
