@@ -7,6 +7,7 @@ from arcade_group_banks import BANKS as NEW_BANKS,norm,render_color
 log=logging.getLogger("groupbot.arcade.group")
 A=None;CORE=None
 SESSIONS={};TIMERS={};LAST={}
+WIN_POINTS=3;LOSS_POINTS=1;DRAW_POINTS=2
 NATIVE={"dice":("🎲",6),"football":("⚽",5),"basketball":("🏀",5)}
 CATEGORIES={
 "culture":("🧠 الثقافة والذكاء",("quiz","riddle","math","guess","whoami","challenge")),
@@ -17,7 +18,7 @@ CATEGORIES={
 "sports":("⚽ الرياضة والترفيه",("dice","football","basketball"))
 }
 LABELS={"letters":"🌍 اسم حيوان نبات جماد بلاد","colors":"🎨 تحدي الألوان","scramble":"🔀 ترتيب الحروف والكلمات","whoami":"🕵️ من أنا؟"}
-MENU="🎮 🏆 مركز الألعاب والتحديات\n━━━━━━━━━━━━━━━━━━\nمسابقات مفتوحة لكل أعضاء القروب؛ أول إجابة صحيحة تفوز!\nالعب واجمع النقاط وارتقِ بالألقاب. اختر قسمًا:"
+MENU="🎮 🏆 مركز الألعاب والتحديات\n━━━━━━━━━━━━━━━━━━\nمسابقات مفتوحة لكل أعضاء القروب؛ أول إجابة تنهي السؤال.\n✅ الفوز +3 | ❌ الخسارة +1 | 🤝 التعادل +2 (إن وُجد). المليون لها نظام مستقل.\nالعب واجمع النقاط وارتقِ بالألقاب. اختر قسمًا:"
 def btn(t,d):return InlineKeyboardButton(t,callback_data=d)
 def kb(rows):return InlineKeyboardMarkup(rows)
 def token():return uuid.uuid4().hex[:16]
@@ -115,7 +116,7 @@ def arm(s,seconds,fn):
 def game_label(k):
     return A.label(k)
 def group_card(s):
-    item=s["item"];text=f"{game_label(s['kind'])} — مسابقة جماعية\nالسؤال {s['round']}/15 | أول إجابة صحيحة +5 نقاط\n"
+    item=s["item"];text=f"{game_label(s['kind'])} — مسابقة جماعية\nالسؤال {s['round']}/15 | أول إجابة تحسم السؤال | ✅ +3 / ❌ +1\n"
     if s.get("previous"):text+=s["previous"]+"\n"
     text+="\n"+item.prompt
     pref=f"ax:g:{s['token']}:"
@@ -140,7 +141,7 @@ async def finish(s,message):
     if result:text+="\n\n🏆 ترتيب الجولة:\n"+"\n".join(f"{i}. {s['names'].get(u,'عضو')} — {p} نقطة" for i,(u,p) in enumerate(result,1))
     else:text+="\nلا توجد نقاط في هذه الجولة."
     # Existing photo captions are not required for navigating menu.
-    await edit_old(s,"🏁 انتهت المسابقة.")
+    await edit_old(s,(s.get("previous","")+"\n" if s.get("previous") else "")+"🏁 انتهت المسابقة.")
     try:await s["bot"].send_message(chat_id=s["cid"],text=text,reply_markup=kb([[btn("🔄 جولة جديدة","gm:play:"+("logos" if s["kind"].startswith("logo_") else s["kind"])),btn("⬅️ الألعاب","gm:menu")]]))
     except Exception:log.debug("Game result delivery unavailable")
 async def show_question(s):
@@ -160,7 +161,7 @@ async def show_question(s):
         if not current(s):
             if SESSIONS.get(s["cid"]) is s:drop(s["cid"])
             return
-        s["phase"]="open";arm(s,60,timeout)
+        s["phase"]="open";s["deadline"]=time.monotonic()+60;arm(s,60,timeout)
     except Exception:drop(s["cid"]);log.exception("Could not deliver group question")
 async def advance(s,message,won=False):
     if not current(s):
@@ -180,19 +181,24 @@ async def timeout(s):
     answer=s["item"].answer
     await edit_old(s,f"⏳ انتهت المهلة. الإجابة: {answer}")
     await advance(s,f"⏳ السابقة: {answer}")
-async def award(s,user,answer,q=None):
+async def award(s,user,correct,q=None):
     if not current(s) or s["phase"]!="open":return False
+    if time.monotonic()>=s["deadline"]:
+        if q:await q.answer("انتهت المهلة.",show_alert=True)
+        return False
     s["phase"]="resolving";cancel(s)
-    uid=user.id;name=A.uidname(user)
-    # No awaits until the unique score event is committed.
-    CORE["game_record"](s["cid"],"group:"+s["token"],uid,name,s["kind"],5,True)
-    s["scores"][uid]=s["scores"].get(uid,0)+5;s["names"][uid]=name
-    msg=f"🏆 {name} أول إجابة صحيحة! +5 نقاط\n✅ {answer}"
+    uid=user.id;name=A.uidname(user);s["attempts"].add(uid)
+    points=WIN_POINTS if correct else LOSS_POINTS
+    # Claim and record before the first await; no other answer can award this question.
+    CORE["game_record"](s["cid"],"group:"+s["token"],uid,name,s["kind"],points,correct)
+    s["scores"][uid]=s["scores"].get(uid,0)+points;s["names"][uid]=name
+    answer=s["item"].answer
+    msg=(f"🏆 {name} — إجابة صحيحة! +{points} نقاط" if correct else f"❌ {name} — إجابة خاطئة. +{points} نقطة")+f"\n✅ الإجابة: {answer}"
     if q:
-        try:await q.answer("🏆 أنت أول من أجاب صحيحًا!")
+        try:await q.answer("إجابة صحيحة! +3" if correct else "إجابة خاطئة. +1")
         except Exception:pass
     await edit_old(s,msg)
-    await advance(s,msg,True);return True
+    await advance(s,msg,correct);return True
 def fresh_state(up,ctx,kind):
     chat,user=up.effective_chat,up.effective_user
     return {"cid":chat.id,"chat":chat,"bot":ctx.bot,"starter":user.id,"kind":kind,"token":token(),"phase":"new","round":1,"scores":{},"names":{},"attempts":set(),"inactive":0,"mid":0,"visual":False}
@@ -207,7 +213,7 @@ async def start(up,ctx,kind):
     if up.callback_query:await up.callback_query.answer()
     if kind in NATIVE:
         s.update(phase="native",rolls={},token=token())
-        text=f"{game_label(kind)} — تحدٍ جماعي لمدة 30 ثانية\nاضغط مشاركة مرة واحدة؛ أعلى نتيجة تفوز. عند التعادل يفوز الأسبق."
+        text=f"{game_label(kind)} — تحدٍ جماعي لمدة 30 ثانية\nاضغط مشاركة مرة واحدة؛ أعلى نتيجة تفوز. عند التعادل يفوز الأسبق. الفائز +3 نقاط، وبقية المشاركين +1."
         try:
             msg=await ctx.bot.send_message(chat_id=cid,text=text,reply_markup=kb([[btn("🎯 شارك الآن",f"ax:g:{s['token']}:roll")],[btn("⏹ إيقاف",f"ax:g:{s['token']}:stop")]]));s["mid"]=msg.message_id;arm(s,30,native_finish)
         except Exception:drop(cid);raise
@@ -218,8 +224,11 @@ async def native_finish(s):
     if not s["rolls"]:return await finish(s,"لم يشارك أحد")
     uid=max(s["rolls"],key=lambda u:s["rolls"][u])
     pts=s["rolls"][uid];name=s["names"][uid]
-    CORE["game_record"](s["cid"],"native:"+s["token"],uid,name,s["kind"],5,True);s["scores"][uid]=5
-    await finish(s,f"🏆 الفائز {name} بنتيجة {pts}/{NATIVE[s['kind']][1]} (+5 نقاط)")
+    for player in s["rolls"]:
+        points=WIN_POINTS if player==uid else LOSS_POINTS
+        CORE["game_record"](s["cid"],"native:"+s["token"],player,s["names"][player],s["kind"],points,player==uid)
+        s["scores"][player]=points
+    await finish(s,f"🏆 الفائز {name} بنتيجة {pts}/{NATIVE[s['kind']][1]} (+3 نقاط؛ بقية المشاركين +1)")
 async def callback(up,ctx,parts):
     q,user,chat=up.callback_query,up.effective_user,up.effective_chat
     if not A.groupchat(chat) or not await A.valid(ctx.bot,chat,user):return await q.answer("المسابقة غير متاحة.",show_alert=True)
@@ -238,10 +247,7 @@ async def callback(up,ctx,parts):
     if user.id in s["attempts"]:return await q.answer("لك محاولة واحدة لكل سؤال.",show_alert=True)
     try:i=int(act);assert 0<=i<len(s["options"])
     except (ValueError,AssertionError):return await q.answer("خيار غير صالح.")
-    s["attempts"].add(user.id)
-    if s["options"][i]!=s["item"].answer:return await q.answer("❌ إجابة خاطئة؛ الفرصة لبقية الأعضاء.",show_alert=True)
-    # Claim before answering callback, so another update cannot claim the same question.
-    await award(s,user,s["item"].answer,q)
+    await award(s,user,s["options"][i]==s["item"].answer,q)
 async def text_answer(up,ctx,typing=False):
     chat,user,msg=up.effective_chat,up.effective_user,up.effective_message
     if not A.groupchat(chat) or not user or not msg:return False
@@ -253,15 +259,15 @@ async def text_answer(up,ctx,typing=False):
         answer=" ".join(ctx.args or [])
     else:
         text=(msg.text or "").strip();reply=getattr(msg,"reply_to_message",None)
+        if reply and reply.message_id!=s["mid"]:return False
         if text.startswith(("جواب:","جواب：")):answer=re.split("[:：]",text,maxsplit=1)[1]
         elif reply and reply.message_id==s["mid"]:answer=text
         else:return False
     if not answer.strip() or not await A.valid(ctx.bot,chat,user):return True
     if not current(s) or s["phase"]!="open" or s["token"]!=stamp:return True
     if user.id in s["attempts"]:return True
-    s["attempts"].add(user.id);item=s["item"]
+    item=s["item"]
     aliases=getattr(item,"aliases",()) or (norm(item.answer),)
-    if (answer.strip()==item.answer if item.kind=="typing" else norm(answer) in aliases):
-        await award(s,user,item.answer)
-    # No public "wrong" response to avoid flooding; other users may answer.
+    correct=(answer.strip()==item.answer if item.kind=="typing" else norm(answer) in aliases)
+    await award(s,user,correct)
     return True
