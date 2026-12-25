@@ -2079,50 +2079,99 @@ async def warn_cmd(update, context):
     await msg.reply_text(f"✅ تم تسجيل الإنذار رقم {count} للعضو ID {target.id}.")
 
 
+async def automatic_unmute_due(bot, chat_id, user_id, muted_until, original_permissions_json):
+    """Expire a recorded protection mute without cancelling unrelated restrictions."""
+    def active():
+        return bool(db.execute(
+            "SELECT 1 FROM automatic_mutes WHERE chat_id=? AND user_id=? AND status='active' AND muted_until=?",
+            (chat_id,user_id,muted_until)).fetchone())
+    def other_mute():
+        return bool(db.execute("SELECT 1 FROM group_mutes WHERE chat_id=? AND user_id=?",(chat_id,user_id)).fetchone()
+            or db.execute("SELECT 1 FROM tg_arcade_v4_mutes WHERE chat_id=? AND user_id=? AND expires_at>?",
+                (chat_id,user_id,int(time.time()))).fetchone())
+    def complete(reason):
+        changed=db.execute("UPDATE automatic_mutes SET status='completed',updated_at=? WHERE chat_id=? AND user_id=? AND status='active' AND muted_until=?",
+            (now(),chat_id,user_id,muted_until)).rowcount
+        db.commit()
+        if changed:log_action(chat_id,user_id,'automatic_unrestrict_14_days',f'until={muted_until}; result={reason}')
+        return bool(changed)
+    if not active():return "stale"
+    # A second active mute must remain effective. Retire only this expired record.
+    if other_mute():
+        complete("other_mute_preserved")
+        return "other_mute"
+    member=await bot.get_chat_member(chat_id=chat_id,user_id=user_id)
+    if not active():return "stale"
+    if other_mute():
+        complete("other_mute_preserved")
+        return "other_mute"
+    status=getattr(member,"status",None)
+    # Telegram's until_date can expire even while the bot is offline.
+    # Never alter an already-restored member, an admin, or a banned/departed account.
+    if status in ("member","creator","administrator","left","kicked") or (
+            status=="restricted" and getattr(member,"can_send_messages",False)):
+        complete("no_active_writing_restriction")
+        return "already_expired"
+    if status!="restricted":
+        raise RuntimeError("Could not verify member restriction status")
+    # Telegram may show a different, newer moderator-imposed restriction.
+    # Preserve it (including an indefinite one), even if it is not in our DB.
+    until=getattr(member,"until_date",None)
+    if isinstance(until,datetime):
+        try:
+            current_until=until.timestamp()
+            recorded_until=datetime.fromisoformat(muted_until.replace("Z","+00:00")).timestamp()
+            if current_until<=0 or current_until>recorded_until+60:
+                complete("different_telegram_restriction_preserved")
+                return "other_mute"
+        except (ValueError,OverflowError,TypeError):pass
+    permissions=None
+    if original_permissions_json:
+        try:permissions=ChatPermissions(**json.loads(original_permissions_json))
+        except Exception:pass
+    if permissions is None:
+        info=await bot.get_chat(chat_id)
+        permissions=getattr(info,"permissions",None)
+    if permissions is None:
+        raise RuntimeError("Could not verify previous or group permissions")
+    if not active():return "stale"
+    if other_mute():
+        complete("other_mute_preserved")
+        return "other_mute"
+    result=await bot.restrict_chat_member(chat_id=chat_id,user_id=user_id,
+        permissions=permissions,use_independent_chat_permissions=True)
+    if result is False:raise RuntimeError("Telegram did not confirm restriction release")
+    if complete("restored"):
+        try:
+            await bot.send_message(chat_id=chat_id,
+                text=f"🔊 <b>إشعار إداري | انتهاء مدة الإيقاف</b>\n\nانتهت مدة إيقاف الكتابة عن العضو <a href=\"tg://user?id={user_id}\">{user_id}</a>، وتمت إعادة صلاحياته السابقة.\n\nنأمل الالتزام بتعليمات المجموعة.",parse_mode='HTML')
+        except Exception as exc:
+            log.info("Unmute announcement failed chat=%s user=%s (%s)",chat_id,user_id,type(exc).__name__)
+    return "restored"
+
+
 async def automatic_unmute_worker(app):
     """Unmute due members after restarts using persisted UTC deadlines."""
+    retry_after={}
     while True:
         try:
-            due = db.execute("SELECT chat_id,user_id,muted_until,original_permissions_json FROM automatic_mutes WHERE status='active' AND muted_until<=? ORDER BY muted_until LIMIT 100",
+            due = db.execute("SELECT chat_id,user_id,muted_until,original_permissions_json FROM automatic_mutes WHERE status='active' AND muted_until<=? ORDER BY muted_until",
                              (datetime.now(timezone.utc).isoformat(timespec='seconds'),)).fetchall()
-            for chat_id, user_id, muted_until, original_permissions_json in due:
+            now_m=time.monotonic()
+            # Avoid repeatedly hammering Telegram when the bot lacks permission.
+            for key,deadline in list(retry_after.items()):
+                if deadline<=now_m:retry_after.pop(key,None)
+            attempted=0
+            for chat_id,user_id,muted_until,original_permissions_json in due:
+                if attempted>=100:break
+                key=(chat_id,user_id,muted_until)
+                if retry_after.get(key,0)>now_m:continue
+                attempted+=1
                 try:
-                    restore_permissions = None
-                    if original_permissions_json:
-                        try:
-                            restore_permissions = ChatPermissions(**json.loads(original_permissions_json))
-                        except Exception:
-                            restore_permissions = None
-                    if restore_permissions is None:
-                        chat_info = await app.bot.get_chat(chat_id)
-                        restore_permissions = getattr(chat_info, "permissions", None)
-                    if restore_permissions is None:
-                        # Never grant broad permissions when the member's original
-                        # permissions were not captured. Chat defaults are the safest
-                        # available fallback; if unavailable, keep the record active
-                        # and retry rather than accidentally escalating privileges.
-                        chat_info = await app.bot.get_chat(chat_id)
-                        restore_permissions = getattr(chat_info, "permissions", None)
-                    if restore_permissions is None:
-                        log.warning(
-                            "Cannot safely restore permissions: no saved member permissions "
-                            "or chat defaults chat=%s user=%s; will retry",
-                            chat_id, user_id
-                        )
-                        continue
-                    await app.bot.restrict_chat_member(chat_id=chat_id, user_id=user_id,
-                        permissions=restore_permissions)
-                    db.execute("UPDATE automatic_mutes SET status='completed',updated_at=? WHERE chat_id=? AND user_id=? AND status='active'",
-                               (now(),chat_id,user_id))
-                    db.commit()
-                    log_action(chat_id,user_id,'automatic_unrestrict_14_days',f'until={muted_until}')
-                    try:
-                        await app.bot.send_message(chat_id=chat_id,
-                            text=f"🔊 <b>إشعار إداري | انتهاء مدة الإيقاف</b>\n\nانتهت مدة إيقاف الكتابة عن العضو <a href=\"tg://user?id={user_id}\">{user_id}</a>، وتمت إعادة صلاحياته السابقة.\n\nنأمل الالتزام بتعليمات المجموعة.", parse_mode='HTML')
-                    except Exception as exc:
-                        log.info("Unmute announcement failed chat=%s user=%s (%s)",chat_id,user_id,type(exc).__name__)
+                    await automatic_unmute_due(app.bot,chat_id,user_id,muted_until,original_permissions_json)
                 except Exception as exc:
-                    log.warning("Automatic unmute failed chat=%s user=%s (%s); will retry",chat_id,user_id,type(exc).__name__)
+                    retry_after[key]=time.monotonic()+300
+                    log.warning("Automatic unmute pending (rights or member state) chat=%s user=%s (%s); will retry in 5 minutes",chat_id,user_id,type(exc).__name__)
             role_due = db.execute("SELECT chat_id,user_id,source,payload_json FROM automatic_role_suspensions WHERE status='active' AND restore_at<=? ORDER BY restore_at LIMIT 100",
                 (datetime.now(timezone.utc).isoformat(timespec='seconds'),)).fetchall()
             for role_chat_id, role_user_id, source, payload_json in role_due:
