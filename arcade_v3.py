@@ -9,6 +9,7 @@ from arcade_banks import BANKS, CHAIR_QUESTIONS, image_bytes as base_image_bytes
 import arcade_extra as extra
 import arcade_group as group
 import arcade_moderation as moderation
+import arcade_million as million
 import arcade_logo_bank as logos
 BANKS["logos"]=logos.build(bank_question)
 for _i,_cat in enumerate(("companies","clubs","cars","symbols","people","fiction")):
@@ -83,6 +84,7 @@ def install(g):
     extra.install(__import__(__name__),g)
     group.install(__import__(__name__),g)
     moderation.install(g)
+    million.install(__import__(__name__),g)
 
 def set_state(cid,uid,enabled=None,blocked=None):
     OLD_SET(cid,uid,enabled=enabled,blocked=blocked)
@@ -91,6 +93,7 @@ def set_state(cid,uid,enabled=None,blocked=None):
         if match:cancel_timer(cid)
         extra.disabled(cid)
         group.drop(cid)
+        million.drop(cid)
 
 def get_progress(cid,uid,kind):
     row=db().execute("SELECT remaining,stage,cycle,correct,token,message_id FROM tg_arcade_v3_progress WHERE chat_id=? AND user_id=? AND kind=?",(cid,uid,kind)).fetchone()
@@ -336,7 +339,7 @@ async def multi_start(update,context,kind):
 
 async def start_round(update,context,kind):
     extra.bind_bot(context.bot)
-    if group.is_group_kind(kind) or kind in MULTI or kind in ("snake","baloot"):
+    if group.is_group_kind(kind) or kind in MULTI or kind in ("snake","baloot","million"):
         if not groupchat(update.effective_chat) or not update.effective_user:
             return await say(update,"الألعاب متاحة داخل القروبات المفعّلة فقط.")
         if not enabled(update.effective_chat.id):
@@ -350,6 +353,7 @@ async def start_round(update,context,kind):
             for old,stamp in list(ENTRY_LAST.items()):
                 if t-stamp>60:ENTRY_LAST.pop(old,None)
         ENTRY_LAST[key]=t
+        if kind=="million":return await million.start(update,context)
         if kind=="snake":return await extra.snake_start(update,context)
         if kind=="baloot":return await extra.baloot_start(update,context)
         if kind=="logos":return await logo_menu(update,context)
@@ -363,7 +367,7 @@ async def command(update,context):
     cmd=msg.text.split()[0].split("@",1)[0].lstrip("/").lower()
     if cmd=="type" and groupchat(update.effective_chat):return await group.text_answer(update,context,typing=True)
     extra.bind_bot(context.bot)
-    if group.is_group_kind(cmd) or cmd in MULTI or cmd in ("snake","baloot"):return await start_round(update,context,cmd)
+    if group.is_group_kind(cmd) or cmd in MULTI or cmd in ("snake","baloot","million"):return await start_round(update,context,cmd)
     return await OLD_CMD(update,context)
 
 async def logo_menu(update,context):
@@ -592,6 +596,8 @@ async def callback(update,context):
     if parts[1]=="g":return await group.callback(update,context,parts)
     if parts[1]=="gcat":return await group.category(update,context,parts)
     if parts[1]=="mod":return await moderation.callback(update,context,parts)
+    if parts[1]=="mil":return await million.callback(update,context,parts)
+    if parts[1]=="milboard":return await million.board(update,context,parts)
     if parts[1]=="m":return await match_callback(update,context,parts)
     if parts[1]=="t":return await extra.titles_callback(update,context,parts)
     if parts[1]=="l":return await logo_callback(update,context,parts)
