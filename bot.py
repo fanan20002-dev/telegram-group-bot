@@ -4140,6 +4140,8 @@ async def get_verified_active_watched_groups(bot, limit=None):
 async def start(update, context):
     remember_delegated_user(update.effective_user)
     if update.effective_chat.type == ChatType.PRIVATE:
+        if context.args and context.args[0] in ("study","gpa","prayer"):
+            return await member_services.student_services.command(update, context, context.args[0])
         # Deep-link from an external group opens the isolated external-owner panel directly.
         if context.args and context.args[0] == "external_panel":
             if is_external_group_owner(update.effective_user.id) or is_external_group_staff(update.effective_user.id):
@@ -4174,7 +4176,8 @@ async def start(update, context):
             "🔹 الإحصائيات والردود الآلية.\n\n"
             "⚙️ للوصول إلى لوحة الإدارة وإدارة الخدمات، استخدم الأمر:\n\n"
             "/panel\n\n"
-            "✨ حــمــايــة مــوثــوقــة، وإدارة مــنــظــمــة، وتــحــكــم أكــثــر كــفــاءة."
+            "✨ حــمــايــة مــوثــوقــة، وإدارة مــنــظــمــة، وتــحــكــم أكــثــر كــفــاءة.",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🎓 حاسبة المعدل",callback_data="svc:student:gpa"),InlineKeyboardButton("📋 جدول المتابعة",callback_data="svc:student:study")],[InlineKeyboardButton("🕋 مواقيت الصلاة",callback_data="svc:p:menu")]])
         )
     else:
         register_group(update.effective_chat, update.effective_user)
@@ -4212,7 +4215,8 @@ async def help_cmd(update, context):
         "🎮 /games — مركز الألعاب والتحديات داخل القروبات المفعّلة.\n"
         "🏆 /top — المتصدرون | /mypoints — نقاطي (داخل القروب).\n"
         "🕰️ /time أو /date — الوقت والتاريخ | /calendar — التقويم المزدوج.\n"
-        "☀️ /morning — أذكار الصباح | /evening — أذكار المساء. أو اكتب «الوقت»، «التاريخ»، «التقويم»."
+        "☀️ /morning — أذكار الصباح | /evening — أذكار المساء. أو اكتب «الوقت»، «التاريخ»، «التقويم».\n"
+        "🕋 /prayer — مواقيت الصلاة السعودية | 🎓 /gpa — حاسبة المعدل | 📋 /study — جدول المتابعة الشخصي بالخاص."
     )
     if is_owner(uid):
         text += (
@@ -21160,6 +21164,12 @@ arcade_v3.install(globals())
 import member_services
 member_services.install(globals())
 
+async def student_private_input(update, context):
+    # Consume personal inputs before owner workflows or general filters.
+    if await member_services.student_services.handle_private_text(update, context):
+        raise ApplicationHandlerStop
+
+
 def main():
     if not TOKEN:
         raise RuntimeError("BOT_TOKEN غير موجود في Environment Variables.")
@@ -21191,6 +21201,8 @@ def main():
         command_handlers[name] = member_services.command
     for name, fn in command_handlers.items():
         app.add_handler(CommandHandler(name, fn))
+    app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.UpdateType.MESSAGE & ~filters.COMMAND, student_private_input), group=-20)
+    app.add_handler(CommandHandler("cancel", student_private_input, filters=filters.ChatType.PRIVATE), group=-20)
     app.add_handler(CommandHandler("cancel", cancel_owner_autoreply), group=-2)
     app.add_handler(MessageHandler(filters.ChatType.GROUPS & ~filters.COMMAND, enforce_chat_text_lock), group=-10)
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, lock_all_groups_text), group=-6)
