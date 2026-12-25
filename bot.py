@@ -702,7 +702,7 @@ db.execute("""CREATE TABLE IF NOT EXISTS pending_verifications(
 db.commit()
 
 
-# Interactive games are removed from this bot.
+# Optional games are installed below and disabled by default.
 
 # Performance indexes: additive and safe for existing SQLite databases.
 # These indexes reduce repeated scans on the message, membership, campaign and moderation paths.
@@ -2239,6 +2239,7 @@ async def register_internal_global_kick(context, chat_id, user_id, display_name,
     return succeeded, failed
 
 STAFF_CAPABILITY_LABELS = {
+    "games": "🎮 إدارة الألعاب",
     "tag": "📣 التاق الجماعي",
     "publish": "📢 النشر والإعلانات",
     "protection": "🛡️ أوامر الحماية",
@@ -2788,6 +2789,7 @@ def campaign_targets_markup(available, selected):
 
 
 EXTERNAL_OWNER_CAPS = {
+    "games": "🎮 إدارة الألعاب",
     "publish": "📣 النشر والإعلانات", "mass_ban": "🚫 الحظر الجماعي",
     "banned": "⛔ المحظورون", "rejected": "❌ المرفوضون",
     "reentry": "↩️ طلبات العودة", "members": "👥 إدارة الأعضاء",
@@ -2844,6 +2846,7 @@ def external_owner_panel_markup(uid):
     if has_publish:
         rows.append([InlineKeyboardButton("📢 النشر والإعلانات", callback_data="xowner_campaigns")])
     if groups:
+        rows.append([InlineKeyboardButton("🎮 الألعاب والترفيه", callback_data="ga:list:0")])
         rows.append([InlineKeyboardButton("👑 إدارة نائب القروب ومنح/سحب الصلاحيات", callback_data="xowner_staff_groups")])
         rows.append([InlineKeyboardButton("👮 إدارة المشرفين والمدراء", callback_data="xowner_staff_groups")])
         rows.append([InlineKeyboardButton("📊 متابعة قروباتي وتقاريرها", callback_data="xowner_home")])
@@ -2890,6 +2893,8 @@ def external_owner_group_markup(uid, chat_id):
     if owner_view or external_owner_can(uid,chat_id,"logs"):
         insight_rows.append(InlineKeyboardButton("📋 سجل العمليات",callback_data=f"xowner_logs:{chat_id}"))
     if insight_rows: rows.append(insight_rows)
+    if game_can_manage(uid,chat_id):
+        rows.append([InlineKeyboardButton("🎮 إعدادات الألعاب",callback_data=f"ga:group:{chat_id}")])
     if owner_view:
         rows.append([InlineKeyboardButton("👑 معلومات المالك والنائب",callback_data=f"xowner_role_owner:{chat_id}")])
         rows.append([InlineKeyboardButton("👑 إدارة نائب القروب ومنح/سحب الصلاحيات",callback_data=f"xowner_staff:{chat_id}")])
@@ -3107,6 +3112,8 @@ def panel_markup(uid):
             _rows.append([InlineKeyboardButton("⚡ أوامر الحماية الجماعية لقروباتي",callback_data="bulk_security")])
         if any(external_owner_can(uid,int(cid),"publish") for cid,_ in _staff_groups):
             _rows.append([InlineKeyboardButton("📣 النشر والإعلانات",callback_data="xowner_campaigns")])
+        if game_admin_groups(uid):
+            _rows.append([InlineKeyboardButton("🎮 الألعاب والترفيه",callback_data="ga:list:0")])
         _rows.append([InlineKeyboardButton("❌ إغلاق اللوحة",callback_data="home")])
         return InlineKeyboardMarkup(_rows)
     # لوحة نائب المالك تحافظ على نفس أقسام وترتيب لوحة المالك، مع إظهار ما منحه المالك فقط.
@@ -3150,9 +3157,11 @@ def panel_markup(uid):
             deputy_rows.append([InlineKeyboardButton("🔔 التنبيهات", callback_data="alerts")])
 
         # الخدمات والتفاعل
-        service_caps = ("executive", "settings", "welcome", "media_links", "publish", "tag", "inquiries", "archive")
+        service_caps = ("executive", "settings", "welcome", "media_links", "publish", "tag", "inquiries", "archive", "games")
         if any(deputy_allowed(cap) for cap in service_caps):
             deputy_rows.append([InlineKeyboardButton("━━ 🧠 الخدمات والتفاعل ━━", callback_data="noop")])
+        if game_admin_groups(uid):
+            deputy_rows.append([InlineKeyboardButton("🎮 الألعاب والترفيه", callback_data="ga:list:0")])
         if deputy_allowed("settings"):
             deputy_rows.append([InlineKeyboardButton("💬 الردود الآلية وإعدادات القروبات", callback_data="settings")])
         if deputy_allowed("welcome"):
@@ -3207,6 +3216,8 @@ def panel_markup(uid):
         if (can_use_capability(uid, "reentry") or capability_group_ids(uid, "reentry")
                 or can_use_capability(uid, "join_approval") or capability_group_ids(uid, "join_approval")):
             delegated_rows.append([InlineKeyboardButton("🚫 المحظورون والمرفوضون وطلبات الانضمام", callback_data="restricted_members")])
+        if game_admin_groups(uid):
+            delegated_rows.append([InlineKeyboardButton("🎮 الألعاب والترفيه",callback_data="ga:list:0")])
         return InlineKeyboardMarkup(delegated_rows)
     if not is_owner(uid) and not is_delegated_owner(uid) and (is_general_manager(uid) or is_protection_manager(uid)):
         rows = [
@@ -3231,6 +3242,8 @@ def panel_markup(uid):
             rows.append([InlineKeyboardButton("🚫 المحظورون والمرفوضون وطلبات الانضمام", callback_data="restricted_members")])
         if is_general_manager(uid) or is_protection_manager(uid) or can_use_capability(uid, "protection"):
             rows.append([InlineKeyboardButton("⚠️ الإنذارات التفاعلية", callback_data="warnings_center")])
+        if game_admin_groups(uid):
+            rows.append([InlineKeyboardButton("🎮 الألعاب والترفيه",callback_data="ga:list:0")])
         rows.append([InlineKeyboardButton("❌ إغلاق اللوحة", callback_data="home")])
         return InlineKeyboardMarkup(rows)
     if not is_owner(uid) and not is_delegated_owner(uid) and not is_general_manager(uid) and not is_protection_manager(uid):
@@ -3250,6 +3263,8 @@ def panel_markup(uid):
             rows.append([InlineKeyboardButton("🚫 المحظورون والمرفوضون وطلبات الانضمام", callback_data="restricted_members")])
         if can_use_capability(uid, "protection"):
             rows.append([InlineKeyboardButton("⚠️ الإنذارات التفاعلية", callback_data="warnings_center")])
+        if game_admin_groups(uid):
+            rows.append([InlineKeyboardButton("🎮 الألعاب والترفيه",callback_data="ga:list:0")])
         rows.append([InlineKeyboardButton("❌ إغلاق اللوحة", callback_data="home")])
         return InlineKeyboardMarkup(rows)
     # لوحة المالك منظمة إلى أقسام واضحة مع الإبقاء على جميع وجهات الأزرار الحالية.
@@ -3279,6 +3294,7 @@ def panel_markup(uid):
          InlineKeyboardButton("💬 الردود الآلية", callback_data="owner_autoreplies")],
         [InlineKeyboardButton("👋 الترحيب الذكي", callback_data="welcome"),
          InlineKeyboardButton("🎬 مركز الوسائط", callback_data="media_admin")],
+        [InlineKeyboardButton("🎮 الألعاب والترفيه", callback_data="ga:list:0")],
         [InlineKeyboardButton("📣 الإعلانات والنشر", callback_data="campaign_center"),
          InlineKeyboardButton("📡 إدارة القنوات", callback_data="channels_manage")],
         [InlineKeyboardButton("📣 استدعاء التاق", callback_data="owner_tag_groups"),
@@ -4137,7 +4153,9 @@ async def help_cmd(update, context):
         "📊 الإحصائيات والسجلات من لوحة التحكم\n\n"
         "أوامر الأعضاء: /id و /idgroup و /settings.\n"
         "أوامر الإدارة العربية (للمصرح لهم): منع الروابط، السماح بالروابط، منع الصور، السماح بالصور، منع الفيديو، السماح بالفيديو، منع الملفات، السماح بالملفات، منع الملصقات، السماح بالملصقات، منع التكرار، السماح بالتكرار.\n"
-        "تُعرض الأوامر العامة بحسب إعدادات المجموعة."
+        "تُعرض الأوامر العامة بحسب إعدادات المجموعة.\n"
+        "🎮 /games — مركز الألعاب والتحديات داخل القروبات المفعّلة.\n"
+        "🏆 /top — المتصدرون | /mypoints — نقاطي (داخل القروب)."
     )
     if is_owner(uid):
         text += (
@@ -4193,6 +4211,8 @@ def group_owner_panel_markup(chat_id, uid=None):
         rows.append([InlineKeyboardButton("🚫 الحظر الجماعي لهذا القروب", callback_data=f"external_massban_start:{chat_id}")])
         rows.append([InlineKeyboardButton("⛔ المحظورون", callback_data=f"restricted_group_tab:{chat_id}:banned"), InlineKeyboardButton("❌ المرفوضون", callback_data=f"restricted_group_tab:{chat_id}:rejected")])
         rows.append([InlineKeyboardButton("↩️ طلبات العودة", callback_data=f"restricted_group_tab:{chat_id}:returns")])
+    if uid is not None and game_can_manage(uid,chat_id):
+        rows.append([InlineKeyboardButton("🎮 إعدادات الألعاب",callback_data=f"ga:group:{chat_id}")])
     rows.append([InlineKeyboardButton("🆘 الدعم الفني", callback_data=f"group_panel_support:{chat_id}")])
     rows.append([InlineKeyboardButton("⚠️ قائمة المخالفين", callback_data=f"group_panel_violators:{chat_id}")])
     rows.append([InlineKeyboardButton("🔄 تحديث اللوحة", callback_data=f"group_panel_home:{chat_id}")])
@@ -4495,7 +4515,7 @@ async def grantcap(update, context):
     db.commit()
     log_action(scope, uid, "staff_capability_granted", f"target={target}; capability={capability}; scope={scope}")
     labels = {"publish":"النشر والإعلانات", "tag":"استدعاء التاق", "protection":"أوامر الحماية", "stats":"الإحصائيات", "join_approval":"إدارة الموافقة على الدخول", "external_groups":"إدارة القروبات الخارجية"}
-    await update.effective_message.reply_text(f"✅ مُنحت صلاحية {labels[capability]} للعضو {target}.\n📍 النطاق: {scope_label}\nيمكن سحبها بالأمر /revokecap.")
+    await update.effective_message.reply_text(f"✅ مُنحت صلاحية {labels.get(capability, STAFF_CAPABILITY_LABELS[capability])} للعضو {target}.\n📍 النطاق: {scope_label}\nيمكن سحبها بالأمر /revokecap.")
 
 
 async def revokecap(update, context):
@@ -4517,7 +4537,7 @@ async def revokecap(update, context):
         await update.effective_message.reply_text("صلاحية إشعارات العضوية والطرد والحظر لجميع القروبات مخصصة لنائب مالك البوت فقط."); return
     if capability == "external_monitor" and not is_deputy_owner(target):
         await update.effective_message.reply_text("صلاحية الاطلاع على مركز مراقبة القروبات الخارجية مخصصة لنائب المالك فقط."); return
-    if is_delegated_owner(target) and capability not in {"message_lock", "membership_notifications"}:
+    if is_delegated_owner(target) and capability not in {"message_lock", "membership_notifications", "games"}:
         await update.effective_message.reply_text("هذه الصلاحية غير متاحة للمالك المفوّض."); return
     raw_scope = context.args[2].lower()
     if capability == "external_groups" and raw_scope != "all":
@@ -17027,11 +17047,13 @@ async def _callback_impl(update, context):
             await safe_callback_answer(q, "توزيع الصلاحيات يتطلب صلاحية إدارة الطاقم.", show_alert=True); return
         try: _, target_raw, cap = data.split(":", 2); target_uid = int(target_raw)
         except ValueError: await safe_callback_answer(q, "بيانات غير صحيحة.", show_alert=True); return
+        if cap == "games" and not is_owner(uid):
+            await safe_callback_answer(q, "إدارة صلاحيات الألعاب للمالك الأساسي فقط.", show_alert=True); return
         if target_uid == OWNER_ID or cap not in STAFF_CAPABILITY_LABELS:
             await safe_callback_answer(q, "حساب أو صلاحية غير مسموحة.", show_alert=True); return
         # Delegated owners may receive only explicitly approved delegated capabilities.
         # The membership-notification grant is intentionally separate from publishing.
-        if is_delegated_owner(target_uid) and cap not in {"message_lock", "membership_notifications", "manage_staff"}:
+        if is_delegated_owner(target_uid) and cap not in {"message_lock", "membership_notifications", "manage_staff", "games"}:
             await safe_callback_answer(q, "هذه الصلاحية غير متاحة للمالك المفوّض.", show_alert=True); return
         # The external monitoring center is a read-only privilege for deputy owners only.
         if cap == "external_monitor" and not is_deputy_owner(target_uid):
@@ -17099,6 +17121,8 @@ async def _callback_impl(update, context):
             await safe_callback_answer(q, "توزيع صلاحيات القروب يتطلب صلاحية إدارة الطاقم.", show_alert=True); return
         try: _, target_raw, chat_raw, cap = data.split(":", 3); target_uid = int(target_raw); chat_id = int(chat_raw)
         except ValueError: await safe_callback_answer(q, "بيانات غير صحيحة.", show_alert=True); return
+        if cap == "games" and not is_owner(uid):
+            await safe_callback_answer(q, "إدارة صلاحيات الألعاب للمالك الأساسي فقط.", show_alert=True); return
         if (target_uid == OWNER_ID or is_delegated_owner(target_uid) or is_deputy_owner(target_uid)
                 or cap not in STAFF_CAPABILITY_LABELS
                 or not db.execute("SELECT 1 FROM watched_groups WHERE chat_id=?", (chat_id,)).fetchone()):
@@ -19177,6 +19201,8 @@ async def _callback_impl(update, context):
             await safe_callback_answer(q, "منح وسحب صلاحيات المفوضين غير متاح لك.", show_alert=True); return
         try: _, target_raw, cap = data.split(":", 2); target_uid=int(target_raw)
         except ValueError: await safe_callback_answer(q, "بيانات غير صحيحة.", show_alert=True); return
+        if cap == "games" and not is_owner(uid):
+            await safe_callback_answer(q, "إدارة صلاحيات الألعاب للمالك الأساسي فقط.", show_alert=True); return
         if not is_delegated_owner(target_uid) or is_owner(target_uid) or cap not in STAFF_CAPABILITY_LABELS:
             await safe_callback_answer(q, "المستخدم أو الصلاحية غير صحيحة.", show_alert=True); return
         if not is_owner(uid) and target_uid == uid:
@@ -19797,6 +19823,10 @@ async def callback(update, context):
     q = update.callback_query
     callback_data = (q.data or "") if q else ""
     try:
+        if callback_data.startswith("ga:"):
+            return await game_admin_callback(update,context)
+        if callback_data.startswith("gm:"):
+            return await game_play_callback(update,context)
         return await _callback_impl(update, context)
     finally:
         elapsed_ms = (time.perf_counter() - started) * 1000
@@ -20477,6 +20507,519 @@ async def owner_activity_audit_worker(app):
             log.exception("خطأ في مراقبة النشاط الإداري")
             await asyncio.sleep(10)
 
+# --- Optional, isolated games center (approved 2026-12-25) --------------------
+# No publishing jobs are started. Events are separate from moderation/reputation.
+GAME_LABELS = {
+    "quiz": "🧠 أسئلة ثقافية", "riddle": "🧩 ألغاز", "math": "🔢 تحدي الحساب",
+    "guess": "🎯 تخمين الرقم", "speed": "⚡ سرعة الكتابة",
+    "xo": "❌ إكس أو", "dice": "🎲 النرد", "football": "⚽ كرة القدم",
+    "basketball": "🏀 كرة السلة", "challenge": "🏅 تحدي اليوم",
+}
+GAME_QUESTIONS = {
+    "quiz": [
+        ("ما عاصمة المملكة العربية السعودية؟", "الرياض", ["جدة", "مكة", "الدمام"]),
+        ("كم عدد أيام الأسبوع؟", "7", ["5", "6", "8"]),
+        ("أي كوكب يُعرف بالكوكب الأحمر؟", "المريخ", ["عطارد", "زحل", "الأرض"]),
+        ("ما أكبر محيط في العالم؟", "الهادئ", ["الأطلسي", "الهندي", "المتجمد الشمالي"]),
+        ("كم ضلعًا للمثلث؟", "3", ["4", "5", "6"]),
+        ("ما اللغة الرسمية في البرازيل؟", "البرتغالية", ["الإسبانية", "الفرنسية", "الإنجليزية"]),
+        ("ما الحيوان الذي يُعرف بسفينة الصحراء؟", "الجمل", ["الفيل", "الحصان", "الغزال"]),
+        ("ما عاصمة سلطنة عمان؟", "مسقط", ["الدوحة", "المنامة", "أبوظبي"]),
+        ("كم دقيقة في الساعة؟", "60", ["30", "45", "100"]),
+        ("ما اسم أقرب نجم إلى الأرض؟", "الشمس", ["سهيل", "الشعرى", "النجم القطبي"]),
+        ("أي عضو يضخ الدم؟", "القلب", ["الرئة", "الكبد", "المعدة"]),
+        ("ما وحدة قياس درجة الحرارة الشائعة؟", "الدرجة المئوية", ["المتر", "اللتر", "الكيلوغرام"]),
+        ("كم شهرًا في السنة الميلادية؟", "12", ["10", "11", "13"]),
+        ("ما الغاز الذي تحتاجه معظم الكائنات للتنفس؟", "الأكسجين", ["الهيليوم", "الهيدروجين", "النيون"]),
+        ("ما اسم البحر غرب السعودية؟", "البحر الأحمر", ["الخليج العربي", "بحر قزوين", "البحر الأسود"]),
+    ],
+    "riddle": [
+        ("شيء له أسنان ولا يعض، ما هو؟", "المشط", ["القلم", "الباب", "المصباح"]),
+        ("شيء يكتب ولا يقرأ، ما هو؟", "القلم", ["الكتاب", "المرآة", "الساعة"]),
+        ("كلما أخذت منه كبر، ما هو؟", "الحفرة", ["الصندوق", "الكيس", "الحبل"]),
+        ("له عقارب ولا يلدغ، ما هو؟", "الساعة", ["البوصلة", "المفتاح", "الكوب"]),
+        ("بيت بلا أبواب ولا نوافذ، ما هو؟", "البيضة", ["السيارة", "الخيمة", "المكتب"]),
+        ("ما الذي نراه في الليل ولا نستطيع لمسه؟", "النجوم", ["الطاولة", "الورق", "الحجر"]),
+        ("شيء يكسر دون أن تلمسه؟", "الوعد", ["الزجاج", "الكرسي", "الهاتف"]),
+        ("ما الذي يجري ولا يمشي؟", "النهر", ["القطار", "الدراجة", "الحصان"]),
+    ],
+}
+GAME_SESSIONS = {}
+GAME_MENU_LAST = {}
+GAME_NATIVE_LAST = {}
+GAME_XO_LINES = ((0,1,2),(3,4,5),(6,7,8),(0,3,6),(1,4,7),(2,5,8),(0,4,8),(2,4,6))
+
+db.executescript("""
+CREATE TABLE IF NOT EXISTS game_group_settings(
+    chat_id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0,
+    owner_blocked INTEGER NOT NULL DEFAULT 0, updated_by INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS game_score_events(
+    chat_id INTEGER NOT NULL, event_id TEXT NOT NULL, user_id INTEGER NOT NULL,
+    display_name TEXT NOT NULL, game TEXT NOT NULL, points INTEGER NOT NULL,
+    won INTEGER NOT NULL, play_date TEXT NOT NULL,
+    PRIMARY KEY(chat_id,event_id,user_id)
+);
+CREATE INDEX IF NOT EXISTS game_score_group_date ON game_score_events(chat_id,play_date,user_id);
+CREATE TABLE IF NOT EXISTS game_daily_results(
+    chat_id INTEGER NOT NULL, play_date TEXT NOT NULL,
+    PRIMARY KEY(chat_id,play_date)
+);
+""")
+db.commit()
+
+
+def game_group_row(cid):
+    return db.execute("SELECT is_external,added_by,COALESCE(NULLIF(title,''),CAST(chat_id AS TEXT)) FROM external_group_control WHERE chat_id=? AND enabled=1 AND is_member=1", (int(cid),)).fetchone()
+
+
+def game_group_state(cid):
+    row = db.execute("SELECT enabled,owner_blocked FROM game_group_settings WHERE chat_id=?", (int(cid),)).fetchone()
+    return (bool(row[0]), bool(row[1])) if row else (False, False)
+
+
+def game_can_manage(uid, cid):
+    row = game_group_row(cid)
+    if not row or not uid:
+        return False
+    if is_owner(uid):
+        return True
+    if row[0]:
+        # Central deputy/staff credentials must never access a local external workspace.
+        return not (is_deputy_owner(uid) or is_delegated_owner(uid)) and external_owner_can(uid, cid, "games")
+    # External-only users must not cross into internal workspaces.
+    if is_external_group_owner(uid) or is_external_group_staff(uid):
+        return False
+    # Only a grant actually issued by the primary owner can authorize internal game administration.
+    if not can_use_capability(uid, "games", cid):
+        return False
+    return bool(db.execute("SELECT 1 FROM staff_capabilities WHERE user_id=? AND capability='games' AND chat_id IN (0,?) AND granted_by=? LIMIT 1", (uid,cid,OWNER_ID)).fetchone())
+
+
+async def game_can_manage_live(bot, uid, cid):
+    if not game_can_manage(uid, cid):
+        return False
+    row = game_group_row(cid)
+    if not row:
+        return False
+    if is_owner(uid) or not row[0]:
+        return True
+    # A freshly registered external row may temporarily point to its inviter.
+    # Verify the recorded owner is the actual Telegram creator before settings change.
+    try:
+        creator = await bot.get_chat_member(chat_id=cid, user_id=int(row[1]))
+        if creator.status != "creator": return False
+        if uid!=int(row[1]):
+            staff=await bot.get_chat_member(chat_id=cid,user_id=uid)
+            if staff.status not in ("creator","administrator","member") and not (staff.status=="restricted" and staff.is_member):
+                return False
+        return game_can_manage(uid,cid)
+    except Exception:
+        return False
+
+
+def game_admin_groups(uid):
+    return [(int(cid),title, bool(external)) for cid,title,external in db.execute(
+        "SELECT chat_id,COALESCE(NULLIF(title,''),CAST(chat_id AS TEXT)),is_external FROM external_group_control WHERE enabled=1 AND is_member=1 ORDER BY is_external,title,chat_id"
+    ).fetchall() if game_can_manage(uid,cid)]
+
+
+def game_enabled(cid):
+    enabled, blocked = game_group_state(cid)
+    return bool(game_group_row(cid) and enabled and not blocked and not chat_text_lock_enabled(cid))
+
+
+def game_set_state(cid, uid, enabled=None, blocked=None):
+    old_enabled, old_blocked = game_group_state(cid)
+    enabled = old_enabled if enabled is None else bool(enabled)
+    blocked = old_blocked if blocked is None else bool(blocked)
+    db.execute("""INSERT INTO game_group_settings(chat_id,enabled,owner_blocked,updated_by,updated_at)
+        VALUES(?,?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET enabled=excluded.enabled,
+        owner_blocked=excluded.owner_blocked,updated_by=excluded.updated_by,updated_at=excluded.updated_at""",
+        (cid,int(enabled),int(blocked),uid,now()))
+    db.commit()
+    if not enabled or blocked:
+        GAME_SESSIONS.pop(cid,None)
+    log_action(cid,uid,"games_settings",f"enabled={int(enabled)};blocked={int(blocked)}")
+
+
+def game_name(user):
+    return " ".join(str(getattr(user,"full_name","") or "عضو").split())[:60]
+
+
+def game_day():
+    return datetime.now(ZoneInfo("Asia/Riyadh")).date()
+
+
+def game_record(cid, event_id, uid, name, game, points, won=False):
+    # Unique event per player prevents double awards from repeated button presses.
+    db.execute("INSERT OR IGNORE INTO game_score_events(chat_id,event_id,user_id,display_name,game,points,won,play_date) VALUES(?,?,?,?,?,?,?,?)",
+               (cid,event_id,uid,name,game,int(points),int(won),game_day().isoformat()))
+    db.commit()
+
+
+def game_scores(cid, period="all", uid=None):
+    date = game_day()
+    start = (date-timedelta(days=date.weekday())).isoformat() if period=="week" else date.replace(day=1).isoformat() if period=="month" else "0001-01-01"
+    where = "chat_id=? AND play_date>=?"
+    params = [cid,start]
+    if uid is not None:
+        where += " AND user_id=?"; params.append(uid)
+    return db.execute(f"""SELECT user_id,SUM(points),COUNT(*),SUM(won),
+        (SELECT display_name FROM game_score_events recent WHERE recent.chat_id=e.chat_id AND recent.user_id=e.user_id ORDER BY recent.rowid DESC LIMIT 1)
+        FROM game_score_events e WHERE {where} GROUP BY user_id
+        ORDER BY SUM(points) DESC,SUM(won) DESC,user_id LIMIT 10""",params).fetchall()
+
+
+def game_score_text(cid, period="all", uid=None):
+    rows = game_scores(cid,period,uid)
+    title = {"all":"الإجمالي","week":"هذا الأسبوع","month":"هذا الشهر"}[period]
+    if uid is not None:
+        pts,plays,wins = (rows[0][1],rows[0][2],rows[0][3]) if rows else (0,0,0)
+        return f"⭐ نقاطي — {title}\nالنقاط: {pts}\nالمشاركات المسجلة: {plays}\nمرات الفوز: {wins}"
+    lines = [f"🏆 متصدرو الألعاب — {title}",""]
+    lines.extend(f"{i}. {row[4]} — {row[1]} نقطة | {row[3]} فوز" for i,row in enumerate(rows,1))
+    return "\n".join(lines) if rows else lines[0]+"\nلا توجد نتائج بعد."
+
+
+def game_button(text, data):
+    return InlineKeyboardButton(text,callback_data=data)
+
+
+def game_menu():
+    keys = list(GAME_LABELS)
+    rows = [[game_button(GAME_LABELS[k],f"gm:play:{k}") for k in keys[i:i+2]] for i in range(0,len(keys),2)]
+    rows += [[game_button("🏆 المتصدرون","gm:top:all"),game_button("⭐ نقاطي","gm:me:all")],
+             [game_button("📅 أسبوعي","gm:top:week"),game_button("🗓️ شهري","gm:top:month")],
+             [game_button("⚙️ إعدادات الألعاب","gm:settings")]]
+    return InlineKeyboardMarkup(rows)
+
+
+def game_admin_markup(uid, page=0):
+    groups = game_admin_groups(uid)
+    page = max(0,min(page,max(0,(len(groups)-1)//12)))
+    buttons=[]
+    for cid,title,external in groups[page*12:(page+1)*12]:
+        enabled,blocked = game_group_state(cid)
+        status = "🚫" if blocked else "✅" if enabled else "⬜"
+        buttons.append([game_button(f"{status} {'🌐' if external else '🏠'} {str(title)[:38]}",f"ga:group:{cid}")])
+    nav=[]
+    if page>0: nav.append(game_button("◀️ السابق",f"ga:list:{page-1}"))
+    if (page+1)*12<len(groups): nav.append(game_button("التالي ▶️",f"ga:list:{page+1}"))
+    if nav: buttons.append(nav)
+    buttons.append([game_button("⬅️ اللوحة","home")])
+    return InlineKeyboardMarkup(buttons)
+
+
+def game_admin_card(cid, uid, private=True):
+    row = game_group_row(cid)
+    enabled,blocked = game_group_state(cid)
+    text = f"🎮 إعدادات الألعاب\nالقروب: {row[2]}\n\nالحالة: {'محظورة مركزيًا' if blocked else 'مفعّلة' if enabled else 'متوقفة'}\nلا تُرسل ألعابًا تلقائيًا. النقاط افتراضية ومستقلة لهذا القروب."
+    rows=[]
+    if not blocked or is_owner(uid):
+        rows.append([game_button("🔴 إيقاف الألعاب" if enabled else "🟢 تشغيل الألعاب",f"ga:set:{cid}:{int(not enabled)}")])
+    if is_owner(uid):
+        rows.append([game_button("رفع الحظر المركزي" if blocked else "حظر الألعاب مركزيًا",f"ga:block:{cid}:{int(not blocked)}")])
+    rows.append([game_button("🏆 النتائج الإجمالية",f"ga:top:{cid}:all"),game_button("📅 أسبوعي",f"ga:top:{cid}:week"),game_button("🗓️ شهري",f"ga:top:{cid}:month")])
+    rows.append([game_button("⬅️ رجوع","ga:list:0" if private else "gm:menu")])
+    return text,InlineKeyboardMarkup(rows)
+
+
+def game_prune():
+    now_m = time.monotonic()
+    for cid,s in list(GAME_SESSIONS.items()):
+        if s["expires"]<=now_m:
+            GAME_SESSIONS.pop(cid,None)
+    for cache in (GAME_MENU_LAST,GAME_NATIVE_LAST):
+        if len(cache)>4000:
+            for k,v in list(cache.items()):
+                if now_m-v>120: cache.pop(k,None)
+
+
+async def game_valid_player(bot, chat, user):
+    if not chat or chat.type not in (ChatType.GROUP,ChatType.SUPERGROUP) or not user or user.is_bot:
+        return False
+    if not game_enabled(chat.id):
+        return False
+    try:
+        member = await bot.get_chat_member(chat_id=chat.id,user_id=user.id)
+        if member.status in ("creator","administrator","member"):
+            return game_enabled(chat.id)
+        if member.status=="restricted":
+            return bool(member.is_member and member.can_send_messages and game_enabled(chat.id))
+    except Exception:
+        pass
+    return False
+
+
+def game_build_question(kind):
+    if kind in GAME_QUESTIONS:
+        prompt,answer,wrong = random.choice(GAME_QUESTIONS[kind])
+    elif kind in ("math","challenge"):
+        a,b=random.randint(3,18),random.randint(2,12)
+        op=random.choice(("+","×","−"))
+        n=a+b if op=="+" else a*b if op=="×" else a-b
+        prompt=f"كم يساوي {a} {op} {b}؟"
+        answer=str(n); wrong=[str(n+x) for x in random.sample([-5,-3,-2,-1,1,2,3,5],3)]
+    elif kind=="guess":
+        answer=str(random.randint(1,5)); wrong=[str(i) for i in range(1,6) if str(i)!=answer]
+        prompt="اختر الرقم السري من 1 إلى 5. لكل عضو محاولة واحدة."
+    else:
+        answer=random.choice(["نجمة","قمر","نخلة","وردة","سحابة","بحر"])
+        wrong=random.sample([w for w in ["نجمة","قمر","نخلة","وردة","سحابة","بحر"] if w!=answer],3)
+        prompt=f"اضغط على كلمة «{answer}» بأسرع وقت!"
+    options=[answer,*wrong]; random.shuffle(options)
+    return prompt,options,options.index(answer)
+
+
+def game_round_markup(s):
+    nonce=s["id"]
+    if s["kind"]=="speed":
+        rows=[]
+    elif s["kind"]!="xo":
+        rows=[[game_button(v,f"gm:answer:{nonce}:{i}")] for i,v in enumerate(s["options"])]
+    elif not s.get("opponent"):
+        rows=[[game_button("🤝 انضم للمواجهة",f"gm:join:{nonce}")]]
+    else:
+        rows=[[game_button(s["board"][i] or "▫️",f"gm:move:{nonce}:{i}") for i in range(k,k+3)] for k in (0,3,6)]
+    rows.append([game_button("❌ إلغاء الجولة",f"gm:cancel:{nonce}")])
+    return InlineKeyboardMarkup(rows)
+
+
+def game_xo_text(s):
+    if not s.get("opponent"):
+        return f"❌ إكس أو\n{ s['starter_name'] } ينتظر منافسًا. اضغط انضم للمواجهة."
+    return f"❌ إكس أو\n❌ {s['starter_name']}\n⭕ {s['opponent_name']}\n\nالدور الآن: {'❌ '+s['starter_name'] if s['turn']==s['starter'] else '⭕ '+s['opponent_name']}"
+
+
+async def game_start_round(update,context,kind):
+    chat,user = update.effective_chat,update.effective_user
+    q=update.callback_query
+    msg=update.effective_message
+    game_prune()
+    if not await game_valid_player(context.bot,chat,user):
+        if q: await q.answer("الألعاب غير مفعّلة، أو القروب مقفل، أو لا يمكنك المشاركة.",show_alert=True)
+        elif msg: await msg.reply_text("الألعاب غير مفعّلة أو غير متاحة حاليًا. اطلب من الإدارة تفعيلها من لوحة الألعاب.")
+        return
+    cid=chat.id
+    if cid in GAME_SESSIONS:
+        if q: await q.answer("توجد جولة جارية بالفعل في هذا القروب.",show_alert=True)
+        else: await msg.reply_text("🎮 توجد جولة جارية. انتظر نهايتها أو انتهاء مهلة الجولة.")
+        return
+    if time.monotonic()-GAME_NATIVE_LAST.get(cid,-1e9)<8:
+        if q: await q.answer("انتظر قليلًا قبل بدء جولة أخرى.")
+        return
+    if kind=="challenge" and db.execute("SELECT 1 FROM game_daily_results WHERE chat_id=? AND play_date=?",(cid,game_day().isoformat())).fetchone():
+        if q: await q.answer("تم إكمال تحدي اليوم في هذا القروب.",show_alert=True)
+        else: await msg.reply_text("🏅 تم إكمال تحدي اليوم. انتظر الغد بتوقيت الرياض.")
+        return
+    if kind in ("dice","football","basketball"):
+        GAME_NATIVE_LAST[cid]=time.monotonic()
+        if q: await q.answer()
+        emoji={"dice":"🎲","football":"⚽","basketball":"🏀"}[kind]
+        sent=await context.bot.send_dice(chat_id=cid,emoji=emoji)
+        value=sent.dice.value
+        won=value>={"dice":5,"football":3,"basketball":4}[kind]
+        points=3 if won else 1
+        # No bets or prizes; points have no monetary value.
+        if game_enabled(cid):
+            game_record(cid,f"dice:{sent.message_id}",user.id,game_name(user),kind,points,won)
+            await context.bot.send_message(chat_id=cid,text=f"{GAME_LABELS[kind]}\n{game_name(user)} — {points} نقطة افتراضية {'🎉' if won else ''}")
+        return
+    nonce=uuid.uuid4().hex[:16]
+    s={"id":nonce,"kind":kind,"starter":user.id,"starter_name":game_name(user),"expires":time.monotonic()+(180 if kind=="xo" else 60),"message_id":None,"attempts":set()}
+    if kind=="xo":
+        s.update(board=[""]*9,opponent=None,turn=user.id)
+        prompt=game_xo_text(s)
+    elif kind=="speed":
+        phrase=random.choice(["العلم نور", "الحماية مسؤولية الجميع", "التعاون سر النجاح", "الوقت ثمين", "الابتسامة صدقة", "التحدي يصنع الإبداع"])
+        s["phrase"]=phrase
+        prompt=f"⚡ تحدي سرعة الكتابة\n\nأول عضو يكتب الأمر التالي بشكل صحيح يفوز:\n/type {phrase}\n\n⏳ 60 ثانية"
+    else:
+        prompt,opts,answer=game_build_question(kind)
+        s.update(options=opts,answer=answer,prompt=prompt)
+        prompt=f"{GAME_LABELS[kind]}\n\n{prompt}\n⏳ 60 ثانية — أول إجابة صحيحة تفوز."
+    GAME_SESSIONS[cid]=s
+    GAME_NATIVE_LAST[cid]=time.monotonic()
+    if q: await q.answer()
+    try:
+        sent=await context.bot.send_message(chat_id=cid,text=prompt,reply_markup=game_round_markup(s))
+        s["message_id"]=sent.message_id
+    except Exception:
+        GAME_SESSIONS.pop(cid,None)
+        raise
+
+
+async def game_command(update,context):
+    msg,chat,user=update.effective_message,update.effective_chat,update.effective_user
+    if not msg or not chat or not user: return
+    cmd=msg.text.split()[0].split("@",1)[0].lstrip("/").lower()
+    if chat.type==ChatType.PRIVATE:
+        if cmd=="games" and game_admin_groups(user.id):
+            await msg.reply_text("🎮 مركز إدارة الألعاب\nاختر القروب. الألعاب متوقفة افتراضيًا.",reply_markup=game_admin_markup(user.id))
+        else:
+            await msg.reply_text("الألعاب والنقاط متاحة داخل القروبات المفعّلة فقط.")
+        return
+    if chat.type not in (ChatType.GROUP,ChatType.SUPERGROUP): return
+    # Never let game commands generate public responses while a text lock is in force.
+    if chat_text_lock_enabled(chat.id): return
+    if cmd!="type":
+        game_prune()
+        if time.monotonic()-GAME_MENU_LAST.get(chat.id,-1e9)<3: return
+        GAME_MENU_LAST[chat.id]=time.monotonic()
+    if cmd in GAME_LABELS:
+        return await game_start_round(update,context,cmd)
+    if cmd=="type":
+        if not await game_valid_player(context.bot,chat,user): return
+        game_prune()
+        active=GAME_SESSIONS.get(chat.id)
+        if not active or active["kind"]!="speed": return
+        answer=" ".join(context.args or [])
+        if answer!=active["phrase"]: return
+        GAME_SESSIONS.pop(chat.id,None); GAME_NATIVE_LAST[chat.id]=time.monotonic()
+        game_record(chat.id,active["id"],user.id,game_name(user),"speed",5,True)
+        try:
+            await context.bot.edit_message_text(chat_id=chat.id,message_id=active["message_id"],text=f"🏆 {game_name(user)} فاز بتحدي سرعة الكتابة! +5 نقاط.")
+        except Exception:
+            await msg.reply_text(f"🏆 {game_name(user)} فاز بتحدي سرعة الكتابة! +5 نقاط.")
+        return
+    if not game_enabled(chat.id):
+        if cmd=="games" and await game_can_manage_live(context.bot,user.id,chat.id):
+            text,markup=game_admin_card(chat.id,user.id,False); await msg.reply_text(text,reply_markup=markup)
+        else:
+            await msg.reply_text("🎮 الألعاب متوقفة في هذا القروب أو القروب مقفل.")
+        return
+    if not await game_valid_player(context.bot,chat,user): return
+    if cmd in ("top","mypoints"):
+        period=(context.args[0].lower() if context.args else "all")
+        if period not in ("all","week","month"): period="all"
+        await msg.reply_text(game_score_text(chat.id,period,user.id if cmd=="mypoints" else None))
+    else:
+        await msg.reply_text("🎮 مركز الألعاب والتحديات\nاختر لعبة أو اعرض ترتيب القروب. النقاط افتراضية فقط.",reply_markup=game_menu())
+
+
+async def game_admin_callback(update,context):
+    q,chat,user=update.callback_query,update.effective_chat,update.effective_user
+    parts=(q.data or "").split(":")
+    private=chat.type==ChatType.PRIVATE
+    try:
+        action=parts[1]
+        if action=="list":
+            if not private or not game_admin_groups(user.id): raise PermissionError
+            page=int(parts[2])
+            await q.answer()
+            await q.edit_message_text("🎮 مركز إدارة الألعاب\nاختر القروب المطلوب.",reply_markup=game_admin_markup(user.id,page))
+            return
+        cid=int(parts[2])
+        if (not private and cid!=chat.id) or not await game_can_manage_live(context.bot,user.id,cid): raise PermissionError
+        if action in ("set","block"):
+            if len(parts)!=4 or parts[3] not in ("0","1"): raise ValueError
+            state=parts[3]=="1"
+            if action=="block":
+                if not is_owner(user.id): raise PermissionError
+                game_set_state(cid,user.id,blocked=state)
+            else:
+                if game_group_state(cid)[1] and not is_owner(user.id): raise PermissionError
+                game_set_state(cid,user.id,enabled=state)
+            await q.answer("تم حفظ إعداد القروب.")
+        elif action=="top":
+            if len(parts)!=4 or parts[3] not in ("all","week","month"): raise ValueError
+            await q.answer()
+            await q.edit_message_text(game_score_text(cid,parts[3]),reply_markup=InlineKeyboardMarkup([[game_button("⬅️ إعدادات القروب",f"ga:group:{cid}")]]))
+            return
+        elif action=="group":
+            await q.answer()
+        else: raise ValueError
+        text,markup=game_admin_card(cid,user.id,private)
+        await q.edit_message_text(text,reply_markup=markup)
+    except PermissionError:
+        await q.answer("لا تملك صلاحية إدارة الألعاب لهذا القروب.",show_alert=True)
+    except (ValueError,IndexError):
+        await q.answer("بيانات غير صالحة.",show_alert=True)
+
+
+async def game_play_callback(update,context):
+    q,chat,user=update.callback_query,update.effective_chat,update.effective_user
+    parts=(q.data or "").split(":")
+    if not chat or chat.type not in (ChatType.GROUP,ChatType.SUPERGROUP):
+        await q.answer("هذا الزر متاح داخل القروب فقط.",show_alert=True); return
+    cid=chat.id
+    action=parts[1] if len(parts)>1 else ""
+    if action=="settings":
+        if not await game_can_manage_live(context.bot,user.id,cid):
+            await q.answer("إعدادات الألعاب للمصرح لهم فقط.",show_alert=True); return
+        text,markup=game_admin_card(cid,user.id,False)
+        await q.answer(); await q.edit_message_text(text,reply_markup=markup); return
+    if action=="play" and len(parts)==3 and parts[2] in GAME_LABELS:
+        return await game_start_round(update,context,parts[2])
+    if not await game_valid_player(context.bot,chat,user):
+        await q.answer("الألعاب غير متاحة لك حاليًا.",show_alert=True); return
+    if action=="menu":
+        await q.answer(); await q.edit_message_text("🎮 مركز الألعاب والتحديات",reply_markup=game_menu()); return
+    if action in ("top","me") and len(parts)==3 and parts[2] in ("all","week","month"):
+        if action=="me":
+            await q.answer(game_score_text(cid,parts[2],user.id),show_alert=True)
+        else:
+            await q.answer()
+            await q.edit_message_text(game_score_text(cid,parts[2]),reply_markup=InlineKeyboardMarkup([[game_button("إجمالي","gm:top:all"),game_button("أسبوعي","gm:top:week"),game_button("شهري","gm:top:month")],[game_button("⬅️ الألعاب","gm:menu")]]))
+        return
+    game_prune()
+    s=GAME_SESSIONS.get(cid)
+    if len(parts)<3 or not s or s["id"]!=parts[2] or s["message_id"]!=q.message.message_id:
+        await q.answer("انتهت الجولة أو الزر قديم.",show_alert=True); return
+    if action=="cancel":
+        if user.id!=s["starter"] and not await game_can_manage_live(context.bot,user.id,cid):
+            await q.answer("الإلغاء لصاحب الجولة أو الإدارة.",show_alert=True); return
+        GAME_SESSIONS.pop(cid,None); GAME_NATIVE_LAST[cid]=time.monotonic()
+        await q.answer("أُلغيت الجولة.")
+        await q.edit_message_text("❌ أُلغيت الجولة."); return
+    if s["kind"] not in ("xo","speed") and action=="answer" and len(parts)==4:
+        try: ix=int(parts[3])
+        except ValueError: ix=-1
+        if not 0<=ix<len(s["options"]) or user.id in s["attempts"]:
+            await q.answer("غير صالح أو سبق أن أجبت.",show_alert=True); return
+        s["attempts"].add(user.id)
+        if ix!=s["answer"]:
+            game_record(cid,s["id"],user.id,game_name(user),s["kind"],0)
+            await q.answer("إجابة غير صحيحة. حاول في الجولة التالية.",show_alert=True); return
+        # Commit winner before any network await; stale callbacks cannot score again.
+        GAME_SESSIONS.pop(cid,None); GAME_NATIVE_LAST[cid]=time.monotonic()
+        pts=10 if s["kind"]=="challenge" else 5
+        if s["kind"]=="challenge":
+            db.execute("INSERT OR IGNORE INTO game_daily_results(chat_id,play_date) VALUES(?,?)",(cid,game_day().isoformat()))
+        game_record(cid,s["id"],user.id,game_name(user),s["kind"],pts,True)
+        await q.answer("إجابة صحيحة! 🎉")
+        await q.edit_message_text(f"🏆 {game_name(user)} فاز بالجولة!\nالإجابة: {s['options'][ix]}\n+{pts} نقاط افتراضية."); return
+    if s["kind"]=="xo" and action=="join":
+        if user.id==s["starter"] or s["opponent"]:
+            await q.answer("بانتظار لاعب آخر أو اكتملت المواجهة.",show_alert=True); return
+        s.update(opponent=user.id,opponent_name=game_name(user),expires=time.monotonic()+180)
+        await q.answer(); await q.edit_message_text(game_xo_text(s),reply_markup=game_round_markup(s)); return
+    if s["kind"]=="xo" and action=="move" and len(parts)==4:
+        try: ix=int(parts[3])
+        except ValueError: ix=-1
+        if not s["opponent"] or user.id!=s["turn"] or not 0<=ix<9 or s["board"][ix]:
+            await q.answer("انتظر دورك أو اختر مربعًا فارغًا.",show_alert=True); return
+        symbol="❌" if user.id==s["starter"] else "⭕"
+        s["board"][ix]=symbol
+        won=any(all(s["board"][i]==symbol for i in line) for line in GAME_XO_LINES)
+        draw=not won and all(s["board"])
+        if won or draw:
+            GAME_SESSIONS.pop(cid,None); GAME_NATIVE_LAST[cid]=time.monotonic()
+            for player,name in [(s["starter"],s["starter_name"]),(s["opponent"],s["opponent_name"])]:
+                game_record(cid,s["id"],player,name,"xo",2 if draw else 5 if player==user.id else 0,won and player==user.id)
+            board="\n".join(" ".join(v or "▫️" for v in s["board"][i:i+3]) for i in (0,3,6))
+            await q.answer()
+            await q.edit_message_text(board+"\n\n"+("🤝 تعادل — نقطتان لكل لاعب." if draw else f"🏆 فاز {game_name(user)}! +5 نقاط")); return
+        s["turn"]=s["opponent"] if user.id==s["starter"] else s["starter"]
+        s["expires"]=time.monotonic()+180
+        await q.answer(); await q.edit_message_text(game_xo_text(s),reply_markup=game_round_markup(s)); return
+    await q.answer("الإجراء غير متاح.",show_alert=True)
+
+# --- End optional games center ------------------------------------------------
+
+
 def main():
     if not TOKEN:
         raise RuntimeError("BOT_TOKEN غير موجود في Environment Variables.")
@@ -20502,6 +21045,8 @@ def main():
         "autoreplies": auto_replies_list, "autoreplies_on": auto_replies_on,
         "autoreplies_off": auto_replies_off, "addreply": add_auto_reply, "delreply": delete_auto_reply
     }
+    for name in [*GAME_LABELS, "games", "top", "mypoints", "type"]:
+        command_handlers[name] = game_command
     for name, fn in command_handlers.items():
         app.add_handler(CommandHandler(name, fn))
     app.add_handler(CommandHandler("cancel", cancel_owner_autoreply), group=-2)
