@@ -4140,7 +4140,7 @@ async def start(update, context):
             rows.append([InlineKeyboardButton("🆔 استخراج ID عضو",callback_data=f"ax:mod:id:{chat.id}")])
         if game_enabled(chat.id):
             await arcade_v3.group.start_banner(chat.id,context.bot)
-        await update.effective_message.reply_text("✅",reply_markup=InlineKeyboardMarkup(rows))
+        await update.effective_message.reply_text("✅",reply_markup=InlineKeyboardMarkup(rows),do_quote=False)
 
 
 async def help_cmd(update, context):
