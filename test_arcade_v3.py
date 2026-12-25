@@ -307,7 +307,15 @@ async def run():
     launch=u.effective_message.responses[-1][1]["reply_markup"]
     assert any(x.callback_data==f"ax:mod:id:{I}" for row in launch.inline_keyboard for x in row)
     assert any(x.callback_data=="gm:menu" for row in launch.inline_keyboard for x in row)
-    print("PASS scoped mute list, names, release from one group, reply ID, deputy grants, external isolation, start menu")
+    assert {f"svc:open:{k}" for k in ("clock","calendar","morning","evening")} <= {x.callback_data for row in launch.inline_keyboard for x in row}
+    ordinary=upd(E,709,text="/start");await b.start(ordinary,ctx)
+    ext_markup=ordinary.effective_message.responses[-1][1]["reply_markup"]
+    assert "svc:open:calendar" in {x.callback_data for row in ext_markup.inline_keyboard for x in row}
+    await b.ArabicTextCommand(upd(I,709,text="الوقت"),ctx)
+    assert any(isinstance(x,tuple) and x[0]==I and "الساعة الرقمية" in x[1] for x in fb.sent)
+    await b.ArabicTextCommand(upd(E,709,text="التاريخ"),ctx)
+    assert any(isinstance(x,tuple) and x[0]==E and "الساعة الرقمية" in x[1] for x in fb.sent)
+    print("PASS scoped mute list, names, release from one group, reply ID, deputy grants, external isolation, start menu and public services")
     # Expired automatic protection mutes: don't write to Telegram if already
     # expired, preserve overlapping manual/game mutes, and retain failed releases.
     due="2026-01-01T00:00:00+00:00"
@@ -495,7 +503,7 @@ async def run():
 asyncio.run(run())
 def fake_poll(self,**kwargs):
     commands={c for group in self.handlers.values() for h in group if isinstance(h,CommandHandler) for c in h.commands}
-    assert set(b.GAME_LABELS)|{'games','top','mypoints','type','start','panel','help','warn','ban','autoreplies','settings'} <= commands
+    assert set(b.GAME_LABELS)|set(b.member_services.COMMANDS)|{'games','top','mypoints','type','start','panel','help','warn','ban','autoreplies','settings'} <= commands
     assert any(h.callback==a.handle_text for h in self.handlers[5])
     print('PASS full Telegram application with existing and new handlers')
 Application.run_polling=fake_poll;b.start_health_server=lambda:None;b.main()
