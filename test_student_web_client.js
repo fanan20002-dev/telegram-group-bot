@@ -49,16 +49,22 @@ const api=async(action,body={})=>{const r=await globalThis.fetch("/api/student/"
   let duplicate=$("pageList").value;assert.notEqual(duplicate,pid);assert.equal((await api("page",{id:duplicate})).page.data.name,"طالب تجريبي");
   $("deletePage").dispatch("click");await wait(()=>$("pageList").value===pid);
   $("gpaTab").dispatch("click");await wait(()=>!$("gpaSection").hidden);
-  const names=["الأول","الثاني","الثالث","الرابع"];
-  [["4.50","15"],["4.80","18"],["4.90","16"],["5.00","15"]].forEach(([g,h],i)=>{
-    fill(byLabel("معدل الفصل "+names[i]),g);fill(byLabel("ساعات الفصل "+names[i]),h);
-  });
-  assert.equal($("finalGpa").textContent,"4.80");assert.equal($("totalHours").textContent,"64");
+  assert.equal(current($("termPanels")).filter(e=>e.tagName==="TR").length,28);
+  function course(term,i,name,h,score){
+    const suffix=" "+i+" للفصل "+term;
+    fill(byLabel("اسم المادة"+suffix),name);fill(byLabel("ساعات المادة"+suffix),h);fill(byLabel("درجة المادة"+suffix),score);
+  }
+  course("الأول",1,"محاسبة","3","95");course("الأول",2,"إدارة","2","80");course("الأول",3,"حاسب","1","59");
+  assert.equal($("finalGpa").textContent,"4.00");
+  $("termTab1").dispatch("click");
+  course("الثاني",1,"رياضيات","3","90");course("الثاني",2,"إحصاء","1","85");
+  assert.equal($("finalGpa").textContent,"4.28");assert.equal($("totalHours").textContent,"10");
   await wait(()=>$("status").textContent==="✓ تم الحفظ");
-  let gpa=(await api("load")).gpa;assert.equal(gpa.result.final,"4.80");
-  fill(byLabel("معدل الفصل الأول"),"5.9");await wait(()=>$("status").textContent.includes("تحقق من المعدل"));
-  assert.equal((await api("load")).gpa.result.final,"4.80");
-  fill(byLabel("معدل الفصل الأول"),"4.50");await wait(()=>$("status").textContent==="✓ تم الحفظ");
+  let gpa=(await api("load")).gpa;assert.equal(gpa.result.final,"4.28");assert.equal(gpa.terms[0].courses[0].name,"محاسبة");
+  $("termTab0").dispatch("click");
+  fill(byLabel("درجة المادة 1 للفصل الأول"),"101");await wait(()=>$("status").textContent.includes("تحقق من المعدل"));
+  assert.equal((await api("load")).gpa.result.final,"4.28");
+  fill(byLabel("درجة المادة 1 للفصل الأول"),"95");await wait(()=>$("status").textContent==="✓ تم الحفظ");
   $("gpaPreview").dispatch("click");await wait(()=>$("imageDialog").open);$("closeImage").dispatch("click");
   $("gpaExport").dispatch("click");await wait(()=>$("status").textContent.includes("أُرسلت الصورة"));
   console.log("PASS Mini App client events, 204 circles, real HTTP autosave, independent duplicate, linked GPA, validation, preview and export request");
