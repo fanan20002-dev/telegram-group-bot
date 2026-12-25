@@ -2866,6 +2866,7 @@ def external_owner_group_markup(uid, chat_id):
     member_rows=[]
     if owner_view or external_owner_can(uid,chat_id,"members"):
         member_rows.append(InlineKeyboardButton("👥 الأعضاء والنشاط",callback_data=f"xowner_members:{chat_id}"))
+        rows.append([InlineKeyboardButton("🔇 قائمة المكتومين",callback_data=f"ax:mod:list:{chat_id}:0"),InlineKeyboardButton("🆔 استخراج ID",callback_data=f"ax:mod:id:{chat_id}")])
     if owner_view or external_owner_can(uid,chat_id,"mass_ban"):
         member_rows.append(InlineKeyboardButton("🚫 الحظر الجماعي",callback_data=f"xowner_feature:{chat_id}:mass_ban"))
     if member_rows: rows.append(member_rows)
@@ -4129,15 +4130,17 @@ async def start(update, context):
     else:
         register_group(update.effective_chat, update.effective_user)
         chat = update.effective_chat
-        # رسالة تشغيل مختصرة: لا تعرض اسم مالك القروب أو تفاصيل اللوحة، والأزرار أيقونات فقط.
-        await update.effective_message.reply_text(
-            "✅",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("🛡️", callback_data=f"group_panel_home:{chat.id}")],
-                [InlineKeyboardButton("🎮 الألعاب", callback_data="gm:menu"),
-                 InlineKeyboardButton("📚 خدمات الأعضاء", callback_data="public:back")],
-            ]),
-        )
+        # إبقاء خدمات القروب وأدوات الإدارة مع زر ألعاب مستقل وشعار أكبر.
+        rows = [
+            [InlineKeyboardButton("🛡️", callback_data=f"group_panel_home:{chat.id}")],
+            [InlineKeyboardButton("🎮 🏆 مركز الألعاب والتحديات 🎮", callback_data="gm:menu")],
+            [InlineKeyboardButton("📚 خدمات الأعضاء", callback_data="public:back")],
+        ]
+        if await arcade_v3.moderation.allowed(context.bot,update.effective_user.id,chat.id,"id"):
+            rows.append([InlineKeyboardButton("🆔 استخراج ID عضو",callback_data=f"ax:mod:id:{chat.id}")])
+        if game_enabled(chat.id):
+            await arcade_v3.group.start_banner(chat.id,context.bot)
+        await update.effective_message.reply_text("✅",reply_markup=InlineKeyboardMarkup(rows))
 
 
 async def help_cmd(update, context):
@@ -17675,6 +17678,7 @@ async def _callback_impl(update, context):
                     [InlineKeyboardButton("🚫 حظر عضو", callback_data=f"admin_action:ban:{group_chat_id}"), InlineKeyboardButton("🔓 فك الحظر", callback_data=f"admin_action:unban:{group_chat_id}")],
                     [InlineKeyboardButton("👢 طرد عضو", callback_data=f"admin_action:kick:{group_chat_id}"), InlineKeyboardButton("🔇 كتم عضو", callback_data=f"admin_action:mute:{group_chat_id}")],
                     [InlineKeyboardButton("🔊 إلغاء الكتم", callback_data=f"admin_action:unmute:{group_chat_id}")],
+                    [InlineKeyboardButton("🔇 قائمة المكتومين", callback_data=f"ax:mod:list:{group_chat_id}:0"), InlineKeyboardButton("🆔 استخراج ID", callback_data=f"ax:mod:id:{group_chat_id}")],
                     [InlineKeyboardButton("🗑️ حذف رسالة", callback_data=f"admin_action:delete:{group_chat_id}"), InlineKeyboardButton("📌 تثبيت رسالة", callback_data=f"admin_action:pin:{group_chat_id}")],
                     [InlineKeyboardButton("⬅️ لوحة القروب", callback_data=f"group_panel_home:{group_chat_id}")],
                 ]))
@@ -18639,6 +18643,7 @@ async def _callback_impl(update, context):
                 [InlineKeyboardButton("🚫 حظر عضو", callback_data=f"admin_action:ban:{chat_id}"), InlineKeyboardButton("🔓 فك الحظر", callback_data=f"admin_action:unban:{chat_id}")],
                 [InlineKeyboardButton("👢 طرد عضو", callback_data=f"admin_action:kick:{chat_id}"), InlineKeyboardButton("🔇 كتم عضو", callback_data=f"admin_action:mute:{chat_id}")],
                 [InlineKeyboardButton("🔊 إلغاء الكتم", callback_data=f"admin_action:unmute:{chat_id}")],
+                    [InlineKeyboardButton("🔇 قائمة المكتومين", callback_data=f"ax:mod:list:{chat_id}:0"), InlineKeyboardButton("🆔 استخراج ID", callback_data=f"ax:mod:id:{chat_id}")],
                 [InlineKeyboardButton("🗑️ حذف رسالة برقمها", callback_data=f"admin_action:delete:{chat_id}"), InlineKeyboardButton("📌 تثبيت رسالة برقمها", callback_data=f"admin_action:pin:{chat_id}")],
                 [InlineKeyboardButton("🛡️ إعدادات الحماية", callback_data=f"settings_group:{chat_id}")],
                 [InlineKeyboardButton("⬅️ لوحة القروب" if not can_use_panel(uid) else "⬅️ القروبات", callback_data=f"group_panel_home:{chat_id}" if not can_use_panel(uid) else "administration_groups")]
@@ -20734,15 +20739,7 @@ def game_button(text, data):
 
 
 def game_menu():
-    keys = list(GAME_LABELS)
-    rows = [[game_button(GAME_LABELS[k],f"gm:play:{k}") for k in keys[i:i+2]] for i in range(0,len(keys),2)]
-    rows += [[game_button("🏆 نخبة أبطال الألعاب (أفضل 10)","ax:t:elite")],
-             [game_button("🏅 تدرج الألقاب","ax:t:ladder"),game_button("⭐ نقاطي ولقبي","ax:t:mine")],
-             [game_button("🏆 المتصدرون","gm:top:all")],
-             [game_button("📅 أسبوعي","gm:top:week"),game_button("🗓️ شهري","gm:top:month")],
-             [game_button("⚙️ إعدادات الألعاب","gm:settings")],
-             [game_button("⬅️ مركز خدمات الأعضاء","public:back")]]
-    return InlineKeyboardMarkup(rows)
+    return arcade_v3.group.menu()
 
 
 def game_admin_markup(uid, page=0):
@@ -20951,7 +20948,7 @@ async def game_command(update,context):
         if period not in ("all","week","month"): period="all"
         await msg.reply_text(game_score_text(chat.id,period,user.id if cmd=="mypoints" else None))
     else:
-        await msg.reply_text(arcade_v3.extra.MENU,reply_markup=game_menu())
+        await arcade_v3.group.show_menu(update,context)
 
 
 async def game_admin_callback(update,context):
@@ -21031,7 +21028,7 @@ async def game_play_callback(update,context):
     if not await game_valid_player(context.bot,chat,user):
         await q.answer("الألعاب غير متاحة لك حاليًا.",show_alert=True); return
     if action=="menu":
-        await q.answer(); await q.edit_message_text(arcade_v3.extra.MENU,reply_markup=game_menu()); return
+        return await arcade_v3.group.show_menu(update,context)
     if action in ("top","me") and len(parts)==3 and parts[2] in ("all","week","month"):
         if action=="me":
             await q.answer(arcade_v3.extra.mytitle(cid,user.id) if parts[2]=="all" else game_score_text(cid,parts[2],user.id),show_alert=True)
