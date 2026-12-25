@@ -14,7 +14,8 @@ import uuid
 import weakref
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
+import calendar_art
 from telegram.constants import ChatType
 from telegram.error import BadRequest, Forbidden, RetryAfter
 
@@ -120,23 +121,28 @@ def install(g):
         owner_id INTEGER NOT NULL, kind TEXT NOT NULL, basis TEXT NOT NULL DEFAULT 'g',
         anchor TEXT NOT NULL, follow_today INTEGER NOT NULL DEFAULT 1,
         live INTEGER NOT NULL DEFAULT 0, last_key TEXT NOT NULL DEFAULT '',
-        last_used REAL NOT NULL, retry_at REAL NOT NULL DEFAULT 0
+        last_used REAL NOT NULL, retry_at REAL NOT NULL DEFAULT 0,
+        media INTEGER NOT NULL DEFAULT 0, picker INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS idx_member_services_live ON tg_member_services_views(live,chat_id,kind);
     CREATE INDEX IF NOT EXISTS idx_member_services_owner ON tg_member_services_views(chat_id,owner_id,kind);
     """)
+    fields={row[1] for row in db().execute("PRAGMA table_info(tg_member_services_views)")}
+    for name in ("media","picker"):
+        if name not in fields:db().execute(f"ALTER TABLE tg_member_services_views ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0")
     db().commit()
 
-COLS=("id","chat_id","message_id","owner_id","kind","basis","anchor","follow_today","live","last_key","last_used","retry_at")
+COLS=("id","chat_id","message_id","owner_id","kind","basis","anchor","follow_today","live","last_key","last_used","retry_at","media","picker")
 SELECT="SELECT "+",".join(COLS)+" FROM tg_member_services_views"
 def rowdict(row):return dict(zip(COLS,row)) if row else None
 def get_view(ident,cid,mid=None):
     if mid is not None:return rowdict(db().execute(SELECT+" WHERE id=? AND chat_id=? AND message_id=?",(ident,cid,mid)).fetchone())
     return rowdict(db().execute(SELECT+" WHERE id=? AND chat_id=?",(ident,cid)).fetchone())
 def save(v,activate=False):
-    db().execute("""INSERT INTO tg_member_services_views(id,chat_id,message_id,owner_id,kind,basis,anchor,follow_today,live,last_key,last_used,retry_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,basis=excluded.basis,anchor=excluded.anchor,
-        follow_today=excluded.follow_today,live=excluded.live,last_key=excluded.last_key,last_used=excluded.last_used,retry_at=excluded.retry_at""",
+    db().execute("""INSERT INTO tg_member_services_views(id,chat_id,message_id,owner_id,kind,basis,anchor,follow_today,live,last_key,last_used,retry_at,media,picker)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,basis=excluded.basis,anchor=excluded.anchor,
+        follow_today=excluded.follow_today,live=excluded.live,last_key=excluded.last_key,last_used=excluded.last_used,retry_at=excluded.retry_at,
+        media=excluded.media,picker=excluded.picker""",
         tuple(v[k] for k in COLS))
     if activate and v["live"]:
         # One live view per owner/type; only a few simultaneously editable clocks
@@ -198,71 +204,85 @@ def adhkar(kind):
       "🔹 مائة مرة\nسبحان الله وبحمده.\n(مسلم 2692)"
     ]
     return title+"\n━━━━━━━━━━━━━━\nمختارات من الأذكار المأثورة\n\n"+"\n\n".join(items)
+def calendar_period(v,at):
+    today=at.astimezone(RIYADH).date()
+    anchor=today if v["follow_today"] else date.fromisoformat(v["anchor"])
+    anchor=max(MIN_DATE,min(MAX_DATE,anchor))
+    return period(anchor,v["basis"])
 def render_key(v,at):
     at=at.astimezone(RIYADH)
-    return at.strftime("%Y-%m-%d %H:%M") if v["kind"]=="clock" else at.date().isoformat() if v["kind"]=="calendar" else ""
+    if v["kind"]=="clock":return at.strftime("%Y-%m-%d %H:%M")
+    if v["kind"]=="calendar":
+        first,last=calendar_period(v,at)
+        # New key prefix upgrades previously opened text calendars in place.
+        return f"card-v2:{at.date().isoformat()}:{v['basis']}:{first.isoformat()}"
+    return ""
+async def calendar_photo(v,at):
+    first,last=calendar_period(v,at)
+    return await asyncio.to_thread(calendar_art.calendar_photo,first,last,at.astimezone(RIYADH).date(),v["basis"],hijri)
 def render(v,at=None):
     at=(at or now_riyadh()).astimezone(RIYADH);today=at.date()
     if v["kind"]=="clock":
         text=f"🕰️ الساعة الرقمية | توقيت السعودية 🇸🇦\n━━━━━━━━━━━━━━\n\n{time_text(at)}\n\n{full_date(today)}\n\nيتجدد الوقت كل دقيقة في آخر {MAX_CLOCKS_PER_GROUP} لوحات وقت نشطة بالقروب. اضغط تحديث لإعادة تنشيط اللوحة."
         return text,kb(nav(v))
     if v["kind"] in ("morning","evening"):return adhkar(v["kind"]),kb(nav(v))
-    anchor=today if v["follow_today"] else date.fromisoformat(v["anchor"])
-    anchor=max(MIN_DATE,min(MAX_DATE,anchor))
-    basis=v["basis"];first,last=period(anchor,basis)
-    text=(f"📅 التقويم الهجري والميلادي\n━━━━━━━━━━━━━━\n"
-          f"📅 {month_names(first,last,'g')}\n🌙 {month_names(first,last,'h')}\n\n"
-          f"اليوم: {full_date(today)}\n\n"
-          "كل خانة: الميلادي (123) · الهجري (١٢٣)\n★ اليوم الحالي | اضغط أي تاريخ لعرضه كاملاً.\n"
-          f"التصفح بالشهر {'الميلادي' if basis=='g' else 'الهجري'}؛ وفق تقويم أم القرى.\n"
-          f"آخر {MAX_CALENDARS_PER_GROUP} لوحة تقويم نشطة تتحدث عند تغير اليوم؛ اضغط تحديث لإعادة تنشيط لوحتك.")
-    rows=[[btn(w,cb(v,"noop")) for w in WEEK_HEADERS]]
-    days=[None]*((first.weekday()+1)%7)+[first+timedelta(days=i) for i in range((last-first).days+1)]
-    days += [None]*((-len(days))%7)
-    for j in range(0,len(days),7):
-        row=[]
-        for d in days[j:j+7]:
-            if d is None:row.append(btn("·",cb(v,"noop")));continue
-            try:hd=ar(hijri(d)[2])
-            except ValueError:hd="—"
-            # Western and Arabic-Indic digits distinguish the two calendars.
-            shown=("★" if d==today else "")+f"{d.day}·{hd}"
-            row.append(btn(shown,cb(v,"d"+d.strftime("%Y%m%d"))))
-        rows.append(row)
+    first,last=calendar_period(v,at);basis=v["basis"]
+    text=f"📍 {WEEKDAYS[today.weekday()]} | {gregorian_text(today)} • {hijri_text(today)}\nأم القرى | التصفح بالشهر {'الميلادي' if basis=='g' else 'الهجري'}"
+    if v.get("picker"):text+="\n🔎 اختر رقم اليوم لعرض تاريخه الكامل."
+    rows=[]
+    if v.get("picker"):
+        # Optional, single-number picker; the image is always the main calendar.
+        dates=[first+timedelta(days=i) for i in range((last-first).days+1)]
+        numbers=[btn(str(d.day) if basis=="g" else ar(hijri(d)[2]),cb(v,"d"+d.strftime("%Y%m%d"))) for d in dates]
+        rows.extend(numbers[i:i+7] for i in range(0,len(numbers),7))
     rows.append([btn("⬅️ السابق",cb(v,"prev")),btn("📍 اليوم",cb(v,"today")),btn("التالي ➡️",cb(v,"next"))])
-    rows.append([btn("🌙 التنقل بالشهر الهجري" if basis=="g" else "📅 التنقل بالشهر الميلادي",cb(v,"switch"))])
-    rows+=nav(v)
+    rows.append([btn("🌙 الشهر الهجري" if basis=="g" else "📅 الشهر الميلادي",cb(v,"switch")),btn("🔎 اختيار يوم" if not v.get("picker") else "✖ إغلاق الاختيار",cb(v,"pick"))])
+    rows.append([btn("🔄 تحديث",cb(v,"refresh")),btn("⬅️ الخدمات",cb(v,"close"))])
     return text,kb(rows)
 def new_view(cid,uid,kind,at=None):
     at=at or now_riyadh()
     return {"id":uuid.uuid4().hex[:16],"chat_id":cid,"message_id":0,"owner_id":uid,"kind":kind,"basis":"g",
             "anchor":at.astimezone(RIYADH).date().isoformat(),"follow_today":1,"live":int(kind in ("clock","calendar")),
-            "last_key":"","last_used":time.time(),"retry_at":0}
+            "last_key":"","last_used":time.time(),"retry_at":0,"media":0,"picker":0}
 def apply(v,action,at):
     today=at.astimezone(RIYADH).date()
     if action in KINDS:
-        v["kind"]=action
+        v["kind"]=action;v["picker"]=0
         if action=="calendar":v.update(anchor=today.isoformat(),follow_today=1)
     elif action=="close":v["live"]=0;return True
     elif action=="refresh":pass
     elif v["kind"]=="calendar":
         anchor=today if v["follow_today"] else date.fromisoformat(v["anchor"])
         anchor=max(MIN_DATE,min(MAX_DATE,anchor))
-        if action=="today":v.update(anchor=today.isoformat(),follow_today=1)
-        elif action=="switch":v.update(basis="h" if v["basis"]=="g" else "g",anchor=anchor.isoformat())
+        if action=="today":v.update(anchor=today.isoformat(),follow_today=1,picker=0)
+        elif action=="pick":v["picker"]=int(not v.get("picker"))
+        elif action=="switch":v.update(basis="h" if v["basis"]=="g" else "g",anchor=anchor.isoformat(),picker=0)
         elif action in ("prev","next"):
             target=month_anchor(anchor,v["basis"],-1 if action=="prev" else 1)
             if target is None:return False
             # Returning to the actual current month resumes daily auto-follow.
-            v.update(anchor=target.isoformat(),follow_today=int(period(target,v["basis"])[0]==period(max(MIN_DATE,min(MAX_DATE,today)),v["basis"])[0]))
+            v.update(anchor=target.isoformat(),follow_today=int(period(target,v["basis"])[0]==period(max(MIN_DATE,min(MAX_DATE,today)),v["basis"])[0]),picker=0)
         else:return False
     else:return False
     v.update(live=int(v["kind"] in ("clock","calendar")),last_used=time.time(),retry_at=0)
     return True
 async def send_view(bot,v):
     at=now_riyadh();text,markup=render(v,at)
-    msg=await bot.send_message(chat_id=v["chat_id"],text=text,reply_markup=markup)
-    v.update(message_id=msg.message_id,last_key=render_key(v,at))
+    key=render_key(v,at)
+    if v["kind"]=="calendar":
+        try:
+            photo=await calendar_photo(v,at)
+            msg=await bot.send_photo(chat_id=v["chat_id"],photo=photo,caption=text,reply_markup=markup)
+            v["media"]=1
+        except (BadRequest,Forbidden):
+            # Some groups deny media. Keep navigation and an explicit retry,
+            # rather than silently returning the old mixed-number button grid.
+            msg=await bot.send_message(chat_id=v["chat_id"],text=text+"\nتعذر عرض صورة التقويم. تأكد من السماح للبوت بإرسال الصور واضغط تحديث.",reply_markup=markup)
+            v["media"]=0;v["live"]=0;key=""
+    else:
+        msg=await bot.send_message(chat_id=v["chat_id"],text=text,reply_markup=markup)
+        v["media"]=0
+    v.update(message_id=msg.message_id,last_key=key)
     save(v,activate=True)
     return v
 async def open_view(up,ctx,kind):
@@ -289,12 +309,21 @@ async def handle_text(up,ctx):
     if allowed(up):await open_view(up,ctx,kind)
     return True
 async def edit_view(bot,v,at,activate=False):
-    text,markup=render(v,at)
+    text,markup=render(v,at);key=render_key(v,at)
     try:
-        await bot.edit_message_text(chat_id=v["chat_id"],message_id=v["message_id"],text=text,reply_markup=markup)
+        if v["kind"]=="calendar":
+            if v["media"] and v["last_key"]==key:
+                # Changing just the optional picker doesn't re-upload the photo.
+                await bot.edit_message_caption(chat_id=v["chat_id"],message_id=v["message_id"],caption=text,reply_markup=markup)
+            else:
+                photo=await calendar_photo(v,at)
+                await bot.edit_message_media(chat_id=v["chat_id"],message_id=v["message_id"],media=InputMediaPhoto(media=photo,caption=text),reply_markup=markup)
+            v["media"]=1
+        else:
+            await bot.edit_message_text(chat_id=v["chat_id"],message_id=v["message_id"],text=text,reply_markup=markup)
     except BadRequest as exc:
         if "not modified" not in str(exc).lower():raise
-    v.update(last_key=render_key(v,at),retry_at=0)
+    v.update(last_key=key,retry_at=0)
     save(v,activate=activate)
 async def callback(up,ctx):
     q=up.callback_query;chat=up.effective_chat;user=up.effective_user
@@ -310,6 +339,7 @@ async def callback(up,ctx):
     if re.fullmatch(r"d\d{8}",action):
         try:d=datetime.strptime(action[1:],"%Y%m%d").date()
         except ValueError:return await ack(q,"تاريخ غير صالح.")
+        # Old date buttons remain harmless: they only reveal the selected date.
         return await ack(q,full_date(d),show_alert=True)
     if user.id!=v["owner_id"]:
         if action=="close":return await ack(q,"إغلاق اللوحة لمن فتحها فقط.",show_alert=True)
@@ -324,16 +354,29 @@ async def callback(up,ctx):
         if action=="close":
             v.update(live=0,last_used=time.time());save(v)
             await ack(q)
-            try:await ctx.bot.edit_message_text(chat_id=chat.id,message_id=v["message_id"],text="📚 خدمات الوقت والتقويم والأذكار",reply_markup=kb(public_rows()+[[btn("⬅️ مركز الأعضاء","public:back")]]))
-            except BadRequest:pass
+            markup=kb(public_rows()+[[btn("⬅️ مركز الأعضاء","public:back")]])
+            if v["media"]:
+                try:await ctx.bot.edit_message_caption(chat_id=chat.id,message_id=v["message_id"],caption="تم إغلاق التقويم.",reply_markup=None)
+                except BadRequest:pass
+                await ctx.bot.send_message(chat_id=chat.id,text="📚 خدمات الوقت والتقويم والأذكار",reply_markup=markup)
+            else:
+                try:await ctx.bot.edit_message_text(chat_id=chat.id,message_id=v["message_id"],text="📚 خدمات الوقت والتقويم والأذكار",reply_markup=markup)
+                except BadRequest:pass
             return
+        old=dict(v)
         if not apply(v,action,at):return await ack(q,"لا يوجد شهر آخر ضمن نطاق التقويم.",show_alert=True)
         await ack(q)
+        if old["media"] and v["kind"]!="calendar":
+            # Telegram supports text->photo edits, not stripping photo media.
+            old["live"]=0;save(old)
+            try:await ctx.bot.edit_message_caption(chat_id=chat.id,message_id=old["message_id"],caption="تم فتح الخدمة الجديدة.",reply_markup=None)
+            except BadRequest:pass
+            return await send_view(ctx.bot,new_view(chat.id,user.id,v["kind"],at))
         try:await edit_view(ctx.bot,v,at,activate=True)
-        except BadRequest:
-            v.update(live=0);save(v)
+        except (BadRequest,Forbidden):
+            old["live"]=0;save(old)
             replacement=new_view(chat.id,user.id,v["kind"],at)
-            replacement.update(basis=v["basis"],anchor=v["anchor"],follow_today=v["follow_today"])
+            replacement.update(basis=v["basis"],anchor=v["anchor"],follow_today=v["follow_today"],picker=v["picker"])
             await send_view(ctx.bot,replacement)
         return
 async def refresh_due(bot,at=None):
