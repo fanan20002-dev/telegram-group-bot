@@ -20589,7 +20589,10 @@ def game_group_row(cid):
 
 def game_group_state(cid):
     row = db.execute("SELECT enabled,owner_blocked FROM tg_arcade_v2_group_settings WHERE chat_id=?", (int(cid),)).fetchone()
-    return (bool(row[0]), bool(row[1])) if row else (False, False)
+    if row:
+        return bool(row[0]), bool(row[1])
+    group = game_group_row(cid)
+    return (bool(group and group[0]), False)
 
 
 def game_can_manage(uid, cid):
@@ -20877,7 +20880,7 @@ async def game_command(update,context):
     cmd=msg.text.split()[0].split("@",1)[0].lstrip("/").lower()
     if chat.type==ChatType.PRIVATE:
         if cmd=="games" and (is_owner(user.id) or game_admin_groups(user.id)):
-            await msg.reply_text("🎮 مركز إدارة الألعاب\nاختر القروب. الألعاب متوقفة افتراضيًا.",reply_markup=game_admin_markup(user.id))
+            await msg.reply_text("🎮 مركز إدارة الألعاب\nاختر القروب. الألعاب مفعّلة افتراضيًا في القروبات الخارجية، ويمكن إيقافها من الإعدادات.",reply_markup=game_admin_markup(user.id))
         else:
             await msg.reply_text("الألعاب والنقاط متاحة داخل القروبات المفعّلة فقط.")
         return
