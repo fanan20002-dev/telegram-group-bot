@@ -38,12 +38,13 @@ class Fake:
     def __init__(self):self.seq=0;self.sent=[];self.status={};self.restrict=[]
     async def get_chat_member(self,chat_id,user_id):
         status=self.status.get(user_id,'administrator' if user_id==self.id else 'member')
-        return NS(status=status,is_member=True,can_send_messages=(status!='restricted'),can_restrict_members=True)
+        return NS(status=status,is_member=True,can_send_messages=(status!='restricted'),can_restrict_members=True,user=user(user_id))
     async def send_message(self,chat_id,text,**kw):
         self.seq+=1;self.sent.append((chat_id,text,kw));return Message(mid=self.seq)
     async def send_photo(self,chat_id,photo,caption,**kw):
         im=Image.open(photo);im.verify();return await self.send_message(chat_id,caption,**kw)
     async def edit_message_text(self,**kw):self.sent.append(kw)
+    async def edit_message_caption(self,**kw):self.sent.append(kw)
     async def get_chat(self,chat_id):return NS(permissions=ChatPermissions(can_send_messages=True,can_invite_users=True))
     async def restrict_chat_member(self,*args,**kw):
         if args:kw.update(chat_id=args[0],user_id=args[1])
@@ -51,9 +52,9 @@ class Fake:
     async def send_dice(self,chat_id,emoji):
         self.seq+=1;return NS(message_id=self.seq,dice=NS(value=6))
 fb=Fake();ctx=NS(bot=fb,args=[])
-def user(uid):return NS(id=uid,full_name='عضو '+str(uid),is_bot=False)
+def user(uid):return NS(id=uid,full_name='عضو '+str(uid),username=None,is_bot=False)
 def upd(cid,uid,data=None,mid=0,text='',target=None,reply=None):
-    u=user(uid); chat=NS(id=cid,type=ChatType.SUPERGROUP)
+    u=user(uid); chat=NS(id=cid,type=ChatType.SUPERGROUP,title=str(cid))
     q=Query(data,mid,u) if data else None
     msg=q.message if q else Message(text,reply=NS(from_user=user(target)) if target else reply)
     return NS(effective_chat=chat,effective_user=u,callback_query=q,effective_message=msg)
@@ -70,72 +71,74 @@ async def accept(m,uid):
     await a.handle_text(upd(I,uid,text='موافق'),ctx)
     assert m['b']==uid
 async def run():
+    g=a.group
     for k,bank in a.BANKS.items():
-        assert len(bank)>=200
-        assert len({(q.prompt,q.answer) for q in bank})==len(bank)
+        assert len(bank)>=200,(k,len(bank))
+        assert len({(q.prompt,q.answer,q.visual) for q in bank})==len(bank),k
         if not k.startswith("logo_"):
             for q in bank:
-                if q.visual:Image.open(a.image_bytes(q.visual)).verify()
-    print("PASS banks: original and 1200 logo questions; rendered PNG cards; 200 chair prompts")
+                if q.visual:Image.open(g.render_color(q.visual) if q.visual[0]=="color" else a.image_bytes(q.visual)).verify()
+    assert {k:len(a.BANKS[k]) for k in ("letters","colors","scramble","whoami")}=={"letters":250,"colors":200,"scramble":228,"whoami":223}
+    Image.open(g.banner()).verify()
+    assert set(k for _,ks in g.CATEGORIES.values() for k in ks)==set(b.GAME_LABELS)
+    print("PASS 22 games, 901 new questions, bank diversity, category coverage, visual rendering")
     b.game_record(I,'old-event',501,'old','quiz',19,True)
     await b.game_command(upd(I,501,text='/quiz'),ctx)
-    s=a.get_progress(I,501,'quiz')
-    await b.game_command(upd(I,502,text='/quiz'),ctx)
-    assert a.get_progress(I,502,'quiz')['stage']==0
-    used=set()
-    for idx in range(10):
-        s=a.get_progress(I,501,'quiz');tok=s['token'];mid=s['message_id'];item=a.current_question(s,'quiz')
-        assert s['remaining'][0] not in used;used.add(s['remaining'][0])
-        opts=a.choices(item,tok);choice=opts.index(item.answer) if idx%2==0 else next(i for i,v in enumerate(opts) if v!=item.answer)
-        data=f'ax:s:quiz:{tok}:{choice}'
-        await b.callback(upd(I,502,data,mid),ctx)
-        assert a.get_progress(I,502,'quiz')['stage']==0
-        await b.callback(upd(I,501,data,mid),ctx)
-        assert a.get_progress(I,501,'quiz')['stage']==idx+1
-        await b.callback(upd(I,501,data,mid),ctx)
-        assert a.get_progress(I,501,'quiz')['stage']==idx+1
-    assert score(501)==19+25+10 and score(502)==0
-    s=a.get_progress(I,501,'quiz')
-    await b.callback(upd(I,501,f"ax:p:quiz:{s['token']}",s['message_id']),ctx)
-    assert a.get_progress(I,501,'quiz')['message_id']==0
+    s=g.SESSIONS[I];used=set()
+    async def next_question(s):
+        g.cancel(s)
+        if g.SESSIONS.get(s["cid"]) is s:await g.show_question(s)
+    async def answer(s,uid,correct=True,cid=I):
+        n=s["options"].index(s["item"].answer)
+        if not correct:n=next(i for i,v in enumerate(s["options"]) if v!=s["item"].answer)
+        await b.callback(upd(cid,uid,f"ax:g:{s['token']}:{n}",s["mid"]),ctx)
+    for idx in range(15):
+        assert (s["item"].prompt,s["item"].answer) not in used
+        used.add((s["item"].prompt,s["item"].answer))
+        await answer(s,502,False)
+        await answer(s,502)
+        assert score(502)==0
+        await answer(s,503,cid=E)
+        assert score(503,E)==0
+        await answer(s,504)
+        assert s["scores"][504]==(idx+1)*5
+        await answer(s,501)
+        assert score(501)==19
+        await next_question(s)
+    assert I not in g.SESSIONS and score(504)==75
     a.ENTRY_LAST.clear()
-    await b.game_command(upd(I,501,text='/quiz'),ctx)
-    s=a.get_progress(I,501,'quiz')
-    assert s['stage']==10 and not used.intersection(s['remaining'])
-    await b.game_command(upd(E,501,text='/quiz'),ctx)
-    assert not a.get_progress(E,501,'quiz')
-    await b.game_command(upd(I,505,text='/image'),ctx)
-    s=a.get_progress(I,505,'image');item=a.current_question(s,'image')
-    await b.callback(upd(I,505,f"ax:s:image:{s['token']}:{a.choices(item,s['token']).index(item.answer)}",s['message_id']),ctx)
-    assert a.get_progress(I,505,'image')['stage']==1
-    await b.game_command(upd(I,505,text='/speed'),ctx)
-    s=a.get_progress(I,505,'speed');ctx.args=a.current_question(s,'speed').answer.split()
-    await b.game_command(upd(I,505,text='/type '+ ' '.join(ctx.args)),ctx)
-    assert a.get_progress(I,505,'speed')['stage']==1
-    print('PASS stages: correct/wrong auto-advance, bonus, stale/non-owner click, pause/resume, group isolation, images, typing and legacy points')
-    m=await start_match('duel',510,511)
-    await a.handle_text(upd(I,512,text='موافق'),ctx)
-    assert m['phase']=='invite'
-    await accept(m,511)
-    assert len(set(m['questions']))==15
-    for _ in range(15):
-        round=m['round'];correct=m['correct']
-        await callback(m,510,f'a:{round}:{correct}')
-        await callback(m,510,f'a:{round}:{(correct+1)%4}')
-        await callback(m,511,f'a:{round}:{(correct+1)%4}')
-    assert I not in a.MATCHES and score(510)==75 and score(511)==0 and len(fb.restrict)==1
-    assert fb.restrict[0]['user_id']==511 and 295<(fb.restrict[0]['until_date']-a.datetime.now(a.timezone.utc)).total_seconds()<=300
-    m=await start_match('duel',510,100);await accept(m,100)
-    assert 'مستثنى' in await a.temporary_mute(m,100,5)
-    fb.status[511]='restricted'
-    assert 'رتبته' in await a.temporary_mute(m,511,5)
-    fb.status.clear();await a.finish(m,'test')
-    m=await start_match('duel',513,514);await accept(m,514)
-    for _ in range(15):
-        r=m['round'];correct=m['correct']
-        await callback(m,513,f'a:{r}:{correct}');await callback(m,514,f'a:{r}:{correct}')
-    assert len(fb.restrict)==1 and score(513)==score(514)==75
-    print('PASS duel: typed acceptance by intended person, 15 unique randomized rounds, duplicate answer blocked, 5-minute mute, owner/restricted exemption, draw')
+    await a.start_round(upd(I,501),ctx,"quiz")
+    assert (g.SESSIONS[I]["item"].prompt,g.SESSIONS[I]["item"].answer) not in used
+    b.game_set_state(I,100,blocked=True);assert I not in g.SESSIONS
+    b.game_set_state(I,100,blocked=False)
+    await a.start_round(upd(E,501),ctx,"quiz");assert E not in g.SESSIONS
+    for kind in ("letters","scramble","colors","whoami","image","speed","duel"):
+        a.ENTRY_LAST.clear()
+        await a.start_round(upd(I,501),ctx,kind);s=g.SESSIONS[I];item=s["item"]
+        if item.kind=="text":
+            await a.handle_text(upd(I,505,text="جواب: "+item.answer),ctx)
+        elif item.kind=="typing":
+            ctx.args=item.answer.split();await b.game_command(upd(I,505,text="/type "+item.answer),ctx)
+        else:await answer(s,505)
+        assert s["scores"][505]==5,(kind,s)
+        if kind=="duel":
+            for k in range(14):
+                await next_question(s);await answer(s,506)
+            assert I not in g.SESSIONS and score(506)==70
+        else:g.drop(I)
+    assert score(505)==35 and not fb.restrict
+    print("PASS community first-correct scoring, wrong attempt isolation, stale buttons, 15 rounds, text/visual/speed, persistent deck, central disable")
+    for kind in ("dice","football","basketball"):
+        await a.start_round(upd(I,505),ctx,kind);s=g.SESSIONS[I]
+        for uid in (501,502,503):
+            await b.callback(upd(I,uid,f"ax:g:{s['token']}:roll",s["mid"]),ctx)
+        assert len(s["rolls"])==3
+        await b.callback(upd(I,501,f"ax:g:{s['token']}:roll",s["mid"]),ctx)
+        assert len(s["rolls"])==3
+        winner=max(s["rolls"],key=s["rolls"].get);old=score(winner)
+        await g.native_finish(s)
+        assert score(winner)==old+5
+    print("PASS communal native games")
     m=await start_match('chair',520,521);await accept(m,521)
     for i in range(1,14):
         await a.handle_text(upd(I,520,text=f'سؤال {i}'),ctx)
@@ -150,7 +153,7 @@ async def run():
     await a.handle_text(upd(I,520,text='سؤال: ما أجمل فصل؟'),ctx)
     assert not m['safe_question']
     await a.handle_text(upd(I,523,text='رفض'),ctx)
-    assert len(fb.restrict)==2
+    assert len(fb.restrict)==1
     print('PASS chair: challenger asks 13, target answers, 1 point, simulated 15-minute timer penalty, custom question exemption')
     m=await start_match('xo',530,531);await accept(m,531)
     await callback(m,531,'cell:8');assert m['slots'][8]==''
@@ -165,12 +168,10 @@ async def run():
     m=await start_match('chess',540,541);await accept(m,541)
     b.game_set_state(I,100,blocked=True);assert I not in a.MATCHES and not b.game_enabled(I)
     b.game_set_state(I,100,blocked=False)
-    for kind in ('dice','football','basketball'):
-        b.GAME_NATIVE_LAST.clear();await b.game_command(upd(I,505,text='/'+kind),ctx);b.GAME_MENU_LAST.clear()
     print('PASS board: XO correct turns/winner, chess rejects illegal action, checkmate, central block cancels match, native games')
     # Titles and automatic virtual totals use legacy score events without resetting them.
     e=a.extra
-    assert len(b.GAME_LABELS)==18 and len(a.BANKS["logos"])==1200
+    assert len(b.GAME_LABELS)==22 and len(a.BANKS["logos"])==1200
     assert all(len(a.BANKS["logo_"+k])==200 for k in a.logos.TITLES)
     assert "لاعب جديد" in e.title(0) and "مبتدئ" in e.title(50) and "إمبراطور" in e.title(10000)
     assert all(str(n) in e.ladder().replace(",","") for n,_ in e.TITLES)
@@ -186,10 +187,10 @@ async def run():
     assert I not in e.BOARDS and "إمبراطور" in u.callback_query.edits[-1][0]
     # Test the logo category button via callback, then score a real visual question.
     u=upd(I,600,"ax:l:cars",778);await a.callback(u,ctx)
-    s=a.get_progress(I,600,"logo_cars");assert s and s["message_id"]
-    q=a.current_question(s,"logo_cars")
-    await b.callback(upd(I,600,f"ax:s:logo_cars:{s['token']}:{a.choices(q,s['token']).index(q.answer)}",s["message_id"]),ctx)
-    assert a.get_progress(I,600,"logo_cars")["stage"]==1 and e.total(I,600)==55
+    s=g.SESSIONS[I];assert s["kind"]=="logo_cars"
+    await answer(s,600)
+    assert e.total(I,600)==55
+    g.drop(I)
     # Safe chair withdrawal/refusal: target loses and receives individual 15-minute restriction.
     m=await start_match("chair",520,524);await accept(m,524)
     await a.handle_text(upd(I,520,text="سؤال 4"),ctx)
@@ -202,16 +203,16 @@ async def run():
     assert not b.db.execute("SELECT 1 FROM tg_arcade_v4_mutes WHERE chat_id=? AND user_id=?",(I,524)).fetchone()
     # Snake: correct-owner actions only, reverse direction invalid, food immediately persisted.
     await a.start_round(upd(I,610),ctx,"snake")
-    sn=e.SNAKES[(I,610)]
+    sn=e.SNAKES[(I,0)]
     sn["food"]=(4,4)
     data=f"ax:n:{sn['id']}:{sn['step']}:r"
     await b.callback(upd(I,611,data,sn["mid"]),ctx)
-    assert sn["step"]==0
+    assert sn["step"]==1 and e.total(I,611)==5
     await b.callback(upd(I,610,data,sn["mid"]),ctx)
-    assert sn["step"]==1 and e.total(I,610)==5
-    await b.callback(upd(I,610,data,sn["mid"]),ctx)
-    assert e.total(I,610)==5
-    assert e.snake_move(sn,"l")=="reverse"
+    assert sn["step"]==1 and e.total(I,610)==0
+    await b.callback(upd(I,610,f"ax:n:{sn['id']}:{sn['step']}:u",sn["mid"]),ctx)
+    assert sn["step"]==2
+    assert e.snake_move(sn,"d")=="reverse"
     # Baloot: four distinct people, protected DM play, all cards legal, 8 tricks/32 cards.
     await a.start_round(upd(I,620),ctx,"baloot")
     m=e.BALLOTS[I]
@@ -248,6 +249,37 @@ async def run():
             assert sum(mm["raw"])==(130 if variant is None else 162)
             assert sum(e.hand_score(mm))>= (26 if variant is None else 16)
     print("PASS titles, top 10, category quiz, protected game mute/unmute, snake, Baloot private play and 50 rule simulations")
+    mod=a.moderation
+    b.db.execute("INSERT INTO deputy_owners(user_id,added_by,added_at) VALUES(?,?,?)",(301,100,b.now()))
+    b.db.execute("INSERT INTO deputy_owners(user_id,added_by,added_at) VALUES(?,?,?)",(302,100,b.now()))
+    b.db.execute("INSERT INTO staff_capabilities VALUES(?,?,?,?,?)",(301,"members",I,100,b.now()))
+    b.db.execute("INSERT OR REPLACE INTO external_group_capabilities(chat_id,capability,enabled,granted_at) VALUES(?,?,?,?)",(E,"members",1,b.now()))
+    b.db.execute("INSERT INTO group_mutes VALUES(?,?,?,?)",(I,701,100,b.now()))
+    b.db.execute("INSERT INTO group_mutes VALUES(?,?,?,?)",(E,701,201,b.now()))
+    b.db.commit()
+    fb.status[201]="creator"
+    fb.status[701]="restricted"
+    assert await mod.allowed(fb,100,I)
+    assert await mod.allowed(fb,301,I)
+    assert not await mod.allowed(fb,302,I)
+    assert await mod.allowed(fb,201,E)
+    assert not await mod.allowed(fb,201,I)
+    assert not await mod.allowed(fb,100,E)
+    assert not await mod.allowed(fb,701,I)
+    text,mark=await mod.list_card(fb,I,0)
+    assert "701" in text and "كتم إداري" in text and "عضو 701" in text
+    await mod.release(fb,I,701,301)
+    assert not b.db.execute("SELECT 1 FROM group_mutes WHERE chat_id=? AND user_id=701",(I,)).fetchone()
+    assert b.db.execute("SELECT 1 FROM group_mutes WHERE chat_id=? AND user_id=701",(E,)).fetchone()
+    u=upd(I,301,f"ax:mod:id:{I}",778);await b.callback(u,ctx)
+    u=upd(I,301,text="ID",reply=NS(from_user=user(704)))
+    assert await mod.handle_text(u,ctx) and "704" in u.effective_message.responses[0][0]
+    u=upd(I,100,text="/start");ctx.args=[]
+    await b.start(u,ctx)
+    launch=u.effective_message.responses[-1][1]["reply_markup"]
+    assert any(x.callback_data==f"ax:mod:id:{I}" for row in launch.inline_keyboard for x in row)
+    assert any(x.callback_data=="gm:menu" for row in launch.inline_keyboard for x in row)
+    print("PASS scoped mute list, names, release from one group, reply ID, deputy grants, external isolation, start menu")
     assert b.db.execute('PRAGMA integrity_check').fetchone()[0]=='ok' 
 asyncio.run(run())
 def fake_poll(self,**kwargs):
