@@ -69,3 +69,25 @@ dialog{background:#f8fafc;border:3px solid var(--gold);border-radius:15px;width:
 dialog::backdrop{background:#102030bd}.dialog-header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:7px}
 dialog img{display:block;max-width:100%;max-height:75dvh;object-fit:contain;margin:auto}
 @media(min-width:680px){.frame{padding:20px}.section-head{margin-top:20px}.study-table{min-width:960px}.gpa-container{max-width:800px;margin-inline:auto}.gpa-hero{max-width:800px;margin-inline:auto}}
+
+.term-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin:10px auto;max-width:800px}
+.term-tabs button{color:var(--navy);background:#e8eef5;padding:9px 2px;border:1px solid #d4dfe9;font-size:12px}
+.term-tabs button.active{background:var(--navy);color:var(--goldlight);border-color:var(--gold)}
+.term-panel{border:1.5px solid var(--gold);border-radius:13px;overflow:hidden;background:#fff;padding:10px;max-width:800px;margin:0 auto 16px}
+.term-panel .term-title{margin:0 0 8px;font-size:17px}
+.mode-select{margin-bottom:8px}.mode-select select{font-size:14px}
+.term-courses{border:1px solid #cbd5df;border-radius:8px;overflow:hidden;margin-top:10px}
+.course-table th{padding:9px 2px;font-size:11px}
+.course-table th:first-child{width:42%}.course-table th:nth-child(2){width:18%}.course-table th:nth-child(3){width:24%}.course-table th:last-child{width:16%}
+.course-table td{padding:5px 3px;height:52px;font-size:13px}
+.course-table input{padding:9px 3px;font-size:16px}
+.course-table input.num{text-align:center;direction:ltr;font-variant-numeric:tabular-nums}
+.course-table .letter{font-weight:700;color:var(--green);direction:ltr}
+.summary-fields{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px 0}
+.summary-fields input{text-align:center;direction:ltr}
+.term-result{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:10px}
+.term-result div{padding:9px 4px;background:#e1efe7;color:var(--green);border-radius:8px;text-align:center;font-size:12px}
+.term-result strong{display:block;font-size:23px;line-height:1.5;font-variant-numeric:tabular-nums}
+.gpa-table td{height:45px;padding:6px 3px}
+.grade-scale{background:#e8eef5;padding:9px 10px;border-radius:9px;font-size:12px;line-height:1.7;margin-top:10px}
+.grade-scale summary{font-weight:700;cursor:pointer}.grade-scale p{margin:8px 0 0}
