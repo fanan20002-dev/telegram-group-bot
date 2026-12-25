@@ -111,7 +111,7 @@ def snake_food(body,n=8):
     return random.choice(free) if free else None
 def snake_state(cid,uid,name):
     body=[(3,4),(2,4),(1,4)]
-    return {"id":tag(),"cid":cid,"uid":uid,"name":name,"body":body,"dir":"r","food":snake_food(body),"points":0,"step":0,"mid":0,"last":time.monotonic()}
+    return {"id":tag(),"cid":cid,"uid":uid,"name":name,"body":body,"dir":"r","food":snake_food(body),"points":0,"step":0,"mid":0,"scores":{},"names":{},"moves":{},"last":time.monotonic()}
 def snake_move(s,direction):
     if direction not in DIRECTIONS:return "invalid"
     dx,dy=DIRECTIONS[direction];ox,oy=DIRECTIONS[s["dir"]]
@@ -127,7 +127,7 @@ def snake_card(s):
     body=set(s["body"]);head=s["body"][0]
     grid="\n".join("".join("🐍" if (x,y)==head else "🟩" if (x,y) in body else "🍎" if (x,y)==s["food"] else "⬛" for x in range(8)) for y in range(8))
     pref=f"ax:n:{s['id']}:{s['step']}:"
-    text=f"🐍 الثعبان — {s['name']}\nنقاط الجولة: {s['points']} | كل تفاحة +5\n{grid}\nاختر اتجاهًا للتحرك مربعًا واحدًا، ولا تصطدم بالجدار أو بجسم الثعبان."
+    text=f"🐍 الثعبان الجماعي — أي عضو يمكنه التحريك\nنقاط الجولة: {s['points']} | كل تفاحة +5\n{grid}\nاختر اتجاهًا للتحرك مربعًا واحدًا، ولا تصطدم بالجدار أو بجسم الثعبان."
     return text,kb([[bn("⬆️",pref+"u")],[bn("⬅️",pref+"l"),bn("⬇️",pref+"d"),bn("➡️",pref+"r")],[bn("⏹ إنهاء",pref+"end")]])
 async def snake_start(up,ctx):
     chat,user=up.effective_chat,up.effective_user
@@ -135,25 +135,33 @@ async def snake_start(up,ctx):
     # One session per user/group; stale boards and long-inactive sessions expire.
     for k,v in list(SNAKES.items()):
         if time.monotonic()-v["last"]>300:SNAKES.pop(k,None)
-    key=(chat.id,user.id);s=snake_state(*key,A.uidname(user));SNAKES[key]=s
+    key=(chat.id,0)
+    if key in SNAKES:return await A.say(up,"هناك ثعبان جماعي جارٍ. شارك بأزرار الاتجاهات في اللوحة الحالية.")
+    s=snake_state(chat.id,user.id,A.uidname(user));SNAKES[key]=s
     if up.callback_query:await up.callback_query.answer()
     text,markup=snake_card(s)
     msg=await ctx.bot.send_message(chat_id=chat.id,text=text,reply_markup=markup);s["mid"]=msg.message_id
 async def snake_callback(up,ctx,parts):
     chat,user,q=up.effective_chat,up.effective_user,up.callback_query
     if not await A.valid(ctx.bot,chat,user):return await q.answer("الألعاب غير متاحة.",show_alert=True)
-    key=(chat.id,user.id);s=SNAKES.get(key)
+    key=(chat.id,0);s=SNAKES.get(key)
     if not s or len(parts)!=5 or parts[2]!=s["id"] or parts[3]!=str(s["step"]) or q.message.message_id!=s["mid"] or time.monotonic()-s["last"]>300:
         return await q.answer("انتهت الجولة أو هذا الزر ليس لك. افتح /snake.",show_alert=True)
-    move=parts[4];res="ended" if move=="end" else snake_move(s,move)
+    move=parts[4]
+    if move=="end" and user.id!=s["uid"] and not await CORE["game_can_manage_live"](ctx.bot,user.id,chat.id):return await q.answer("الإيقاف للمنشئ أو الإدارة.")
+    if SNAKES.get(key) is not s or str(s["step"])!=parts[3]:return await q.answer("تحرك الثعبان بالفعل.")
+    if move!="end" and time.monotonic()-s["moves"].get(user.id,-1e9)<0.8:return await q.answer("انتظر لحظة حتى يشارك الآخرون.")
+    s["moves"][user.id]=time.monotonic();res="ended" if move=="end" else snake_move(s,move)
     if res in ("invalid","reverse"):return await q.answer("اختر اتجاهًا صالحًا.")
     if res in ("eat","full"):
         CORE["game_record"](chat.id,f"snake:{s['id']}:{s['step']}",user.id,A.uidname(user),"snake",5,False)
+        s["scores"][user.id]=s["scores"].get(user.id,0)+5;s["names"][user.id]=A.uidname(user)
     if res in ("collision","ended","full"):
         if res=="full":
-            CORE["game_record"](chat.id,f"snake:{s['id']}:win",user.id,A.uidname(user),"snake",10,True);s["points"]+=10
+            CORE["game_record"](chat.id,f"snake:{s['id']}:win",user.id,A.uidname(user),"snake",10,True);s["points"]+=10;s["scores"][user.id]=s["scores"].get(user.id,0)+10;s["names"][user.id]=A.uidname(user)
         SNAKES.pop(key,None);await q.answer()
-        return await q.edit_message_text(f"🐍 {'🏆 اكتملت اللوحة!' if res=='full' else 'انتهت الجولة'}\n{s['name']} — {s['points']} نقطة محفوظة.",reply_markup=kb([[bn("🔄 جولة جديدة","gm:play:snake"),bn("⬅️ الألعاب","gm:menu")]]))
+        ranking="\n".join(f"{s['names'][u]} — {v} نقطة" for u,v in sorted(s["scores"].items(),key=lambda x:-x[1])[:10]) or "لا نقاط في هذه الجولة."
+        return await q.edit_message_text(f"🐍 {'🏆 اكتملت اللوحة!' if res=='full' else 'انتهت الجولة'}\n{s['points']} نقطة محفوظة.\n{ranking}",reply_markup=kb([[bn("🔄 جولة جديدة","gm:play:snake"),bn("⬅️ الألعاب","gm:menu")]]))
     await q.answer("🍎 +5" if res=="eat" else None)
     text,markup=snake_card(s);await q.edit_message_text(text,reply_markup=markup)
 
