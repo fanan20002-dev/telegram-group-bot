@@ -55,7 +55,13 @@ function termValid(t){
   const hours=t.hours===""||(/^\d{1,3}$/.test(t.hours)&&Number(t.hours)>=1&&Number(t.hours)<=200);
   return {grade,hours};
 }
-function allTermsValid(){return state.gpa?.terms.every(t=>{const v=termValid(t);return v.grade&&v.hours;});}
+function courseValid(c){
+  return {hours:c.hours===""||(/^\d{1,2}$/.test(c.hours)&&Number(c.hours)>=1&&Number(c.hours)<=30),
+    score:c.score===""||(/^(?:\d{1,3}(?:\.\d{0,2})?|\.\d{1,2})$/.test(c.score)&&Number(c.score)<=100)};
+}
+const gradeBands=[[95,"A+","5"],[90,"A","4.75"],[85,"B+","4.5"],[80,"B","4"],[75,"C+","3.5"],[70,"C","3"],[65,"D+","2.5"],[60,"D","2"],[0,"F","1"]];
+function courseGrade(c){return c.score!==""&&courseValid(c).score?gradeBands.find(b=>Number(c.score)>=b[0]):null;}
+function allTermsValid(){return state.gpa?.terms.every(t=>{const v=termValid(t);return v.grade&&v.hours&&t.courses.every(c=>{const v=courseValid(c);return v.hours&&v.score;});});}
 function gpaMicro(value){
   const [a,b=""]=value.split(".");return BigInt(a||"0")*1000000n+BigInt((b+"000000").slice(0,6));
 }
@@ -66,19 +72,30 @@ function rounded(points,hours){
   return (cents/100n).toString()+"."+(cents%100n).toString().padStart(2,"0");
 }
 function calculate(terms){
-  let points=0n,total=0;const cumulative=[];
+  let points=0n,total=0;const cumulative=[],semester=[],semester_hours=[],grades=[];
   for(const t of terms){
+    let h=0,p=0n;const labels=[];
+    for(const c of t.courses){
+      const grade=courseGrade(c);labels.push(grade?.[1]??null);
+      if(t.mode==="courses"&&grade&&c.hours!==""&&courseValid(c).hours){const n=Number(c.hours);h+=n;p+=gpaMicro(grade[2])*BigInt(n);}
+    }
     const v=termValid(t);
-    if(v.grade&&v.hours&&t.gpa!==""&&t.hours!==""){
-      const h=Number(t.hours);total+=h;points+=gpaMicro(t.gpa)*BigInt(h);
-      cumulative.push(rounded(points,total));
-    }else cumulative.push(null);
+    if(t.mode==="summary"&&v.grade&&v.hours&&t.gpa!==""&&t.hours!==""){h=Number(t.hours);p=gpaMicro(t.gpa)*BigInt(h);}
+    semester.push(rounded(p,h));semester_hours.push(h);grades.push(labels);
+    total+=h;points+=p;cumulative.push(h?rounded(points,total):null);
   }
-  return {cumulative,total_hours:total,final:rounded(points,total)};
+  return {cumulative,semester,semester_hours,grades,total_hours:total,final:rounded(points,total)};
 }
 function showGpaResult(result){
   $("finalGpa").textContent=result.final??"—";$("totalHours").textContent=String(result.total_hours);
-  result.cumulative.forEach((v,i)=>{$("cumulative"+i).textContent=v??"—";});
+  result.cumulative.forEach((v,i)=>{
+    $("cumulative"+i).textContent=v??"—";
+    $("termGpa"+i).textContent=result.semester[i]??"—";
+    $("termHours"+i).textContent=String(result.semester_hours[i]);
+    $("semesterValue"+i).textContent=result.semester[i]??"—";
+    $("semesterHours"+i).textContent=String(result.semester_hours[i]);
+    result.grades[i].forEach((grade,j)=>{$("grade"+i+"_"+j).textContent=grade??"—";});
+  });
 }
 async function saveLoop(kind){
   const c=channels[kind];
@@ -94,7 +111,7 @@ async function saveLoop(kind){
         state.pages=r.pages;
         updateList();
       }else{
-        if(!allTermsValid())throw new ApiError(400,"تحقق من المعدل (0–5) والساعات الصحيحة (1–200).");
+        if(!allTermsValid())throw new ApiError(400,"تحقق من المعدل (0–5)، ودرجة المادة (0–100)، والساعات الصحيحة.");
         const snapshot=clone(state.gpa);
         const r=await api("save-gpa",{terms:snapshot.terms,revision:snapshot.revision});
         state.gpa.revision=r.gpa.revision;
@@ -186,21 +203,70 @@ function renderStudy(){
 async function readPage(id){
   const r=await api("page",{id});state.page=r.page;resetChannel("study");renderStudy();
 }
+let activeTerm=0;
+function selectTerm(i){
+  activeTerm=i;
+  for(let j=0;j<4;j++){
+    $("termPanel"+j).hidden=j!==i;
+    $("termTab"+j).classList.toggle("active",j===i);
+    $("termTab"+j).setAttribute("aria-pressed",String(j===i));
+  }
+}
+function numericField(value,placeholder,label,maxLength,kind,onInput,valid){
+  const el=document.createElement("input");el.type="text";el.className="num";el.inputMode=kind;el.maxLength=maxLength;el.placeholder=placeholder;el.value=value;el.setAttribute("aria-label",label);
+  const paint=()=>{const ok=valid();el.classList.toggle("invalid",!ok);el.setAttribute("aria-invalid",String(!ok));};
+  paint();el.addEventListener("input",()=>{el.value=normalizeNum(el.value);onInput(el.value);paint();showGpaResult(calculate(state.gpa.terms));changed("gpa");});
+  return el;
+}
 function renderGpa(){
-  const body=$("gpaBody");body.replaceChildren();
+  const body=$("gpaBody"),tabs=$("termTabs"),panels=$("termPanels");body.replaceChildren();tabs.replaceChildren();panels.replaceChildren();
   const names=["الأول","الثاني","الثالث","الرابع"];
+  const make=(tag,text,cls)=>{const el=document.createElement(tag);if(text!==undefined)el.textContent=text;if(cls)el.className=cls;return el;};
   state.gpa.terms.forEach((term,i)=>{
-    const tr=document.createElement("tr");const name=document.createElement("td");name.textContent=names[i];tr.append(name);
+    const tr=make("tr");tr.append(make("td",names[i]));
+    for(const [id,cls] of [["termGpa",""],["termHours",""],["cumulative","cumulative"]]){const td=make("td","—",cls);td.id=id+i;tr.append(td);}
+    body.append(tr);
+    const tab=make("button",names[i]);tab.type="button";tab.id="termTab"+i;tab.addEventListener("click",()=>selectTerm(i));tabs.append(tab);
+    const panel=make("section",undefined,"term-panel");panel.id="termPanel"+i;panel.append(make("h2","الفصل "+names[i],"term-title"));
+    const label=make("label","طريقة الحساب","field mode-select");
+    const mode=make("select");mode.id="termMode"+i;mode.setAttribute("aria-label","طريقة حساب الفصل "+names[i]);
+    for(const [value,text] of [["courses","حساب من درجات المواد"],["summary","إدخال معدل فصلي سابق"]]){const option=make("option",text);option.value=value;mode.append(option);}
+    mode.value=term.mode;label.append(mode);panel.append(label);
+    const direct=make("div",undefined,"summary-fields");
     for(const key of ["gpa","hours"]){
-      const td=document.createElement("td"),el=document.createElement("input");el.type="text";el.inputMode=key==="gpa"?"decimal":"numeric";el.maxLength=key==="gpa"?8:3;el.placeholder=key==="gpa"?"0.00":"—";
-      el.value=term[key];el.setAttribute("aria-label",(key==="gpa"?"معدل الفصل ":"ساعات الفصل ")+names[i]);
-      const valid=()=>{const ok=termValid(term)[key==="gpa"?"grade":"hours"];el.classList.toggle("invalid",!ok);el.setAttribute("aria-invalid",String(!ok));};
-      valid();el.addEventListener("input",()=>{term[key]=normalizeNum(el.value);if(el.value!==term[key])el.value=term[key];valid();showGpaResult(calculate(state.gpa.terms));changed("gpa");});
-      td.append(el);tr.append(td);
+      const heading=key==="gpa"?"المعدل من 5":"الساعات المحتسبة";
+      const field=make("label",heading,"field");
+      field.append(numericField(term[key],key==="gpa"?"0.00":"—",(key==="gpa"?"معدل الفصل ":"ساعات الفصل ")+names[i],key==="gpa"?8:3,key==="gpa"?"decimal":"numeric",v=>{term[key]=v;},()=>termValid(term)[key==="gpa"?"grade":"hours"]));direct.append(field);
     }
-    const cumulative=document.createElement("td");cumulative.className="cumulative";cumulative.id="cumulative"+i;cumulative.textContent="—";tr.append(cumulative);body.append(tr);
+    const wrap=make("div");wrap.append(make("p","أدخل اسم المادة، وساعاتها، ودرجتها من 100. التقدير يظهر تلقائيًا.","hint"));
+    const box=make("div",undefined,"term-courses"),table=make("table",undefined,"course-table"),head=make("thead"),hr=make("tr");
+    for(const title of ["اسم المادة","الساعات","الدرجة /100","التقدير"])hr.append(make("th",title));
+    head.append(hr);table.append(head);
+    const rows=make("tbody");
+    term.courses.forEach((c,j)=>{
+      const row=make("tr"),name=make("td"),hours=make("td"),score=make("td"),letter=make("td","—","letter");
+      const suffix=" "+(j+1)+" للفصل "+names[i];
+      name.append(inputFor(c.name,"المادة "+(j+1),v=>{c.name=v;changed("gpa");},"اسم المادة"+suffix));
+      hours.append(numericField(c.hours,"—","ساعات المادة"+suffix,2,"numeric",v=>{c.hours=v;},()=>courseValid(c).hours));
+      score.append(numericField(c.score,"—","درجة المادة"+suffix,6,"decimal",v=>{c.score=v;},()=>courseValid(c).score));
+      letter.id="grade"+i+"_"+j;row.append(name,hours,score,letter);rows.append(row);
+    });
+    table.append(rows);box.append(table);wrap.append(box);panel.append(wrap,direct);
+    const switchMode=()=>{wrap.hidden=term.mode!=="courses";direct.hidden=term.mode!=="summary";};
+    switchMode();mode.addEventListener("change",()=>{
+      const v=termValid(term);
+      if(!v.grade||!v.hours||!term.courses.every(c=>{const valid=courseValid(c);return valid.hours&&valid.score;})){
+        mode.value=term.mode;status("صحح الخانات المميزة قبل تغيير طريقة الحساب.",true);return;
+      }
+      term.mode=mode.value;switchMode();showGpaResult(calculate(state.gpa.terms));changed("gpa");
+    });
+    const result=make("div",undefined,"term-result");
+    for(const [labelText,id] of [["المعدل الفصلي / 5","semesterValue"],["الساعات المحتسبة","semesterHours"]]){
+      const cell=make("div",labelText),strong=make("strong","—");strong.id=id+i;cell.append(strong);result.append(cell);
+    }
+    panel.append(result);panels.append(panel);
   });
-  showGpaResult(calculate(state.gpa.terms));
+  selectTerm(activeTerm);showGpaResult(calculate(state.gpa.terms));
 }
 async function withBusy(fn){
   if(state.busy||!state.loaded)return;
