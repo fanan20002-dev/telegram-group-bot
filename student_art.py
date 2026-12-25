@@ -97,7 +97,8 @@ def prayer_image(city,date_label,hijri_label,rows):
 
 def gpa_image(terms,result):
     """Four linked academic terms, navy and gold, matching the study tracker."""
-    w,h=1200,980;im,d=frame(w,h)
+    details=[(i,t) for i,t in enumerate(terms) if t.get("mode")=="courses" and any(any(c.values()) for c in t["courses"])]
+    w,h=1200,980+len(details)*455;im,d=frame(w,h)
     d.rounded_rectangle((55,50,w-55,252),radius=24,fill=NAVY)
     fit(d,"حاسبة المعدل الجامعي",(65,55,w-65,126),50,"#F3D995")
     fit(d,(result.get("final") or "—")+" / 5.00",(65,128,w-65,200),62,"#FFFFFF")
@@ -108,11 +109,25 @@ def gpa_image(terms,result):
         fit(d,label,(edges[i],285,edges[i+1],353),33,"#F3D995")
     for j,t in enumerate(terms):
         y=373+j*110
-        labels=[result["cumulative"][j] or "—",t["hours"] or "—",t["gpa"] or "—",("الأول","الثاني","الثالث","الرابع")[j]]
+        labels=[result["cumulative"][j] or "—",str(result["semester_hours"][j]) if result["semester_hours"][j] else "—",result["semester"][j] or "—",("الأول","الثاني","الثالث","الرابع")[j]]
         for i,label in enumerate(labels):
             d.rounded_rectangle((edges[i]+5,y,edges[i+1]-5,y+96),radius=12,fill="#E1EFE7" if i==0 else LIGHT)
             fit(d,label,(edges[i]+5,y,edges[i+1]-5,y+96),39,GREEN if i==0 else NAVY)
     d.rounded_rectangle((60,820,w-60,890),radius=15,fill=NAVY)
     fit(d,"مجموع الساعات المحتسبة: "+str(result["total_hours"]),(75,822,w-75,888),35,"#F3D995")
-    fit(d,"الحساب مرجح بالساعات ويتضمن الفصول المكتملة فقط",(65,905,w-65,946),27,BRONZE)
+    fit(d,"الحساب مرجح بالساعات ويتضمن المواد المكتملة فقط",(65,905,w-65,946),27,BRONZE)
+    for k,(i,t) in enumerate(details):
+        y=970+k*455
+        d.rounded_rectangle((60,y,w-60,y+58),radius=12,fill=NAVY)
+        fit(d,"مواد الفصل "+("الأول","الثاني","الثالث","الرابع")[i],(65,y,w-65,y+58),33,"#F3D995")
+        cols=[60,232,465,650,1140]
+        for j,label in enumerate(["التقدير","الدرجة / 100","الساعات","اسم المادة"]):
+            d.rounded_rectangle((cols[j]+3,y+66,cols[j+1]-3,y+105),radius=8,fill=NAVY)
+            fit(d,label,(cols[j],y+66,cols[j+1],y+105),23,"#F3D995")
+        for r,c in enumerate(t["courses"]):
+            yy=y+111+r*52
+            values=[result["grades"][i][r] or "—",c["score"] or "—",c["hours"] or "—",c["name"] or ("المادة "+str(r+1))]
+            for j,value in enumerate(values):
+                d.rounded_rectangle((cols[j]+3,yy,cols[j+1]-3,yy+47),radius=8,fill=LIGHT)
+                fit(d,value,(cols[j]+3,yy,cols[j+1]-3,yy+47),26)
     return output(im,"المعدل_الجامعي.png","PNG")
