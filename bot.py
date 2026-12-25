@@ -20588,10 +20588,13 @@ def game_group_row(cid):
 
 
 def game_group_state(cid):
-    row = db.execute("SELECT enabled,owner_blocked FROM tg_arcade_v2_group_settings WHERE chat_id=?", (int(cid),)).fetchone()
-    if row:
-        return bool(row[0]), bool(row[1])
+    row = db.execute("SELECT enabled,owner_blocked,updated_by FROM tg_arcade_v2_group_settings WHERE chat_id=?", (int(cid),)).fetchone()
     group = game_group_row(cid)
+    if row:
+        # Legacy automatic defaults are not explicit administrator choices.
+        if group and group[0] and not row[2] and not row[1]:
+            return True, False
+        return bool(row[0]), bool(row[1])
     return (bool(group and group[0]), False)
 
 
