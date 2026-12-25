@@ -4140,6 +4140,10 @@ async def get_verified_active_watched_groups(bot, limit=None):
 async def start(update, context):
     remember_delegated_user(update.effective_user)
     if update.effective_chat.type == ChatType.PRIVATE:
+        if context.args and (context.args[0]=="quran" or re.fullmatch(r"quran_\d{1,3}",context.args[0])):
+            n=int(context.args[0].split("_")[1]) if "_" in context.args[0] else None
+            if n is not None and not 1<=n<=114:n=None
+            return await member_services.quran_services.show(update,context,n=n)
         if context.args and context.args[0] in ("study","gpa","prayer"):
             return await member_services.student_services.command(update, context, context.args[0])
         # Deep-link from an external group opens the isolated external-owner panel directly.
@@ -4177,7 +4181,7 @@ async def start(update, context):
             "⚙️ للوصول إلى لوحة الإدارة وإدارة الخدمات، استخدم الأمر:\n\n"
             "/panel\n\n"
             "✨ حــمــايــة مــوثــوقــة، وإدارة مــنــظــمــة، وتــحــكــم أكــثــر كــفــاءة.",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🎓 حاسبة المعدل",callback_data="svc:student:gpa"),InlineKeyboardButton("📋 جدول المتابعة",callback_data="svc:student:study")],[InlineKeyboardButton("🕋 مواقيت الصلاة",callback_data="svc:p:menu")]])
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🎓 حاسبة المعدل",callback_data="svc:student:gpa"),InlineKeyboardButton("📋 جدول المتابعة",callback_data="svc:student:study")],[InlineKeyboardButton("🕋 مواقيت الصلاة",callback_data="svc:p:menu"),InlineKeyboardButton("📖 القرآن الكريم",callback_data="svc:q:menu")]])
         )
     else:
         register_group(update.effective_chat, update.effective_user)
@@ -4216,7 +4220,8 @@ async def help_cmd(update, context):
         "🏆 /top — المتصدرون | /mypoints — نقاطي (داخل القروب).\n"
         "🕰️ /time أو /date — الوقت والتاريخ | /calendar — التقويم المزدوج.\n"
         "☀️ /morning — أذكار الصباح | /evening — أذكار المساء. أو اكتب «الوقت»، «التاريخ»، «التقويم».\n"
-        "🕋 /prayer — مواقيت الصلاة السعودية | 🎓 /gpa — حاسبة المعدل | 📋 /study — جدول المتابعة الشخصي بالخاص."
+        "🕋 /prayer — مواقيت الصلاة السعودية | 🎓 /gpa — حاسبة المعدل | 📋 /study — جدول المتابعة الشخصي بالخاص.\n"
+        "📖 /quran — القرآن الكريم بصوت الشيخ ماهر المعيقلي، أو اكتب /quran الكهف."
     )
     if is_owner(uid):
         text += (
@@ -19671,6 +19676,7 @@ class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         from urllib.parse import urlparse
         path = urlparse(self.path).path
+        if member_services.quran_services.quran_web.handle_get(self,path):return
         if member_services.student_services.student_web.handle_get(self,path):return
         if path == "/health":
             try:
@@ -19690,6 +19696,7 @@ class HealthHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         from urllib.parse import urlparse
         path=urlparse(self.path).path
+        if member_services.quran_services.quran_web.handle_post(self,path,TOKEN,DB_PATH):return
         if member_services.student_services.student_web.handle_post(self,path,TOKEN,DB_PATH):return
         uid=self._user_id()
         if not uid: self._json(401,{"error":"تعذر التحقق من تيليجرام؛ افتح الواجهة من زر البوت."}); return
@@ -21170,6 +21177,8 @@ member_services.install(globals())
 async def student_private_input(update, context):
     # Consume personal inputs before owner workflows or general filters.
     if await member_services.student_services.handle_private_text(update, context):
+        raise ApplicationHandlerStop
+    if await member_services.quran_services.handle_text(update, context):
         raise ApplicationHandlerStop
 
 
