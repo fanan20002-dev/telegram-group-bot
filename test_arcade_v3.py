@@ -280,6 +280,38 @@ async def run():
     assert any(x.callback_data==f"ax:mod:id:{I}" for row in launch.inline_keyboard for x in row)
     assert any(x.callback_data=="gm:menu" for row in launch.inline_keyboard for x in row)
     print("PASS scoped mute list, names, release from one group, reply ID, deputy grants, external isolation, start menu")
+    # Expired automatic protection mutes: don't write to Telegram if already
+    # expired, preserve overlapping manual/game mutes, and retain failed releases.
+    due="2026-01-01T00:00:00+00:00"
+    for uid in (801,802,803,804,805,806,807,808):
+        b.db.execute("INSERT INTO automatic_mutes(chat_id,user_id,muted_until,reason,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+            (I,uid,due,"test","active",b.now(),b.now()))
+    b.db.execute("INSERT INTO group_mutes VALUES(?,?,?,?)",(I,803,100,b.now()))
+    b.db.execute("INSERT INTO tg_arcade_v4_mutes VALUES(?,?,?,?)",(I,804,int(a.time.time())+900,"chair"))
+    b.db.commit()
+    for uid,status in ((801,"member"),(802,"left"),(803,"restricted"),(804,"restricted"),(805,"restricted"),(806,"kicked"),(807,"restricted")):fb.status[uid]=status
+    before=len(fb.restrict)
+    for uid,expected in ((801,"already_expired"),(802,"already_expired"),(803,"other_mute"),(804,"other_mute"),(806,"already_expired")):
+        assert await b.automatic_unmute_due(fb,I,uid,due,"")==expected
+    assert len(fb.restrict)==before
+    assert b.db.execute("SELECT 1 FROM group_mutes WHERE chat_id=? AND user_id=803",(I,)).fetchone()
+    assert b.db.execute("SELECT 1 FROM tg_arcade_v4_mutes WHERE chat_id=? AND user_id=804",(I,)).fetchone()
+    assert await b.automatic_unmute_due(fb,I,805,due,"")=="restored"
+    assert len(fb.restrict)==before+1 and fb.restrict[-1]["user_id"]==805
+    class RefusedBot(Fake):
+        async def restrict_chat_member(self,*args,**kwargs):return False
+    refused=RefusedBot();refused.status[807]="restricted"
+    try:await b.automatic_unmute_due(refused,I,807,due,"")
+    except RuntimeError:pass
+    else:raise AssertionError("Telegram refusal must not clear mute")
+    assert b.db.execute("SELECT status FROM automatic_mutes WHERE chat_id=? AND user_id=807",(I,)).fetchone()[0]=="active"
+    class NewRestriction(Fake):
+        async def get_chat_member(self,chat_id,user_id):
+            return NS(status="restricted",can_send_messages=False,until_date=a.datetime.now(a.timezone.utc)+a.timedelta(days=1))
+    new_mute=NewRestriction()
+    assert await b.automatic_unmute_due(new_mute,I,808,due,"")=="other_mute"
+    assert not new_mute.restrict
+    print("PASS automatic unmute: expired and departed accounts, overlapping manual/game mutes, confirmed recovery, retry on Telegram refusal")
     assert b.db.execute('PRAGMA integrity_check').fetchone()[0]=='ok' 
 asyncio.run(run())
 def fake_poll(self,**kwargs):
