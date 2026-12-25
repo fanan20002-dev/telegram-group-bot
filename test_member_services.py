@@ -25,7 +25,7 @@ except ModuleNotFoundError:
     telegram.WebAppInfo=type("WebAppInfo",(),{"__init__":lambda self,url:setattr(self,"url",url)})
     c=types.ModuleType("telegram.constants");c.ChatType=NS(GROUP="group",SUPERGROUP="supergroup",PRIVATE="private");sys.modules[c.__name__]=c
     e=types.ModuleType("telegram.error")
-    for name in ("BadRequest","Forbidden","RetryAfter"):setattr(e,name,type(name,(Exception,),{}))
+    for name in ("BadRequest","Forbidden","RetryAfter","TimedOut","NetworkError"):setattr(e,name,type(name,(Exception,),{}))
     sys.modules[e.__name__]=e
 import member_services as s
 from telegram.constants import ChatType
