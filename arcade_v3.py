@@ -5,7 +5,13 @@ import chess
 from telegram import InlineKeyboardMarkup,InlineKeyboardButton,ChatPermissions
 from telegram.constants import ChatType
 from telegram.error import BadRequest
-from arcade_banks import BANKS, CHAIR_QUESTIONS, image_bytes
+from arcade_banks import BANKS, CHAIR_QUESTIONS, image_bytes as base_image_bytes, q as bank_question
+import arcade_extra as extra
+import arcade_logo_bank as logos
+BANKS["logos"]=logos.build(bank_question)
+for _i,_cat in enumerate(("companies","clubs","cars","symbols","people","fiction")):
+    BANKS["logo_"+_cat]=BANKS["logos"][_i*200:(_i+1)*200]
+def image_bytes(spec):return logos.render(spec) if spec[0]=="identify" else base_image_bytes(spec)
 
 log=logging.getLogger("groupbot.arcade")
 CORE={}
@@ -24,7 +30,7 @@ XO_LINES=((0,1,2),(3,4,5),(6,7,8),(0,3,6),(1,4,7),(2,5,8),(0,4,8),(2,4,6))
 
 def db():return CORE["db"]
 def uidname(user):return CORE["game_name"](user)
-def label(kind):return CORE["GAME_LABELS"][kind]
+def label(kind):return "🔍 "+logos.TITLES[kind[5:]] if kind.startswith("logo_") else CORE["GAME_LABELS"][kind]
 def day():return CORE["game_day"]().isoformat()
 def btn(text,data):return InlineKeyboardButton(text,callback_data=data)
 def kb(rows):return InlineKeyboardMarkup(rows)
@@ -68,13 +74,18 @@ def install(g):
         completed_at TEXT NOT NULL,PRIMARY KEY(chat_id,match_id)
     );
     """)
+    db().execute("""CREATE TABLE IF NOT EXISTS tg_arcade_v4_mutes(
+        chat_id INTEGER NOT NULL,user_id INTEGER NOT NULL,expires_at INTEGER NOT NULL,
+        game TEXT NOT NULL,PRIMARY KEY(chat_id,user_id))""")
     db().commit()
+    extra.install(__import__(__name__),g)
 
 def set_state(cid,uid,enabled=None,blocked=None):
     OLD_SET(cid,uid,enabled=enabled,blocked=blocked)
     if not CORE["game_enabled"](cid):
         match=MATCHES.pop(cid,None)
         if match:cancel_timer(cid)
+        extra.disabled(cid)
 
 def get_progress(cid,uid,kind):
     row=db().execute("SELECT remaining,stage,cycle,correct,token,message_id FROM tg_arcade_v3_progress WHERE chat_id=? AND user_id=? AND kind=?",(cid,uid,kind)).fetchone()
@@ -113,7 +124,7 @@ def stage_card(s,kind,name,outcome=""):
 async def publish_stage(bot,cid,uid,kind,s,name,outcome="",query=None):
     text,markup=stage_card(s,kind,name,outcome);item=current_question(s,kind)
     try:
-        if query and kind!="image":
+        if query and not item.visual:
             await query.edit_message_text(text,reply_markup=markup)
             mid=query.message.message_id
         elif item.visual:
@@ -147,6 +158,7 @@ async def solo_start(update,context,kind):
     await publish_stage(context.bot,cid,uid,kind,s,uidname(user))
 
 def apply_answer(cid,uid,kind,s,item,correct,selection,name):
+    before=extra.total(cid,uid)
     token=s["token"];idx=s["remaining"][0];s["stage"]+=1
     s["correct"]+=int(correct)
     points=5*int(correct)+(10 if s["stage"]%10==0 else 0)
@@ -160,6 +172,7 @@ def apply_answer(cid,uid,kind,s,item,correct,selection,name):
         s["remaining"].pop(0);fill_cycle(s,kind);s.update(token=nonce(),message_id=0)
         save_progress(cid,uid,kind,s,False);db().commit()
     except Exception:db().rollback();raise
+    if points:extra.score_changed(cid,uid,name,before,extra.total(cid,uid))
     return points
 
 async def solo_callback(update,context,parts):
@@ -175,9 +188,9 @@ async def solo_callback(update,context,parts):
     if parts[1]=="p":
         s.update(token=nonce(),message_id=0);save_progress(cid,uid,kind,s)
         await query.answer("تم حفظ تقدمك.")
-        text=f"⏸️ تم حفظ المرحلة {s['stage']+1}. أرسل /{kind} للعودة، أو /games لاختيار لعبة أخرى."
+        text=f"⏸️ تم حفظ المرحلة {s['stage']+1}. أرسل /{('logos' if kind.startswith('logo_') else kind)} للعودة، أو /games لاختيار لعبة أخرى."
         try:
-            if kind=="image":await query.edit_message_caption(caption=text,reply_markup=None)
+            if current_question(s,kind).visual:await query.edit_message_caption(caption=text,reply_markup=None)
             else:await query.edit_message_text(text,reply_markup=None)
         except BadRequest:pass
         return
@@ -222,7 +235,7 @@ def arm(match,seconds):
                     # Only an approved low-stakes question can trigger a timeout penalty.
                     if match.get("safe_question"):
                         await finish_chair(match,"انتهت مهلة الإجابة.",penalty=True)
-                    else:await finish_chair(match,"انتهت مهلة السؤال المخصص دون عقوبة.",penalty=False)
+                    else:await finish_chair(match,"انتهت مهلة السؤال المخصص؛ سُجّلت خسارة دون كتم لحماية الخصوصية.",penalty=False)
                 else:await finish_chair(match,"انتهت مهلة طرح السؤال.",penalty=False)
             elif match["kind"] in BOARD_GAMES:await board_finish(match,"انتهت مهلة الدور.",winner=other(match,match["turn"]))
         except asyncio.CancelledError:pass
@@ -257,15 +270,27 @@ async def temporary_mute(m,loser,minutes):
     if m["kind"]=="duel" and loser==m["a"] and loser not in m.get("participants",set()):return "لم يُكتم منشئ التحدي لأنه لم يشارك في أي سؤال."
     if m["chat"].type!=ChatType.SUPERGROUP:return "تعذر الكتم: القروب لا يدعم هذه الصلاحية."
     try:
+        if db().execute("SELECT 1 FROM group_mutes WHERE chat_id=? AND user_id=?",(cid,loser)).fetchone() or db().execute("SELECT 1 FROM automatic_mutes WHERE chat_id=? AND user_id=? AND status='active'",(cid,loser)).fetchone():
+            return "لم يُكتم اللاعب لأن لديه قيدًا إداريًا سابقًا."
         member=await bot.get_chat_member(chat_id=cid,user_id=loser)
         if member.status!="member":return "لم يُكتم اللاعب بسبب رتبته أو قيوده السابقة."
         me=await bot.get_chat_member(chat_id=cid,user_id=bot.id)
         if me.status not in ("administrator","creator") or not getattr(me,"can_restrict_members",False):
             return "تعذر الكتم بسبب صلاحيات البوت."
         if MATCHES.get(cid) is not m or not enabled(cid):return "تم إيقاف التحدي دون كتم."
-        await bot.restrict_chat_member(chat_id=cid,user_id=loser,permissions=ChatPermissions.no_permissions(),
-            until_date=datetime.now(timezone.utc)+timedelta(minutes=minutes),use_independent_chat_permissions=True)
-        return f"🔇 كُتم الخاسر {minutes} دقيقة داخل هذا القروب فقط؛ ينتهي الكتم تلقائيًا."
+        info=await bot.get_chat(cid)
+        defaults=getattr(info,"permissions",None)
+        if defaults is None:return "تعذر التحقق من صلاحيات القروب؛ لم يتم الكتم."
+        flags=defaults.to_dict()
+        for k in ("can_send_messages","can_send_audios","can_send_documents","can_send_photos","can_send_videos","can_send_video_notes","can_send_voice_notes","can_send_polls","can_send_other_messages","can_add_web_page_previews"):flags[k]=False
+        until=datetime.now(timezone.utc)+timedelta(minutes=minutes)
+        if MATCHES.get(cid) is not m or not enabled(cid):return "تم إيقاف التحدي دون كتم."
+        result=await bot.restrict_chat_member(chat_id=cid,user_id=loser,permissions=ChatPermissions(**flags),
+            until_date=until,use_independent_chat_permissions=True)
+        if result is False:return "لم يؤكد تيليجرام تطبيق الكتم."
+        db().execute("INSERT OR REPLACE INTO tg_arcade_v4_mutes VALUES(?,?,?,?)",(cid,loser,int(until.timestamp()),m["kind"]));db().commit()
+        CORE["log_action"](cid,loser,"game_mute",f"{m['kind']}; {minutes} minutes")
+        return f"🔇 كُتم الخاسر {minutes} دقيقة عن الكتابة في هذا القروب فقط؛ يمكن للإشراف فك الكتم، وينتهي تلقائيًا."
     except Exception as exc:
         log.warning("Game penalty was not applied (%s)",type(exc).__name__);return "تعذر تطبيق الكتم؛ لم تتغير القيود السابقة."
 
@@ -275,7 +300,7 @@ def invite_text(m):
     if kind=="duel":
         return base+"15 سؤالًا عشوائيًا؛ 5 نقاط لكل إجابة صحيحة. لكل سؤال 60 ثانية. بعد اكتمال التحدي يكتم الخاسر 5 دقائق، إلا مالك البوت أو من لا يمكن كتمه. التعادل بلا عقوبة.\nللمتحدّى فقط: اكتب «موافق» في العام خلال 60 ثانية، أو «رفض». مشاركة المتحدّي بعد قراءة هذه الشروط تعني موافقته عليها. الانسحاب قبل انتهاء التحدي يلغي العقوبة."
     if kind=="chair":
-        return base+"يطرح المتحدّي 13 سؤالًا، 60 ثانية للإجابة بعد كل سؤال. 5 نقاط للإجابة و35 إضافية عند إكمال 13 إجابة. عدم الإجابة عن سؤال آمن من البنك خلال المهلة قد يؤدي إلى كتم ساعة، باستثناء مالك البوت. الأسئلة المخصصة يمكن تجاوزها دون عقوبة؛ اكتب «تجاوز» أو «انسحاب» عند عدم الارتياح.\nللمتحدّى: اكتب «موافق» في العام خلال 60 ثانية أو «رفض»."
+        return base+"أرسل /chair بالرد على رسالة العضو المطلوب تحدّيه.\n13 سؤالًا يطرحها المتحدّي، ومهلة 35 ثانية للإجابة عن كل سؤال. الفوز بإكمال 13 إجابة = نقطة واحدة. رفض أو تجاوز سؤال آمن من البنك أو الانسحاب أثناءه يعد خسارة وكتم كتابة لمدة 15 دقيقة في القروب فقط؛ يحق للإشراف فك الكتم، ومالك البوت مستثنى. الأسئلة الحساسة ممنوعة، والأسئلة المخصصة لا تؤدي إلى كتم عند رفضها أو تركها.\nللمتحدّى فقط: اكتب «موافق» في العام خلال 60 ثانية أو «رفض»."
     return base+"مواجهة ثنائية، دون أي عقوبة كتم. اضغط قبول للانضمام، أو اكتب «موافق» إذا كانت الدعوة موجّهة إليك."
 
 async def multi_start(update,context,kind):
@@ -286,7 +311,7 @@ async def multi_start(update,context,kind):
     msg=update.effective_message
     target=getattr(getattr(msg,"reply_to_message",None),"from_user",None) if not update.callback_query else None
     if kind in ("duel","chair") and not target:
-        return await say(update,f"أرسل /{kind} بالرد على رسالة العضو المطلوب تحدّيه.")
+        return await say(update,f"أرسل /{kind} بالرد على رسالة العضو المطلوب تحدّيه." + (" أكمل 13 سؤالًا خلال 35 ثانية لكل سؤال. رفض سؤال آمن من البنك بعد الموافقة: خسارة وكتم 15 دقيقة." if kind=="chair" else ""))
     if target and (target.is_bot or target.id==user.id or not await valid(context.bot,chat,target)):
         return await say(update,"اختر عضوًا آخر متاحًا للمشاركة.")
     if cid in MATCHES:return await say(update,"يوجد تحدٍّ جارٍ.")
@@ -305,7 +330,8 @@ async def multi_start(update,context,kind):
         MATCHES.pop(cid,None);raise
 
 async def start_round(update,context,kind):
-    if kind in BANK_KINDS or kind in MULTI:
+    extra.bind_bot(context.bot)
+    if kind in BANK_KINDS or kind in MULTI or kind in ("snake","baloot"):
         if not groupchat(update.effective_chat) or not update.effective_user:
             return await say(update,"الألعاب متاحة داخل القروبات المفعّلة فقط.")
         if not enabled(update.effective_chat.id):
@@ -319,6 +345,9 @@ async def start_round(update,context,kind):
             for old,stamp in list(ENTRY_LAST.items()):
                 if t-stamp>60:ENTRY_LAST.pop(old,None)
         ENTRY_LAST[key]=t
+        if kind=="snake":return await extra.snake_start(update,context)
+        if kind=="baloot":return await extra.baloot_start(update,context)
+        if kind=="logos":return await logo_menu(update,context)
         if kind in BANK_KINDS:return await solo_start(update,context,kind)
         return await multi_start(update,context,kind)
     return await OLD_START(update,context,kind)
@@ -328,8 +357,29 @@ async def command(update,context):
     if not msg or not getattr(msg,"text",None):return
     cmd=msg.text.split()[0].split("@",1)[0].lstrip("/").lower()
     if cmd=="type" and groupchat(update.effective_chat):return await typing(update,context)
-    if cmd in BANK_KINDS or cmd in MULTI:return await start_round(update,context,cmd)
+    extra.bind_bot(context.bot)
+    if cmd in BANK_KINDS or cmd in MULTI or cmd in ("snake","baloot"):return await start_round(update,context,cmd)
     return await OLD_CMD(update,context)
+
+async def logo_menu(update,context):
+    if not await valid(context.bot,update.effective_chat,update.effective_user):return await say(update,"الألعاب غير متاحة.")
+    rows=[[btn("🎲 جميع الأقسام (1200 سؤال)","ax:l:all")]]
+    rows += [[btn(title+" (200)",f"ax:l:{cat}")] for cat,title in logos.TITLES.items()]
+    rows.append([btn("⬅️ الألعاب","gm:menu")])
+    text="🔍 تحدي الشعارات والرموز والشخصيات\nاختر القسم؛ لكل قسم 200 سؤال. صور العلامات التجارية والسيارات من Simple Icons، وتوجد بطاقات تلميحية أصلية للأندية والشخصيات والإشارات."
+    q=update.callback_query
+    if q:
+        await q.answer();await q.edit_message_text(text,reply_markup=kb(rows))
+    else:await update.effective_message.reply_text(text,reply_markup=kb(rows))
+
+async def logo_callback(update,context,parts):
+    if len(parts)!=3 or parts[2] not in ("all",*logos.TITLES):return await update.callback_query.answer("قسم غير صالح.")
+    kind="logos" if parts[2]=="all" else "logo_"+parts[2]
+    if not groupchat(update.effective_chat) or not update.effective_user:return await update.callback_query.answer("العب داخل القروب.")
+    key=(*_ids(update),kind,"category");now=time.monotonic()
+    if now-ENTRY_LAST.get(key,-1e9)<1.5:return await update.callback_query.answer("انتظر لحظة.")
+    ENTRY_LAST[key]=now
+    return await solo_start(update,context,kind)
 
 def duel_bank():
     pool=[(k,i) for k in ("quiz","riddle","math","guess","poetry","challenge") for i in range(len(BANKS[k]))]
@@ -399,16 +449,16 @@ async def chair_question(m,prompt,safe):
         await m["bot"].send_message(chat_id=m["cid"],text="اختر سؤالًا مختلفًا لم يُطرح في هذه الجولة.");return
     cancel_timer(m["cid"])
     m["used"].add(prompt);m["phase"]="answer";m["safe_question"]=safe
-    text=f"🪑 سؤال {m['round']+1}/13 من {mname(m,m['a'])} إلى {mname(m,m['b'])}\n\n{prompt}\n\n⏳ 60 ثانية للإجابة. أجب بالرد على هذه الرسالة أو اكتب «جواب: ...». يمكنك كتابة «تجاوز» دون عقوبة عند عدم الارتياح."
-    await edit_m(m,text,kb([[btn("❌ انسحاب",mkey(m,"cancel"))]]));arm(m,60)
+    text=f"🪑 سؤال {m['round']+1}/13 من {mname(m,m['a'])} إلى {mname(m,m['b'])}\n\n{prompt}\n\n⏳ 35 ثانية للإجابة. أجب بالرد على هذه الرسالة أو اكتب «جواب: ...».\n"+("رفض السؤال الآمن أو تجاوزه أو الانسحاب الآن = خسارة وكتم 15 دقيقة." if safe else "السؤال مخصص؛ يمكن رفضه أو الانسحاب دون كتم.")+""
+    await edit_m(m,text,kb([[btn("❌ انسحاب",mkey(m,"cancel"))]]));arm(m,35)
 
 async def chair_answer(m,skip=False):
     if m["phase"]!="answer":return
     m["phase"]="scoring";cancel_timer(m["cid"]);m["round"]+=1
-    if skip:m["skipped"]+=1
-    else:
-        m["completed"]+=1;m["points"][m["b"]]+=5
-        CORE["game_record"](m["cid"],f"chair:{m['id']}:{m['round']}",m["b"],mname(m,m["b"]),"chair",5,False)
+    if skip:
+        m["skipped"]+=1
+        return await finish_chair(m,"تجاوز اللاعب السؤال؛ خسارة.",penalty=bool(m.get("safe_question")))
+    m["completed"]+=1
     if m["round"]>=13:await finish_chair(m,"أُكملت الأسئلة الثلاثة عشر.",penalty=False)
     else:await chair_ask(m)
 
@@ -417,12 +467,12 @@ async def finish_chair(m,reason,penalty=False):
     m["phase"]="finishing";cancel_timer(m["cid"])
     won=m["completed"]==13 and not m["skipped"]
     if won:
-        CORE["game_record"](m["cid"],f"chair:{m['id']}:win",m["b"],mname(m,m["b"]),"chair",35,True)
-        m["points"][m["b"]]+=35
+        CORE["game_record"](m["cid"],f"chair:{m['id']}:win",m["b"],mname(m,m["b"]),"chair",1,True)
+        m["points"][m["b"]]+=1
     text=f"🪑 انتهى كرسي الاعتراف\n{reason}\n{mname(m,m['b'])}: {m['completed']}/13 إجابة\n⭐ النقاط: {m['points'][m['b']]}"
-    if won:text+="\n🏆 فاز بكرسي الاعتراف! +100 نقطة إجمالية."
-    elif penalty:text+="\n"+await temporary_mute(m,m["b"],60)
-    else:text+="\nالنقاط المكتسبة محفوظة؛ لا كتم."
+    if won:text+="\n🏆 فاز بكرسي الاعتراف! +1 نقطة فوز."
+    elif penalty:text+="\n"+await temporary_mute(m,m["b"],15)
+    else:text+="\nخسارة دون كتم؛ النقاط السابقة محفوظة."
     match_record(m,"win" if won else "incomplete",0,m["points"][m["b"]])
     await finish(m,text)
 
@@ -488,7 +538,7 @@ async def match_callback(update,context,parts):
         if m["phase"]=="invite" and user.id!=m["a"]:return await q.answer("الدعوة للاعب الآخر.")
         await q.answer()
         if m["phase"]=="board":return await board_finish(m,"استسلام أحد اللاعبين.",other(m,user.id))
-        if m["kind"]=="chair" and m.get("b") and m["phase"]!="finishing":return await finish_chair(m,"انسحب أحد الطرفين دون عقوبة.",False)
+        if m["kind"]=="chair" and m.get("b") and m["phase"]!="finishing":return await finish_chair(m,"انسحب أحد الطرفين؛ انتهى التحدي.",penalty=(user.id==m["b"] and m["phase"]=="answer" and bool(m.get("safe_question"))))
         return await finish(m,"أُلغي التحدي؛ النقاط المكتسبة محفوظة، ولا كتم.")
     if action=="a" and m["kind"]=="duel" and m["phase"]=="duel" and len(parts)==6:
         try:r,ix=int(parts[4]),int(parts[5]);assert r==m["round"] and 0<=ix<4
@@ -530,13 +580,19 @@ async def match_callback(update,context,parts):
     await q.answer("زر غير متاح.")
 
 async def callback(update,context):
+    extra.bind_bot(context.bot)
     parts=(update.callback_query.data or "").split(":")
     if len(parts)<2:return await update.callback_query.answer("زر غير صالح.")
     if parts[1] in ("s","p"):return await solo_callback(update,context,parts)
     if parts[1]=="m":return await match_callback(update,context,parts)
+    if parts[1]=="t":return await extra.titles_callback(update,context,parts)
+    if parts[1]=="l":return await logo_callback(update,context,parts)
+    if parts[1]=="n":return await extra.snake_callback(update,context,parts)
+    if parts[1]=="b":return await extra.baloot_callback(update,context,parts)
 
 async def handle_text(update,context):
     """Only explicit game replies in the active group; ordinary messages remain untouched."""
+    extra.bind_bot(context.bot)
     msg,chat,user=update.effective_message,update.effective_chat,update.effective_user
     if not msg or not getattr(msg,"text",None) or not groupchat(chat) or not user or user.is_bot:return
     m=MATCHES.get(chat.id)
@@ -550,7 +606,7 @@ async def handle_text(update,context):
     if user.id not in (m["a"],m.get("b")):return
     if text=="انسحاب":
         if not await valid(context.bot,chat,user):return
-        if m["kind"]=="chair":return await finish_chair(m,"انسحب أحد الطرفين دون عقوبة.",False)
+        if m["kind"]=="chair":return await finish_chair(m,"انسحب أحد الطرفين؛ انتهى التحدي.",penalty=(user.id==m["b"] and m["phase"]=="answer" and bool(m.get("safe_question"))))
         if m["kind"] in BOARD_GAMES:return await board_finish(m,"استسلام أحد اللاعبين.",other(m,user.id))
         return await finish(m,"انسحب أحد الطرفين؛ لا كتم والنقاط محفوظة.")
     if m["kind"]!="chair" or not await valid(context.bot,chat,user):return
