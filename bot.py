@@ -4186,6 +4186,7 @@ async def start(update, context):
             [InlineKeyboardButton("💰 مسابقة المليون", callback_data="gm:play:million")],
             [InlineKeyboardButton("📚 خدمات الأعضاء", callback_data="public:back")],
         ]
+        rows.extend(member_services.public_rows())
         if await arcade_v3.moderation.allowed(context.bot,update.effective_user.id,chat.id,"id"):
             rows.append([InlineKeyboardButton("🆔 استخراج ID عضو",callback_data=f"ax:mod:id:{chat.id}")])
         if game_enabled(chat.id):
@@ -4209,7 +4210,9 @@ async def help_cmd(update, context):
         "أوامر الإدارة العربية (للمصرح لهم): منع الروابط، السماح بالروابط، منع الصور، السماح بالصور، منع الفيديو، السماح بالفيديو، منع الملفات، السماح بالملفات، منع الملصقات، السماح بالملصقات، منع التكرار، السماح بالتكرار.\n"
         "تُعرض الأوامر العامة بحسب إعدادات المجموعة.\n"
         "🎮 /games — مركز الألعاب والتحديات داخل القروبات المفعّلة.\n"
-        "🏆 /top — المتصدرون | /mypoints — نقاطي (داخل القروب)."
+        "🏆 /top — المتصدرون | /mypoints — نقاطي (داخل القروب).\n"
+        "🕰️ /time أو /date — الوقت والتاريخ | /calendar — التقويم المزدوج.\n"
+        "☀️ /morning — أذكار الصباح | /evening — أذكار المساء. أو اكتب «الوقت»، «التاريخ»، «التقويم»."
     )
     if is_owner(uid):
         text += (
@@ -5458,6 +5461,7 @@ async def public_settings(update, context):
         secondary.append(InlineKeyboardButton("🏆 النشاط", callback_data="public:activity"))
     secondary.append(InlineKeyboardButton("🎬 الوسائط", callback_data=f"member_media:{chat.id}"))
     rows.extend([secondary[i:i+2] for i in range(0, len(secondary), 2) if secondary[i:i+2]])
+    rows.extend(member_services.public_rows())
     text = "🤖 مركز الأعضاء\n\nاختر إحدى الخدمات من لوحة الأيقونات أدناه.\n🔒 أدوات الإدارة وإعدادات النظام مخصصة للمصرّح لهم فقط."
     await msg.reply_text(text, reply_markup=InlineKeyboardMarkup(rows) if rows else None)
 
@@ -5594,6 +5598,8 @@ async def ArabicTextCommand(update, context):
     if update.effective_chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
         return
     text = (update.effective_message.text or "").strip().lower()
+    if await member_services.handle_text(update, context):
+        return
     # Reply with the sender's actual registered role when they ask in a group.
     # This is deliberately checked before other Arabic text commands.
     normalized_role_query = re.sub(r"[؟?!،,.]+$", "", text).strip()
@@ -18231,6 +18237,7 @@ async def _callback_impl(update, context):
             rows.append([InlineKeyboardButton("🎮 الألعاب والتحديات", callback_data="gm:menu")])
         elif game_can_manage(uid,chat.id):
             rows.append([InlineKeyboardButton("🎮 إعدادات الألعاب",callback_data=f"ga:group:{chat.id}")])
+        rows.extend(member_services.public_rows())
         await q.edit_message_text("🕹️ مركز خدمات الأعضاء\n\nاختر الخدمة المطلوبة.", reply_markup=InlineKeyboardMarkup(rows) if rows else None)
         return
     if data == "public:protection":
@@ -19915,6 +19922,8 @@ async def callback(update, context):
             arcade_v3.extra.forget_board(update.effective_chat.id,q.message.message_id)
         if q and q.message and update.effective_chat and not callback_data.startswith("ax:milboard:"):
             arcade_v3.million.forget_board(update.effective_chat.id,q.message.message_id)
+        if callback_data.startswith("svc:"):
+            return await member_services.callback(update,context)
         if callback_data.startswith("ax:"):
             return await arcade_v3.callback(update,context)
         if callback_data.startswith("ga:"):
@@ -20516,6 +20525,7 @@ async def post_init(app):
         (enable_member_invites_existing_groups_worker, "enable-member-invites-existing-groups-worker"),
         (publish_campaigns_worker, "publish-campaigns-worker"),
         (daily_system_audit_worker, "daily-system-audit-worker"),
+        (member_services.worker, "member-services-clock-calendar-worker"),
         # Disabled per owner request: stop scheduled morning/evening group greetings.
     ]
     # Application is a library object: do not assign undocumented private attributes.
@@ -21147,6 +21157,8 @@ async def game_play_callback(update,context):
 # Install the persistent arcade after the original permission and scoring helpers.
 import arcade_v3
 arcade_v3.install(globals())
+import member_services
+member_services.install(globals())
 
 def main():
     if not TOKEN:
@@ -21175,6 +21187,8 @@ def main():
     }
     for name in [*GAME_LABELS, "games", "top", "mypoints", "type"]:
         command_handlers[name] = game_command
+    for name in member_services.COMMANDS:
+        command_handlers[name] = member_services.command
     for name, fn in command_handlers.items():
         app.add_handler(CommandHandler(name, fn))
     app.add_handler(CommandHandler("cancel", cancel_owner_autoreply), group=-2)
