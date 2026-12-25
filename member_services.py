@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
 import calendar_art
 import student_services
+import quran_services
 import sys
 from telegram.constants import ChatType
 from telegram.error import BadRequest, Forbidden, RetryAfter
@@ -62,7 +63,7 @@ MAX_CLOCKS_PER_GROUP = 3
 MAX_CALENDARS_PER_GROUP = 20
 LOCKS = weakref.WeakValueDictionary()
 KINDS = ("clock","calendar","morning","evening")
-COMMANDS = {"study":"study","gpa":"gpa","prayer":"prayer","time":"clock","date":"clock","calendar":"calendar","adhkar":"morning","morning":"morning","evening":"evening"}
+COMMANDS = {"quran":"quran","study":"study","gpa":"gpa","prayer":"prayer","time":"clock","date":"clock","calendar":"calendar","adhkar":"morning","morning":"morning","evening":"evening"}
 AR_COMMANDS = {
     "الوقت":"clock","وقت":"clock","الساعة":"clock","الساعه":"clock","كم الساعة":"clock","كم الساعه":"clock",
     "كم الوقت":"clock","التاريخ":"clock","تاريخ":"clock","تاريخ اليوم":"clock","الوقت والتاريخ":"clock",
@@ -134,6 +135,7 @@ def install(g):
         if name not in fields:db().execute(f"ALTER TABLE tg_member_services_views ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0")
     db().commit()
     student_services.install(g,sys.modules[__name__])
+    quran_services.install(g,sys.modules[__name__])
 
 COLS=("id","chat_id","message_id","owner_id","kind","basis","anchor","follow_today","live","last_key","last_used","retry_at","media","picker")
 SELECT="SELECT "+",".join(COLS)+" FROM tg_member_services_views"
@@ -173,7 +175,7 @@ def kb(rows):return InlineKeyboardMarkup(rows)
 def public_rows():
     return [[btn("🕰️ الساعة الرقمية","svc:open:clock"),btn("📅 التقويم الهجري والميلادي","svc:open:calendar")],
             [btn("☀️ أذكار الصباح","svc:open:morning"),btn("🌙 أذكار المساء","svc:open:evening")],
-            [btn("🕋 مواقيت الصلاة","svc:p:menu")],
+            [btn("🕋 مواقيت الصلاة","svc:p:menu"),btn("📖 القرآن الكريم","svc:q:menu")],
             [btn("🎓 حاسبة المعدل","svc:student:gpa"),btn("📋 جدول المتابعة","svc:student:study")]]
 def cb(v,act):return f"svc:v:{v['id']}:{act}"
 def nav(v):
@@ -297,6 +299,7 @@ async def ack(q,*args,**kw):
     except Exception:pass
 async def command(up,ctx):
     cmd=up.effective_message.text.split()[0].split("@")[0].lstrip("/").lower()
+    if cmd=="quran":return await quran_services.command(up,ctx)
     if cmd in ("study","gpa","prayer"):return await student_services.command(up,ctx,cmd)
     if not groupchat(up.effective_chat):
         if up.effective_message:await up.effective_message.reply_text("الخدمة متاحة داخل القروبات.")
@@ -309,6 +312,7 @@ async def handle_text(up,ctx):
     msg=up.effective_message
     if not msg or not groupchat(up.effective_chat) or not up.effective_user or up.effective_user.is_bot:return False
     if getattr(up,"edited_message",None) or getattr(msg,"reply_to_message",None):return False
+    if await quran_services.handle_text(up,ctx):return True
     if await student_services.handle_group_text(up,ctx):return True
     text=re.sub(r"[؟?!،,.]+$","",(msg.text or "").strip()).strip()
     kind=AR_COMMANDS.get(text)
@@ -335,6 +339,7 @@ async def edit_view(bot,v,at,activate=False):
     save(v,activate=activate)
 async def callback(up,ctx):
     q=up.callback_query;chat=up.effective_chat;user=up.effective_user
+    if (q.data or "").startswith("svc:q:"):return await quran_services.callback(up,ctx)
     if (q.data or "").startswith(("svc:student:","svc:s:","svc:g:","svc:p:")):return await student_services.callback(up,ctx)
     if not allowed(up):return await ack(q,"الخدمة غير متاحة حاليًا.",show_alert=True)
     parts=(q.data or "").split(":")
@@ -422,6 +427,7 @@ async def worker(app):
         try:
             await refresh_due(app.bot)
             await student_services.refresh_prayers(app.bot)
+            db().execute("DELETE FROM tg_quran_views WHERE last_used<?",(time.time()-90*86400,))
             db().execute("DELETE FROM tg_member_services_views WHERE live=0 AND last_used<?",(time.time()-90*86400,));db().commit()
         except asyncio.CancelledError:raise
         except Exception:log.exception("Member services refresh worker")
