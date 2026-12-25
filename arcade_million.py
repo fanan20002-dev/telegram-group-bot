@@ -143,7 +143,8 @@ def drop(cid,status="cancelled"):
     cancel_timer(s)
     db().execute("UPDATE tg_million_players SET status='cancelled',provisional=0 WHERE chat_id=? AND session=? AND status='active'",(cid,s["id"]))
     db().execute("UPDATE tg_million_games SET status=?,ended_at=? WHERE chat_id=? AND session=? AND status IN ('lobby','playing')",(status,now(),cid,s["id"]));db().commit()
-def cb(s,act):return f"ax:mil:{s['stamp']}:{act}"
+def cb(s,act):return f"ax:mil:{s['id'] if act=='stop' else s['stamp']}:{act}"
+def stop_kb(s):return kb([[btn("⏹ إيقاف المسابقة",cb(s,"stop"))]])
 def lobby_kb(s):return kb([[btn("✅ أوافق على القسم والشروط",cb(s,"join"))],[btn("❌ عدم المشاركة",cb(s,"decline"))],[btn("▶️ بدء المسابقة",cb(s,"begin")),btn("⏹ إلغاء",cb(s,"stop"))]])
 def nav():return kb([[btn("💰 مسابقة جديدة","gm:play:million")],[btn("🏆 مليونيرات القروب","ax:milboard:all"),btn("📋 آخر مسابقة","ax:milboard:last")],[btn("⭐ رصيدي","ax:milboard:mine"),btn("⬅️ الألعاب","gm:menu")]])
 async def send_card(s,mode,txt,markup=None,round_=0):
@@ -180,7 +181,7 @@ async def begin(s):
     s["phase"]="starting";cancel_timer(s)
     if not s["players"]:return await finish(s,"لم ينضم أي متسابق.",cancelled=True)
     db().execute("UPDATE tg_million_games SET status='playing' WHERE chat_id=? AND session=?",(s["cid"],s["id"]));db().commit()
-    await edit_card(s,f"🚀 بدأت مسابقة المليون — {len(s['players'])} متسابقًا وافقوا على الشروط.")
+    await edit_card(s,f"🚀 بدأت مسابقة المليون — {len(s['players'])} متسابقًا وافقوا على الشروط.",stop_kb(s))
     s["round"]=1;await show(s)
 def active_players(s):return {uid:p for uid,p in s["players"].items() if p["status"]=="active"}
 async def show(s):
@@ -197,7 +198,9 @@ async def show(s):
         sent=await send_card(s,"question",text,kb(buttons),r);s["mid"]=sent.message_id
         if not running(s):return
         s["phase"]="open";s["deadline"]=time.monotonic()+15;arm(s,15,resolve)
-    except Exception:drop(s["cid"]);log.exception("Million question delivery failed")
+    except Exception:
+        if SESSIONS.get(s["cid"]) is s:drop(s["cid"])
+        log.exception("Million question delivery failed")
 async def resolve(s):
     if not running(s) or s["phase"]!="open":return
     s["phase"]="resolving";cancel_timer(s);r=s["round"];first=s["first"]
@@ -222,15 +225,18 @@ async def resolve(s):
     txt=f"✅ الإجابة الصحيحة: {s['item'].answer}\n"+(f"⚡ أول إجابة صحيحة: {winner['name']} (+5 نقاط)\n" if winner else "")
     txt+=f"المؤهلون: {n if r<15 else sum(p['status']=='winner' for p in s['players'].values())} | خرج: {eliminated}"
     if r%3==0 and n:txt+=f"\n💎 رصيد كل متأهل المؤقت: {money(prize(r))} ريال افتراضي"
-    await edit_card(s,txt)
+    await edit_card(s,txt,stop_kb(s) if r<15 and n else None)
     if not running(s):return
     if r==15:return await finish(s,"اكتملت الأسئلة الخمسة عشر.")
     if not n:return await finish(s,"خرج جميع المشاركين. لا يوجد فائز بالمليون.")
     s["round"]+=1;s["phase"]="between";arm(s,1.5,show)
-async def finish(s,why,cancelled=False):
+async def finish(s,why,cancelled=False,query=None):
     if SESSIONS.get(s["cid"]) is not s:return
     wins=[(u,p) for u,p in s["players"].items() if p["status"]=="winner"]
-    cid=s["cid"];drop(cid,"cancelled" if cancelled else "finished");refresh_board(cid)
+    cid=s["cid"];drop(cid,"cancelled" if cancelled else "finished");s["phase"]="finished";refresh_board(cid)
+    if query:
+        await A.group.stop_ack(query)
+        await edit_card(s,"⏹ أوقف منشئ المسابقة الجولة. النقاط المحفوظة باقية.")
     # All completed winners are already committed before any announcement.
     if wins:
         names="\n".join(f"👑 {p['name']} — 1,000,000 ر.س افتراضي" for u,p in wins[:12])
@@ -289,8 +295,13 @@ async def callback(up,ctx,parts):
     q,u,chat=up.callback_query,up.effective_user,up.effective_chat
     if not A.groupchat(chat) or not u or not A.enabled(chat.id):return await q.answer("المسابقة غير متاحة.",show_alert=True)
     s=SESSIONS.get(chat.id)
-    if not s or len(parts)!=4 or parts[2]!=s["stamp"] or q.message.message_id!=s["mid"]:return await q.answer("انتهت هذه المرحلة.",show_alert=True)
+    if not s or len(parts)!=4 or u.is_bot:return await q.answer("انتهت هذه المرحلة.",show_alert=True)
     act=parts[3];uid=u.id
+    if act=="stop":
+        if parts[2]!=s["id"] or not running(s):return await q.answer("انتهت هذه المسابقة.",show_alert=True)
+        if uid!=s["starter"]:return await q.answer("إيقاف المسابقة لمن بدأها فقط.",show_alert=True)
+        return await finish(s,"أوقف منشئ المسابقة الجولة.",cancelled=True,query=q)
+    if parts[2]!=s["stamp"] or q.message.message_id!=s["mid"]:return await q.answer("انتهت هذه المرحلة.",show_alert=True)
     # Consent validates actual Telegram membership; accepted contestants have
     # already passed that check. Keep the 15-second path fast and recheck recorded
     # mutes locally so members restricted during play cannot gain further points.
@@ -302,13 +313,6 @@ async def callback(up,ctx,parts):
         if muted:return await q.answer("لا يمكنك المشاركة حاليًا.",show_alert=True)
     elif not await A.valid(ctx.bot,chat,u):return await q.answer("لا يمكنك المشاركة حاليًا.",show_alert=True)
     if not running(s) or parts[2]!=s["stamp"] or q.message.message_id!=s["mid"]:return await q.answer("انتهت هذه المرحلة.")
-    if act=="stop":
-        if uid!=s["starter"] and not await CORE["game_can_manage_live"](ctx.bot,uid,chat.id):return await q.answer("الإيقاف للمنشئ أو الإدارة فقط.",show_alert=True)
-        if not running(s) or s["phase"]=="resolving":return await q.answer("انتظر نتيجة السؤال.")
-        if s["phase"]=="open" and time.monotonic()>=s["deadline"]:
-            await q.answer("انتهت المهلة.");return await resolve(s)
-        s["phase"]="stopping";cancel_timer(s)
-        await q.answer();return await finish(s,"أوقف المنشئ أو الإدارة المسابقة.",cancelled=True)
     if s["phase"]=="lobby":
         if time.monotonic()>=s["deadline"]:return await q.answer("انتهت مهلة الانضمام.")
         if act=="join":
