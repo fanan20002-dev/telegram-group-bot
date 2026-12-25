@@ -130,7 +130,7 @@ def snake_card(s):
     grid="\n".join("".join("🐍" if (x,y)==head else "🟩" if (x,y) in body else "🍎" if (x,y)==s["food"] else "⬛" for x in range(8)) for y in range(8))
     pref=f"ax:n:{s['id']}:{s['step']}:"
     text=f"🐍 الثعبان الجماعي — أي عضو يمكنه التحريك\nنقاط الجولة: {s['points']} | كل تفاحة +3 | الاصطدام +1\n{grid}\nاختر اتجاهًا للتحرك مربعًا واحدًا، ولا تصطدم بالجدار أو بجسم الثعبان."
-    return text,kb([[bn("⬆️",pref+"u")],[bn("⬅️",pref+"l"),bn("⬇️",pref+"d"),bn("➡️",pref+"r")],[bn("⏹ إنهاء",pref+"end")]])
+    return text,kb([[bn("⬆️",pref+"u")],[bn("⬅️",pref+"l"),bn("⬇️",pref+"d"),bn("➡️",pref+"r")],[bn("⏹ إيقاف اللعبة",f"ax:n:{s['id']}:stop:end")]])
 async def snake_start(up,ctx):
     chat,user=up.effective_chat,up.effective_user
     if not await A.valid(ctx.bot,chat,user):return await A.say(up,"الألعاب غير متاحة.")
@@ -145,13 +145,17 @@ async def snake_start(up,ctx):
     msg=await ctx.bot.send_message(chat_id=chat.id,text=text,reply_markup=markup);s["mid"]=msg.message_id
 async def snake_callback(up,ctx,parts):
     chat,user,q=up.effective_chat,up.effective_user,up.callback_query
-    if not await A.valid(ctx.bot,chat,user):return await q.answer("الألعاب غير متاحة.",show_alert=True)
+    if not A.groupchat(chat) or not user or user.is_bot or not A.enabled(chat.id):return await q.answer("الألعاب غير متاحة.",show_alert=True)
     key=(chat.id,0);s=SNAKES.get(key)
-    if not s or len(parts)!=5 or parts[2]!=s["id"] or parts[3]!=str(s["step"]) or q.message.message_id!=s["mid"] or time.monotonic()-s["last"]>300:
-        return await q.answer("انتهت الجولة أو هذا الزر ليس لك. افتح /snake.",show_alert=True)
+    if not s or len(parts)!=5 or parts[2]!=s["id"] or time.monotonic()-s["last"]>300:
+        return await q.answer("انتهت الجولة. افتح /snake.",show_alert=True)
     move=parts[4]
-    if move=="end" and user.id!=s["uid"] and not await CORE["game_can_manage_live"](ctx.bot,user.id,chat.id):return await q.answer("الإيقاف للمنشئ أو الإدارة.")
-    if SNAKES.get(key) is not s or str(s["step"])!=parts[3]:return await q.answer("تحرك الثعبان بالفعل.")
+    if move=="end":
+        if parts[3]!="stop":return await q.answer("زر قديم.")
+        if user.id!=s["uid"]:return await q.answer("إيقاف اللعبة لمن بدأها فقط.",show_alert=True)
+    else:
+        if not await A.valid(ctx.bot,chat,user):return await q.answer("الألعاب غير متاحة.",show_alert=True)
+        if SNAKES.get(key) is not s or str(s["step"])!=parts[3] or q.message.message_id!=s["mid"]:return await q.answer("تحرك الثعبان بالفعل.")
     if move!="end" and time.monotonic()-s["moves"].get(user.id,-1e9)<0.8:return await q.answer("انتظر لحظة حتى يشارك الآخرون.")
     s["moves"][user.id]=time.monotonic();res="ended" if move=="end" else snake_move(s,move)
     if res in ("invalid","reverse"):return await q.answer("اختر اتجاهًا صالحًا.")
@@ -162,10 +166,19 @@ async def snake_callback(up,ctx,parts):
         s["scores"][user.id]=s["scores"].get(user.id,0)+pts;s["names"][user.id]=A.uidname(user)
         if not won:s["points"]+=pts
     if res in ("collision","ended","full"):
-        SNAKES.pop(key,None);await q.answer()
+        SNAKES.pop(key,None)
+        if res=="ended":await A.group.stop_ack(q)
+        else:
+            try:await q.answer()
+            except Exception:pass
         ranking="\n".join(f"{s['names'][u]} — {v} نقطة" for u,v in sorted(s["scores"].items(),key=lambda x:-x[1])[:10]) or "لا نقاط في هذه الجولة."
-        return await q.edit_message_text(f"🐍 {'🏆 اكتملت اللوحة! +3' if res=='full' else '💥 اصطدام! +1 لمن اصطدم' if res=='collision' else 'انتهت الجولة'}\n{s['points']} نقطة محفوظة.\n{ranking}",reply_markup=kb([[bn("🔄 جولة جديدة","gm:play:snake"),bn("⬅️ الألعاب","gm:menu")]]))
+        text=f"🐍 {'🏆 اكتملت اللوحة! +3' if res=='full' else '💥 اصطدام! +1 لمن اصطدم' if res=='collision' else 'أوقف منشئ اللعبة الجولة'}\n{s['points']} نقطة محفوظة.\n{ranking}"
+        markup=kb([[bn("🔄 جولة جديدة","gm:play:snake"),bn("⬅️ الألعاب","gm:menu")]])
+        try:await q.edit_message_text(text,reply_markup=markup)
+        except Exception:await ctx.bot.send_message(chat_id=chat.id,text=text,reply_markup=markup)
+        return
     await q.answer("🍎 +3" if res=="eat" else None)
+    if SNAKES.get(key) is not s:return
     text,markup=snake_card(s);await q.edit_message_text(text,reply_markup=markup)
 
 # Baloot rules engine. 4 seats, fixed opposite partners, 32-card deck.
@@ -244,7 +257,7 @@ def hand_score(m):
     else:
         result[other]=int(raw[other]/denom+0.5);result[buyer]=target-result[other]
     return [result[i]+m["bloot"][i] for i in range(2)]
-def baloot_key(m,act):return f"ax:b:{m['id']}:{m['token']}:{act}"
+def baloot_key(m,act):return f"ax:b:{m['id']}:{m['id'] if act=='stop' else m['token']}:{act}"
 def baloot_cancel_timer(m):
     task=BALLOT_TIMERS.pop(m["cid"],None)
     if task and task is not asyncio.current_task():task.cancel()
@@ -255,12 +268,14 @@ async def baloot_edit(m,text,markup=None):
     except BadRequest as e:
         if "not modified" not in str(e).lower():
             msg=await m["bot"].send_message(chat_id=m["cid"],text=text,reply_markup=markup);m["mid"]=msg.message_id
-async def baloot_finish(m,text):
+async def baloot_finish(m,text,query=None):
     if BALLOTS.get(m["cid"]) is not m:return
     baloot_remove(m)
+    if query:await A.group.stop_ack(query)
     try:await baloot_edit(m,text,kb([[bn("🔄 مباراة جديدة","gm:play:baloot"),bn("⬅️ الألعاب","gm:menu")]]))
     except Exception:log.exception("Baloot final edit failed")
 def baloot_arm(m,seconds):
+    if BALLOTS.get(m["cid"]) is not m:return
     baloot_cancel_timer(m);token=m["token"]
     async def expiry():
         try:
@@ -274,7 +289,7 @@ def baloot_public(m,text=""):
     teams=" | ".join(f"الفريق {i+1}: "+(" و ".join(seat_name(m,j) for j in range(i,len(m["players"]),2))) for i in range(min(2,len(m["players"]))))
     base=f"🃏 البلوت — {len(m['players'])}/4\n{teams}\n"
     if m["phase"]=="lobby":
-        return base+"\nأربعة لاعبين، فريقان. افتح محادثة البوت الخاصة واضغط /start أولًا، ثم انضم. الأوراق خاصة.\nنسخة ترفيهية: صن أو حكم، احتساب الأكلات، الوصول إلى 152، دون مشاريع أو مضاعفات عدا البلوت.",kb([[bn("✅ انضمام",baloot_key(m,"join"))],[bn("❌ مغادرة / إلغاء",baloot_key(m,"quit"))]])
+        return base+"\nأربعة لاعبين، فريقان. افتح محادثة البوت الخاصة واضغط /start أولًا، ثم انضم. الأوراق خاصة.\nنسخة ترفيهية: صن أو حكم، احتساب الأكلات، الوصول إلى 152، دون مشاريع أو مضاعفات عدا البلوت.",kb([[bn("✅ انضمام",baloot_key(m,"join"))],[bn("↩️ مغادرة الانتظار",baloot_key(m,"quit")),bn("⏹ إيقاف اللعبة",baloot_key(m,"stop"))]])
     base+=f"الجولة {m['round_no']} | {m['scores'][0]} — {m['scores'][1]}\n"
     if text:base+=text+"\n"
     if m["phase"]=="bid":
@@ -282,11 +297,11 @@ def baloot_public(m,text=""):
         buttons=[bn("صن",baloot_key(m,"sun")),bn("بس" if m["bid_round"]==1 else "ولا",baloot_key(m,"pass"))]
         if m["bid_round"]==1 and m["first_hokm"] is None:buttons.insert(0,bn("حكم",baloot_key(m,"hokm")))
         if m["bid_round"]==2:buttons += [bn("حكم "+SUITS[i],baloot_key(m,"h"+str(i))) for i in range(4) if i!=card_suit(m["upcard"])]
-        return base,kb([buttons[i:i+3] for i in range(0,len(buttons),3)]+[[bn("❌ إلغاء",baloot_key(m,"quit"))]])
+        return base,kb([buttons[i:i+3] for i in range(0,len(buttons),3)]+[[bn("⏹ إيقاف اللعبة",baloot_key(m,"stop"))]])
     base+=f"{'صن' if m['trump'] is None else 'حكم '+SUITS[m['trump']]} | الأكلات: {m['tricks'][0]} — {m['tricks'][1]}\nالدور: {seat_name(m,m['turn'])} (اختر ورقتك في الخاص)\n"
     if m.get("last_trick"):base+="آخر أكلة: "+seat_name(m,m["last_winner"])+"\n"
     base+="الطاولة: "+(" | ".join(seat_name(m,i)+": "+card_name(c) for i,c in m["trick"]) or "فارغة")
-    return base,kb([[bn("❌ مغادرة المباراة",baloot_key(m,"quit"))]])
+    return base,kb([[bn("⏹ إيقاف اللعبة",baloot_key(m,"stop"))]])
 async def baloot_hand(m,seat,active=False):
     uid=m["players"][seat];h=m["hands"][seat];text=f"🃏 أوراقك الخاصة — الجولة {m['round_no']}\n"+"  ".join(card_name(c) for c in h)
     markup=None
@@ -301,8 +316,12 @@ async def baloot_show(m,text="",deal=False):
     if BALLOTS.get(m["cid"]) is not m:return
     try:
         if deal:
-            for seat in range(4):await baloot_hand(m,seat,False)
+            for seat in range(4):
+                if BALLOTS.get(m["cid"]) is not m:return
+                await baloot_hand(m,seat,False)
+        if BALLOTS.get(m["cid"]) is not m:return
         msg,markup=baloot_public(m,text);await baloot_edit(m,msg,markup)
+        if BALLOTS.get(m["cid"]) is not m:return
         if m["phase"]=="play":await baloot_hand(m,m["turn"],True)
         baloot_arm(m,90)
     except Exception:
@@ -324,8 +343,13 @@ async def baloot_start(up,ctx):
 async def baloot_callback(up,ctx,parts):
     q,user,chat=up.callback_query,up.effective_user,up.effective_chat
     m=BALLOT_IDS.get(parts[2]) if len(parts)==5 else None
-    if not m or m["token"]!=parts[3] or not A.enabled(m["cid"]):return await q.answer("انتهى الدور أو المباراة.",show_alert=True)
+    if not m or not user or user.is_bot or not A.enabled(m["cid"]):return await q.answer("انتهى الدور أو المباراة.",show_alert=True)
     act=parts[4];private=chat.type==ChatType.PRIVATE
+    if act=="stop":
+        if not A.groupchat(chat) or chat.id!=m["cid"] or parts[3]!=m["id"]:return await q.answer("هذا الزر لمباراة أخرى.",show_alert=True)
+        if user.id!=m["players"][0]:return await q.answer("إيقاف اللعبة لمن بدأها فقط.",show_alert=True)
+        return await baloot_finish(m,"🃏 أوقف منشئ اللعبة المباراة؛ النقاط المكتسبة محفوظة.",query=q)
+    if m["token"]!=parts[3]:return await q.answer("انتهى الدور.")
     if not private and (chat.id!=m["cid"] or q.message.message_id!=m["mid"]):return await q.answer("هذا الزر لمباراة أخرى.")
     if private and (chat.id!=user.id or not act.startswith("c")):return await q.answer("استخدم أزرار القروب.")
     if not await A.valid(ctx.bot,m["chat"],user):return await q.answer("أنت غير متاح للمشاركة.",show_alert=True)
@@ -338,21 +362,25 @@ async def baloot_callback(up,ctx,parts):
         if BALLOT_IDS.get(m["id"]) is not m or m["phase"]!="lobby" or user.id in m["players"] or len(m["players"])>=4:return await q.answer("تغيرت حالة المباراة.")
         m["players"].append(user.id);m["names"][user.id]=A.uidname(user)
         await q.answer("انضممت للمباراة.")
+        if BALLOTS.get(m["cid"]) is not m:return
         if len(m["players"])==4:
             baloot_cancel_timer(m);deal_state(m);return await baloot_show(m,"",True)
         text,markup=baloot_public(m);await baloot_edit(m,text,markup);baloot_arm(m,180);return
     if user.id not in m["players"]:return await q.answer("المباراة للاعبين الأربعة.",show_alert=True)
     seat=m["players"].index(user.id)
     if act=="quit" and not private:
-        await q.answer()
-        if m["phase"]=="lobby" and seat!=0:
-            m["players"].remove(user.id);m["names"].pop(user.id,None);text,k=baloot_public(m);return await baloot_edit(m,text,k)
-        return await baloot_finish(m,"🃏 غادر أحد اللاعبين؛ ألغيت المباراة بلا عقوبة.")
+        if m["phase"]!="lobby" or seat==0:return await q.answer("إيقاف اللعبة لمن بدأها فقط.",show_alert=True)
+        m["players"].remove(user.id);m["names"].pop(user.id,None)
+        await q.answer("غادرت قائمة الانتظار.")
+        if BALLOTS.get(m["cid"]) is m:
+            text,k=baloot_public(m);return await baloot_edit(m,text,k)
+        return
     if m["phase"]=="lobby" or seat!=m.get("turn"):return await q.answer("انتظر دورك.",show_alert=True)
     if m["phase"]=="bid" and not private:
         res=bid(m,seat,act)
         if res=="invalid":return await q.answer("اختيار غير صالح.")
         baloot_cancel_timer(m);await q.answer()
+        if BALLOTS.get(m["cid"]) is not m:return
         if res=="redeal":
             m["dealer"]=(m["dealer"]+1)%4;deal_state(m);return await baloot_show(m,"مر الجميع؛ توزيع جديد.",True)
         return await baloot_show(m,"",res=="play")
@@ -362,6 +390,7 @@ async def baloot_callback(up,ctx,parts):
         baloot_cancel_timer(m);await q.answer("تم لعب "+card_name(c))
         try:await q.edit_message_reply_markup(reply_markup=None)
         except Exception:pass
+        if BALLOTS.get(m["cid"]) is not m:return
         if res!="hand":return await baloot_show(m)
         pts=hand_score(m);m["scores"]=[m["scores"][i]+pts[i] for i in range(2)]
         if max(m["scores"])>=152 and m["scores"][0]!=m["scores"][1]:
