@@ -95,17 +95,21 @@ async def run():
     for idx in range(15):
         assert (s["item"].prompt,s["item"].answer) not in used
         used.add((s["item"].prompt,s["item"].answer))
-        await answer(s,502,False)
-        await answer(s,502)
-        assert score(502)==0
+        # Cross-group and stale clicks cannot claim a question. First valid
+        # answer advances whether correct or wrong, and only it is scored.
         await answer(s,503,cid=E)
         assert score(503,E)==0
-        await answer(s,504)
-        assert s["scores"][504]==(idx+1)*5
-        await answer(s,501)
+        uid=502 if idx%2==0 else 504
+        old=score(uid)
+        data=f"ax:g:{s['token']}:{s['options'].index(s['item'].answer)}";mid=s["mid"]
+        await answer(s,uid,correct=(idx%2==1))
+        assert score(uid)==old+(1 if idx%2==0 else 3)
+        await b.callback(upd(I,501,data,mid),ctx)
         assert score(501)==19
         await next_question(s)
-    assert I not in g.SESSIONS and score(504)==75
+        await b.callback(upd(I,501,data,mid),ctx)
+        assert score(501)==19
+    assert I not in g.SESSIONS and score(504)==21 and score(502)==8
     a.ENTRY_LAST.clear()
     await a.start_round(upd(I,501),ctx,"quiz")
     assert (g.SESSIONS[I]["item"].prompt,g.SESSIONS[I]["item"].answer) not in used
@@ -120,14 +124,27 @@ async def run():
         elif item.kind=="typing":
             ctx.args=item.answer.split();await b.game_command(upd(I,505,text="/type "+item.answer),ctx)
         else:await answer(s,505)
-        assert s["scores"][505]==5,(kind,s)
+        assert s["scores"][505]==3,(kind,s)
+        if kind!="duel":
+            await next_question(s);item=s["item"]
+            if item.kind=="text":
+                await a.handle_text(upd(I,507,text="جواب: إجابة خاطئة 999999"),ctx)
+            elif item.kind=="typing":
+                ctx.args=["wrong999"];await b.game_command(upd(I,507,text="/type wrong999"),ctx)
+            else:await answer(s,507,False)
+            assert s["scores"][507]==1 and s["phase"]=="between"
         if kind=="duel":
             for k in range(14):
                 await next_question(s);await answer(s,506)
-            assert I not in g.SESSIONS and score(506)==70
+            assert I not in g.SESSIONS and score(506)==42
         else:g.drop(I)
-    assert score(505)==35 and not fb.restrict
-    print("PASS community first-correct scoring, wrong attempt isolation, stale buttons, 15 rounds, text/visual/speed, persistent deck, central disable")
+    assert score(505)==21 and score(507)==6 and not fb.restrict
+    print("PASS community first-answer scoring +3/+1, cumulative points, stale buttons, 15 rounds, text/visual/speed, persistent deck, central disable")
+    a.ENTRY_LAST.clear();await a.start_round(upd(I,501),ctx,"quiz");s=g.SESSIONS[I]
+    before=score(501);s["deadline"]=a.time.monotonic()-1
+    await answer(s,501);assert score(501)==before
+    await g.timeout(s);assert s["phase"]=="between" and score(501)==before
+    g.drop(I)
     for kind in ("dice","football","basketball"):
         await a.start_round(upd(I,505),ctx,kind);s=g.SESSIONS[I]
         for uid in (501,502,503):
@@ -135,16 +152,18 @@ async def run():
         assert len(s["rolls"])==3
         await b.callback(upd(I,501,f"ax:g:{s['token']}:roll",s["mid"]),ctx)
         assert len(s["rolls"])==3
-        winner=max(s["rolls"],key=s["rolls"].get);old=score(winner)
+        winner=max(s["rolls"],key=s["rolls"].get);old={u:score(u) for u in s["rolls"]}
         await g.native_finish(s)
-        assert score(winner)==old+5
+        for u in old:assert score(u)==old[u]+(3 if u==winner else 1)
+        await g.native_finish(s)
+        for u in old:assert score(u)==old[u]+(3 if u==winner else 1)
     print("PASS communal native games")
     m=await start_match('chair',520,521);await accept(m,521)
     for i in range(1,14):
         await a.handle_text(upd(I,520,text=f'سؤال {i}'),ctx)
         assert m['phase']=='answer'
         await a.handle_text(upd(I,521,text='جواب: اختيار مناسب'),ctx)
-    assert score(521)==1 and I not in a.MATCHES
+    assert score(521)==3 and I not in a.MATCHES
     m=await start_match('chair',520,522);await accept(m,522)
     await a.handle_text(upd(I,520,text='سؤال 1'),ctx)
     await a.finish_chair(m,'timeout',True)
@@ -153,18 +172,21 @@ async def run():
     await a.handle_text(upd(I,520,text='سؤال: ما أجمل فصل؟'),ctx)
     assert not m['safe_question']
     await a.handle_text(upd(I,523,text='رفض'),ctx)
-    assert len(fb.restrict)==1
-    print('PASS chair: challenger asks 13, target answers, 1 point, simulated 15-minute timer penalty, custom question exemption')
+    assert len(fb.restrict)==1 and score(522)==1 and score(523)==1
+    print('PASS chair: challenger asks 13, target answers, +3 win/+1 loss, simulated 15-minute timer penalty, custom question exemption')
     m=await start_match('xo',530,531);await accept(m,531)
     await callback(m,531,'cell:8');assert m['slots'][8]==''
     for uid,cell in [(530,0),(531,3),(530,1),(531,4),(530,2)]:await callback(m,uid,f'cell:{cell}')
-    assert score(530)==5 and I not in a.MATCHES
+    assert score(530)==3 and score(531)==1 and I not in a.MATCHES
     m=await start_match('chess',540,541);await accept(m,541)
     assert len(a.board_markup(m).inline_keyboard)==9
     assert not await a.chess_move(m,chess.Move.from_uci('e2e5'))
     for u,move in [(540,'f2f3'),(541,'e7e5'),(540,'g2g4'),(541,'d8h4')]:
         assert await a.chess_move(m,chess.Move.from_uci(move))
-    assert I not in a.MATCHES and score(541)==5
+    assert I not in a.MATCHES and score(541)==3 and score(540)==1
+    m=await start_match('xo',532,533);await accept(m,533)
+    for uid,cell in [(532,0),(533,1),(532,2),(533,4),(532,3),(533,5),(532,7),(533,6),(532,8)]:await callback(m,uid,f'cell:{cell}')
+    assert score(532)==2 and score(533)==2 and I not in a.MATCHES
     m=await start_match('chess',540,541);await accept(m,541)
     b.game_set_state(I,100,blocked=True);assert I not in a.MATCHES and not b.game_enabled(I)
     b.game_set_state(I,100,blocked=False)
@@ -189,13 +211,13 @@ async def run():
     u=upd(I,600,"ax:l:cars",778);await a.callback(u,ctx)
     s=g.SESSIONS[I];assert s["kind"]=="logo_cars"
     await answer(s,600)
-    assert e.total(I,600)==55
+    assert e.total(I,600)==53
     g.drop(I)
     # Safe chair withdrawal/refusal: target loses and receives individual 15-minute restriction.
     m=await start_match("chair",520,524);await accept(m,524)
     await a.handle_text(upd(I,520,text="سؤال 4"),ctx)
     await a.handle_text(upd(I,524,text="تجاوز"),ctx)
-    assert fb.restrict[-1]["user_id"]==524 and I not in a.MATCHES
+    assert fb.restrict[-1]["user_id"]==524 and I not in a.MATCHES and score(524)==1
     assert fb.restrict[-1]["permissions"].can_invite_users is True
     assert fb.restrict[-1]["permissions"].can_send_messages is False
     assert await b.release_arcade_mute(fb,I,524)
@@ -207,12 +229,18 @@ async def run():
     sn["food"]=(4,4)
     data=f"ax:n:{sn['id']}:{sn['step']}:r"
     await b.callback(upd(I,611,data,sn["mid"]),ctx)
-    assert sn["step"]==1 and e.total(I,611)==5
+    assert sn["step"]==1 and e.total(I,611)==3
     await b.callback(upd(I,610,data,sn["mid"]),ctx)
     assert sn["step"]==1 and e.total(I,610)==0
     await b.callback(upd(I,610,f"ax:n:{sn['id']}:{sn['step']}:u",sn["mid"]),ctx)
     assert sn["step"]==2
     assert e.snake_move(sn,"d")=="reverse"
+    sn["body"]=[(0,0),(0,1),(0,2)];sn["dir"]="u"
+    data=f"ax:n:{sn['id']}:{sn['step']}:u"
+    await b.callback(upd(I,612,data,sn["mid"]),ctx)
+    assert score(612)==1 and (I,0) not in e.SNAKES
+    await b.callback(upd(I,612,data,sn["mid"]),ctx)
+    assert score(612)==1
     # Baloot: four distinct people, protected DM play, all cards legal, 8 tricks/32 cards.
     await a.start_round(upd(I,620),ctx,"baloot")
     m=e.BALLOTS[I]
@@ -235,8 +263,8 @@ async def run():
         u=upd(uid,uid,e.baloot_key(m,"c"+str(c[0])+str(c[1])),999);u.effective_chat.type=ChatType.PRIVATE
         await b.callback(u,ctx)
     assert all(not h for h in m["hands"]) and sum(m["raw"])==130 and sum(m["tricks"])==8
-    assert I not in e.BALLOTS and e.total(I,620)==10 and e.total(I,622)==10
-    assert e.total(I,621)==e.total(I,623)==0
+    assert I not in e.BALLOTS and e.total(I,620)==3 and e.total(I,622)==3
+    assert e.total(I,621)==e.total(I,623)==1
     # Pure rules regression, 50 deals for both contracts, scoring conservation.
     for variant in (None,0,1,2,3):
         for _ in range(10):
