@@ -22,6 +22,12 @@ MENU="🎮 🏆 مركز الألعاب والتحديات\n━━━━━━�
 def btn(t,d):return InlineKeyboardButton(t,callback_data=d)
 def kb(rows):return InlineKeyboardMarkup(rows)
 def token():return uuid.uuid4().hex[:16]
+async def stop_ack(q):
+    # An expired callback acknowledgement must never prevent a valid stop.
+    try:await q.answer("تم إيقاف اللعبة.")
+    except Exception:pass
+def stop_key(s):return f"ax:g:{s['id']}:stop"
+def stop_kb(s):return kb([[btn("⏹️ إيقاف المسابقة",stop_key(s))]])
 def install(a,g):
     global A,CORE
     A=a;CORE=g
@@ -124,7 +130,7 @@ def group_card(s):
     elif item.kind=="text":text+="\nأجب بالرد على رسالة السؤال أو بكتابة «جواب: ...»."
     rows=[]
     if item.kind=="choice":rows=[[btn(opt,pref+str(i))] for i,opt in enumerate(s["options"])]
-    rows.append([btn("⏹️ إيقاف المسابقة",pref+"stop")])
+    rows.append([btn("⏹️ إيقاف المسابقة",stop_key(s))])
     return text,kb(rows)
 async def edit_old(s,text,markup=None):
     if not s.get("mid"):return
@@ -133,9 +139,10 @@ async def edit_old(s,text,markup=None):
         else:await s["bot"].edit_message_text(chat_id=s["cid"],message_id=s["mid"],text=text,reply_markup=markup)
     except BadRequest:pass
     except Exception:log.debug("Previous game card could not be edited")
-async def finish(s,message):
+async def finish(s,message,query=None):
     if SESSIONS.get(s["cid"]) is not s:return
-    drop(s["cid"])
+    drop(s["cid"]);s["phase"]="finished"
+    if query:await stop_ack(query)
     result=sorted(s["scores"].items(),key=lambda kv:-kv[1])[:10]
     text=f"🏁 {message}\n{game_label(s['kind'])}"
     if result:text+="\n\n🏆 ترتيب الجولة:\n"+"\n".join(f"{i}. {s['names'].get(u,'عضو')} — {p} نقطة" for i,(u,p) in enumerate(result,1))
@@ -162,7 +169,9 @@ async def show_question(s):
             if SESSIONS.get(s["cid"]) is s:drop(s["cid"])
             return
         s["phase"]="open";s["deadline"]=time.monotonic()+60;arm(s,60,timeout)
-    except Exception:drop(s["cid"]);log.exception("Could not deliver group question")
+    except Exception:
+        if SESSIONS.get(s["cid"]) is s:drop(s["cid"])
+        log.exception("Could not deliver group question")
 async def advance(s,message,won=False):
     if not current(s):
         if SESSIONS.get(s["cid"]) is s:drop(s["cid"])
@@ -179,7 +188,8 @@ async def timeout(s):
     if not current(s) or s["phase"]!="open":return
     s["phase"]="between";cancel(s)
     answer=s["item"].answer
-    await edit_old(s,f"⏳ انتهت المهلة. الإجابة: {answer}")
+    s["previous"]=f"⏳ السابقة: {answer}"
+    await edit_old(s,f"⏳ انتهت المهلة. الإجابة: {answer}",stop_kb(s))
     await advance(s,f"⏳ السابقة: {answer}")
 async def award(s,user,correct,q=None):
     if not current(s) or s["phase"]!="open":return False
@@ -194,14 +204,16 @@ async def award(s,user,correct,q=None):
     s["scores"][uid]=s["scores"].get(uid,0)+points;s["names"][uid]=name
     answer=s["item"].answer
     msg=(f"🏆 {name} — إجابة صحيحة! +{points} نقاط" if correct else f"❌ {name} — إجابة خاطئة. +{points} نقطة")+f"\n✅ الإجابة: {answer}"
+    s["previous"]=msg
     if q:
         try:await q.answer("إجابة صحيحة! +3" if correct else "إجابة خاطئة. +1")
         except Exception:pass
-    await edit_old(s,msg)
+    if not current(s):return True
+    await edit_old(s,msg,stop_kb(s))
     await advance(s,msg,correct);return True
 def fresh_state(up,ctx,kind):
     chat,user=up.effective_chat,up.effective_user
-    return {"cid":chat.id,"chat":chat,"bot":ctx.bot,"starter":user.id,"kind":kind,"token":token(),"phase":"new","round":1,"scores":{},"names":{},"attempts":set(),"inactive":0,"mid":0,"visual":False}
+    return {"cid":chat.id,"chat":chat,"bot":ctx.bot,"starter":user.id,"kind":kind,"id":token(),"token":token(),"phase":"new","round":1,"scores":{},"names":{},"attempts":set(),"inactive":0,"mid":0,"visual":False}
 async def start(up,ctx,kind):
     if not await A.valid(ctx.bot,up.effective_chat,up.effective_user):return await A.say(up,"الألعاب غير متاحة.")
     cid=up.effective_chat.id
@@ -215,7 +227,7 @@ async def start(up,ctx,kind):
         s.update(phase="native",rolls={},token=token())
         text=f"{game_label(kind)} — تحدٍ جماعي لمدة 30 ثانية\nاضغط مشاركة مرة واحدة؛ أعلى نتيجة تفوز. عند التعادل يفوز الأسبق. الفائز +3 نقاط، وبقية المشاركين +1."
         try:
-            msg=await ctx.bot.send_message(chat_id=cid,text=text,reply_markup=kb([[btn("🎯 شارك الآن",f"ax:g:{s['token']}:roll")],[btn("⏹ إيقاف",f"ax:g:{s['token']}:stop")]]));s["mid"]=msg.message_id;arm(s,30,native_finish)
+            msg=await ctx.bot.send_message(chat_id=cid,text=text,reply_markup=kb([[btn("🎯 شارك الآن",f"ax:g:{s['token']}:roll")],[btn("⏹ إيقاف",stop_key(s))]]));s["mid"]=msg.message_id;arm(s,30,native_finish)
         except Exception:drop(cid);raise
     else:await show_question(s)
 async def native_finish(s):
@@ -231,14 +243,17 @@ async def native_finish(s):
     await finish(s,f"🏆 الفائز {name} بنتيجة {pts}/{NATIVE[s['kind']][1]} (+3 نقاط؛ بقية المشاركين +1)")
 async def callback(up,ctx,parts):
     q,user,chat=up.callback_query,up.effective_user,up.effective_chat
-    if not A.groupchat(chat) or not await A.valid(ctx.bot,chat,user):return await q.answer("المسابقة غير متاحة.",show_alert=True)
+    if not A.groupchat(chat) or not user or user.is_bot:return await q.answer("المسابقة غير متاحة.",show_alert=True)
     s=SESSIONS.get(chat.id)
-    if not s or len(parts)!=4 or s["token"]!=parts[2] or s["mid"]!=q.message.message_id:return await q.answer("انتهى السؤال. شارك في السؤال الجديد.",show_alert=True)
+    if not s or len(parts)!=4:return await q.answer("انتهت المسابقة.",show_alert=True)
     act=parts[3]
+    # A stop is bound to the whole session, not to the rotating question token.
     if act=="stop":
-        if user.id!=s["starter"] and not await CORE["game_can_manage_live"](ctx.bot,user.id,chat.id):return await q.answer("إيقاف المسابقة للمنشئ أو الإدارة.",show_alert=True)
-        if not current(s):return await q.answer("انتهت المسابقة.")
-        await q.answer();return await finish(s,"أوقفت المسابقة؛ النقاط محفوظة")
+        if parts[2]!=s["id"] or not current(s):return await q.answer("انتهت هذه المسابقة.",show_alert=True)
+        if user.id!=s["starter"]:return await q.answer("إيقاف المسابقة لمن بدأها فقط.",show_alert=True)
+        return await finish(s,"أوقف منشئ المسابقة الجولة؛ النقاط محفوظة",query=q)
+    if not await A.valid(ctx.bot,chat,user):return await q.answer("المسابقة غير متاحة.",show_alert=True)
+    if not current(s) or s["token"]!=parts[2] or s["mid"]!=q.message.message_id:return await q.answer("انتهى السؤال. شارك في السؤال الجديد.",show_alert=True)
     if act=="roll" and s["phase"]=="native":
         if user.id in s["rolls"]:return await q.answer("شاركت بالفعل.",show_alert=True)
         value=random.SystemRandom().randint(1,NATIVE[s["kind"]][1]);s["rolls"][user.id]=value;s["names"][user.id]=A.uidname(user)
