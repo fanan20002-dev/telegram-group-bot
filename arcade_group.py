@@ -69,7 +69,7 @@ async def show_menu(up,ctx,edit=False):
         try:await q.edit_message_text(MENU,reply_markup=menu())
         except BadRequest as exc:
             if "not modified" not in str(exc).lower():await ctx.bot.send_message(chat_id=cid,text=MENU,reply_markup=menu())
-    else:await up.effective_message.reply_text(MENU,reply_markup=menu())
+    else:await up.effective_message.reply_text(MENU,reply_markup=menu(),do_quote=False)
 async def category(up,ctx,parts):
     q=up.callback_query
     if not await A.valid(ctx.bot,up.effective_chat,up.effective_user):return await q.answer("الألعاب غير متاحة.",show_alert=True)
