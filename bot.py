@@ -3122,6 +3122,8 @@ def panel_markup(uid):
             return bool(can_use_capability(uid, cap, 0) or capability_group_ids(uid, cap))
 
         deputy_rows = []
+        if game_admin_groups(uid):
+            deputy_rows.append([InlineKeyboardButton("🎮 مركز الألعاب والترفيه", callback_data="ga:list:0")])
         # الحماية وإدارة القروبات
         deputy_rows.append([InlineKeyboardButton("━━ 🛡️ الحماية وإدارة القروبات ━━", callback_data="noop")])
         if deputy_allowed("protection"):
@@ -3160,8 +3162,6 @@ def panel_markup(uid):
         service_caps = ("executive", "settings", "welcome", "media_links", "publish", "tag", "inquiries", "archive", "games")
         if any(deputy_allowed(cap) for cap in service_caps):
             deputy_rows.append([InlineKeyboardButton("━━ 🧠 الخدمات والتفاعل ━━", callback_data="noop")])
-        if game_admin_groups(uid):
-            deputy_rows.append([InlineKeyboardButton("🎮 الألعاب والترفيه", callback_data="ga:list:0")])
         if deputy_allowed("settings"):
             deputy_rows.append([InlineKeyboardButton("💬 الردود الآلية وإعدادات القروبات", callback_data="settings")])
         if deputy_allowed("welcome"):
@@ -3269,6 +3269,7 @@ def panel_markup(uid):
         return InlineKeyboardMarkup(rows)
     # لوحة المالك منظمة إلى أقسام واضحة مع الإبقاء على جميع وجهات الأزرار الحالية.
     owner_rows = [
+        [InlineKeyboardButton("🎮 مركز الألعاب والترفيه", callback_data="ga:list:0")],
         [InlineKeyboardButton("━━ 🛡️ الحماية وإدارة القروبات ━━", callback_data="noop")],
         [InlineKeyboardButton("🛡️ الحماية والرادار الأمني", callback_data="security"),
          InlineKeyboardButton("👥 إدارة الأعضاء والإشراف", callback_data="administration")],
@@ -3294,7 +3295,6 @@ def panel_markup(uid):
          InlineKeyboardButton("💬 الردود الآلية", callback_data="owner_autoreplies")],
         [InlineKeyboardButton("👋 الترحيب الذكي", callback_data="welcome"),
          InlineKeyboardButton("🎬 مركز الوسائط", callback_data="media_admin")],
-        [InlineKeyboardButton("🎮 الألعاب والترفيه", callback_data="ga:list:0")],
         [InlineKeyboardButton("📣 الإعلانات والنشر", callback_data="campaign_center"),
          InlineKeyboardButton("📡 إدارة القنوات", callback_data="channels_manage")],
         [InlineKeyboardButton("📣 استدعاء التاق", callback_data="owner_tag_groups"),
@@ -4134,7 +4134,8 @@ async def start(update, context):
             "✅",
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("🛡️", callback_data=f"group_panel_home:{chat.id}")],
-                [InlineKeyboardButton("🕹️", callback_data="public:back")],
+                [InlineKeyboardButton("🎮 الألعاب", callback_data="gm:menu"),
+                 InlineKeyboardButton("📚 خدمات الأعضاء", callback_data="public:back")],
             ]),
         )
 
@@ -18138,13 +18139,21 @@ async def _callback_impl(update, context):
         await q.edit_message_text(text[:4000], reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ اعدادات", callback_data="public:back")]]))
         return
     if data == "public:back":
-        # Rebuild the public menu in the same group.
-        settings = get_settings(q.message.chat.id)
+        # Rebuild the public menu rather than leaving the old keyboard on screen.
+        chat = update.effective_chat
+        if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+            await safe_callback_answer(q, "مركز الأعضاء متاح داخل القروب فقط.", show_alert=True); return
+        settings = get_settings(chat.id)
         buttons = []
         if settings.get("public_commands", 1): buttons.append(InlineKeyboardButton("📚 دليل البوت", callback_data="public:commands"))
         if settings.get("public_activity", 1): buttons.append(InlineKeyboardButton("🏆 لوحة نشاط الأعضاء", callback_data="public:activity"))
         rows = [buttons[i:i+2] for i in range(0, len(buttons), 2) if buttons[i:i+2]]
         if settings.get("public_protection", 1): rows.append([InlineKeyboardButton("🛡️ مركز الحماية", callback_data="public:protection")])
+        if game_enabled(chat.id):
+            rows.append([InlineKeyboardButton("🎮 الألعاب والتحديات", callback_data="gm:menu")])
+        elif game_can_manage(uid,chat.id):
+            rows.append([InlineKeyboardButton("🎮 إعدادات الألعاب",callback_data=f"ga:group:{chat.id}")])
+        await q.edit_message_text("🕹️ مركز خدمات الأعضاء\n\nاختر الخدمة المطلوبة.", reply_markup=InlineKeyboardMarkup(rows) if rows else None)
         return
     if data == "public:protection":
         await q.edit_message_text(
@@ -20694,7 +20703,8 @@ def game_menu():
     rows = [[game_button(GAME_LABELS[k],f"gm:play:{k}") for k in keys[i:i+2]] for i in range(0,len(keys),2)]
     rows += [[game_button("🏆 المتصدرون","gm:top:all"),game_button("⭐ نقاطي","gm:me:all")],
              [game_button("📅 أسبوعي","gm:top:week"),game_button("🗓️ شهري","gm:top:month")],
-             [game_button("⚙️ إعدادات الألعاب","gm:settings")]]
+             [game_button("⚙️ إعدادات الألعاب","gm:settings")],
+             [game_button("⬅️ مركز خدمات الأعضاء","public:back")]]
     return InlineKeyboardMarkup(rows)
 
 
@@ -20710,6 +20720,8 @@ def game_admin_markup(uid, page=0):
     if page>0: nav.append(game_button("◀️ السابق",f"ga:list:{page-1}"))
     if (page+1)*12<len(groups): nav.append(game_button("التالي ▶️",f"ga:list:{page+1}"))
     if nav: buttons.append(nav)
+    if not groups:
+        buttons.append([game_button("لا توجد قروبات مسجلة ونشطة","noop")])
     buttons.append([game_button("⬅️ اللوحة","home")])
     return InlineKeyboardMarkup(buttons)
 
@@ -20717,14 +20729,18 @@ def game_admin_markup(uid, page=0):
 def game_admin_card(cid, uid, private=True):
     row = game_group_row(cid)
     enabled,blocked = game_group_state(cid)
-    text = f"🎮 إعدادات الألعاب\nالقروب: {row[2]}\n\nالحالة: {'محظورة مركزيًا' if blocked else 'مفعّلة' if enabled else 'متوقفة'}\nلا تُرسل ألعابًا تلقائيًا. النقاط افتراضية ومستقلة لهذا القروب."
+    state = "محظورة مركزيًا" if blocked else "مفعّلة (القروب مقفل مؤقتًا)" if enabled and chat_text_lock_enabled(cid) else "مفعّلة" if enabled else "متوقفة"
+    text = f"🎮 إعدادات الألعاب\nالقروب: {row[2]}\n\nالحالة: {state}\nلا تُرسل ألعابًا تلقائيًا. النقاط افتراضية ومستقلة لهذا القروب.\n\nبعد تفعيلها، استخدم /games داخل القروب لبدء اللعب."
     rows=[]
     if not blocked or is_owner(uid):
         rows.append([game_button("🔴 إيقاف الألعاب" if enabled else "🟢 تشغيل الألعاب",f"ga:set:{cid}:{int(not enabled)}")])
     if is_owner(uid):
         rows.append([game_button("رفع الحظر المركزي" if blocked else "حظر الألعاب مركزيًا",f"ga:block:{cid}:{int(not blocked)}")])
-    rows.append([game_button("🏆 النتائج الإجمالية",f"ga:top:{cid}:all"),game_button("📅 أسبوعي",f"ga:top:{cid}:week"),game_button("🗓️ شهري",f"ga:top:{cid}:month")])
-    rows.append([game_button("⬅️ رجوع","ga:list:0" if private else "gm:menu")])
+    if not private and game_enabled(cid):
+        rows.append([game_button("🎮 فتح قائمة الألعاب واللعب","gm:menu")])
+    rows.append([game_button("📋 عرض الألعاب المتاحة",f"ga:catalog:{cid}")])
+    rows.append([game_button("🏆 النتائج",f"ga:top:{cid}:all"),game_button("📅 أسبوعي",f"ga:top:{cid}:week"),game_button("🗓️ شهري",f"ga:top:{cid}:month")])
+    rows.append([game_button("⬅️ رجوع","ga:list:0" if private else "public:back")])
     return text,InlineKeyboardMarkup(rows)
 
 
@@ -20858,7 +20874,7 @@ async def game_command(update,context):
     if not msg or not chat or not user: return
     cmd=msg.text.split()[0].split("@",1)[0].lstrip("/").lower()
     if chat.type==ChatType.PRIVATE:
-        if cmd=="games" and game_admin_groups(user.id):
+        if cmd=="games" and (is_owner(user.id) or game_admin_groups(user.id)):
             await msg.reply_text("🎮 مركز إدارة الألعاب\nاختر القروب. الألعاب متوقفة افتراضيًا.",reply_markup=game_admin_markup(user.id))
         else:
             await msg.reply_text("الألعاب والنقاط متاحة داخل القروبات المفعّلة فقط.")
@@ -20908,10 +20924,16 @@ async def game_admin_callback(update,context):
     try:
         action=parts[1]
         if action=="list":
-            if not private or not game_admin_groups(user.id): raise PermissionError
+            if not private:
+                if chat.type not in (ChatType.GROUP,ChatType.SUPERGROUP) or not await game_can_manage_live(context.bot,user.id,chat.id): raise PermissionError
+                text,markup=game_admin_card(chat.id,user.id,False)
+                await q.answer()
+                await q.edit_message_text(text,reply_markup=markup)
+                return
+            if not (is_owner(user.id) or game_admin_groups(user.id)): raise PermissionError
             page=int(parts[2])
             await q.answer()
-            await q.edit_message_text("🎮 مركز إدارة الألعاب\nاختر القروب المطلوب.",reply_markup=game_admin_markup(user.id,page))
+            await q.edit_message_text("🎮 مركز إدارة الألعاب\nاختر القروب المطلوب لتشغيل الألعاب أو عرضها.",reply_markup=game_admin_markup(user.id,page))
             return
         cid=int(parts[2])
         if (not private and cid!=chat.id) or not await game_can_manage_live(context.bot,user.id,cid): raise PermissionError
@@ -20925,6 +20947,12 @@ async def game_admin_callback(update,context):
                 if game_group_state(cid)[1] and not is_owner(user.id): raise PermissionError
                 game_set_state(cid,user.id,enabled=state)
             await q.answer("تم حفظ إعداد القروب.")
+        elif action=="catalog":
+            if len(parts)!=3: raise ValueError
+            names="\n".join(f"{label} — /{key}" for key,label in GAME_LABELS.items())
+            await q.answer()
+            await q.edit_message_text("🎮 الألعاب المتاحة\n\n"+names+"\n\nفعّل الألعاب لهذا القروب أولًا ثم افتح /games داخله.",reply_markup=InlineKeyboardMarkup([[game_button("⬅️ إعدادات القروب",f"ga:group:{cid}")]]))
+            return
         elif action=="top":
             if len(parts)!=4 or parts[3] not in ("all","week","month"): raise ValueError
             await q.answer()
@@ -20955,6 +20983,14 @@ async def game_play_callback(update,context):
         await q.answer(); await q.edit_message_text(text,reply_markup=markup); return
     if action=="play" and len(parts)==3 and parts[2] in GAME_LABELS:
         return await game_start_round(update,context,parts[2])
+    if action=="menu" and not game_enabled(cid):
+        if await game_can_manage_live(context.bot,user.id,cid):
+            text,markup=game_admin_card(cid,user.id,False)
+            await q.answer()
+            await q.edit_message_text(text,reply_markup=markup)
+        else:
+            await q.answer("الألعاب متوقفة في هذا القروب أو القروب مقفل. اطلب من الإدارة تفعيلها.",show_alert=True)
+        return
     if not await game_valid_player(context.bot,chat,user):
         await q.answer("الألعاب غير متاحة لك حاليًا.",show_alert=True); return
     if action=="menu":
