@@ -19671,6 +19671,7 @@ class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         from urllib.parse import urlparse
         path = urlparse(self.path).path
+        if member_services.student_services.student_web.handle_get(self,path):return
         if path == "/health":
             try:
                 db.execute("SELECT 1").fetchone()
@@ -19688,7 +19689,9 @@ class HealthHandler(BaseHTTPRequestHandler):
         self.send_error(404)
     def do_POST(self):
         from urllib.parse import urlparse
-        path=urlparse(self.path).path; uid=self._user_id()
+        path=urlparse(self.path).path
+        if member_services.student_services.student_web.handle_post(self,path,TOKEN,DB_PATH):return
+        uid=self._user_id()
         if not uid: self._json(401,{"error":"تعذر التحقق من تيليجرام؛ افتح الواجهة من زر البوت."}); return
         try: data=self._body()
         except Exception: self._json(400,{"error":"بيانات الطلب غير صالحة."}); return
