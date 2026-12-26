@@ -11,16 +11,21 @@ function node(id){
 function el(id){if(!dom.has(id))dom.set(id,node(id));return dom.get(id)}
 const actionButtons=['computer','human','join','invite','cancel','pause','resume','resign','replay'].map(x=>{el(x).dataset.action=x;return el(x)})
 const document={body:{classList},hidden:false,getElementById:el,createElement:node,querySelectorAll:()=>actionButtons,addEventListener(){}}
-let now=1000,jobs=[],hits=[],seenChat=false;
+let now=1000,jobs=[],hits=[],seenChat=false,stalled=false,stalledSignal,releaseRead;
 let fixture={room:'mock',phase:'lobby',playerCount:0,rev:1,shotSeq:0,host:true,member:true,mode:null,count:1,myName:'خالد',otherName:'',turn:true,turnName:'خالد',ballInHand:true,breaking:true,balls:[[0,140,210],[2,510,210],[8,615,210]],left:90,note:'اختر الخصم'};
-const x=vm.createContext({window:{addEventListener(){},matchMedia:()=>({matches:true}),Telegram:{WebApp:{initData:'test',showConfirm(m,cb){cb(true)}}}},document,URLSearchParams,location:{search:'?room=mock',href:'https://example.com/pool/?room=mock'},history:{replaceState(){}},URL,AbortSignal,Uint8Array,atob,
+const x=vm.createContext({window:{addEventListener(){},matchMedia:()=>({matches:true}),Telegram:{WebApp:{initData:'test',showConfirm(m,cb){cb(true)}}}},document,URLSearchParams,location:{search:'?room=mock',href:'https://example.com/pool/?room=mock'},history:{replaceState(){}},URL,AbortSignal,AbortController,Uint8Array,atob,
  requestAnimationFrame(fn){jobs.push(fn)},performance:{now:()=>now},setTimeout(){return 1},clearTimeout(){},Option:class{constructor(label,value){this.textContent=label;this.value=value}},localStorage:{},
  fetch:async(url,p)=>{
   const b=JSON.parse(p.body)
+  if(b.action==='state'&&stalled){
+   stalledSignal=p.signal;
+   const previous=fixture;
+   return await new Promise(resolve=>{releaseRead=()=>resolve({ok:true,json:async()=>previous})});
+  }
   if(b.action==='computer')fixture={...fixture,phase:'ready',mode:'computer',otherName:'الكمبيوتر',count:2,playerCount:1,left:90,rev:2}
   if(b.action==='shoot'){
    hits.push(b)
-   fixture={...fixture,breaking:false,shotSeq:1,phase:'ready',rev:3,group:'solids',ballInHand:false,balls:[[0,270,190],[8,615,210]],note:'سقطت كرة'}
+   fixture={...fixture,breaking:false,shotSeq:1,phase:'ready',rev:3,group:'solids',myPots:2,otherPots:1,ballInHand:false,balls:[[0,270,190],[8,615,210]],note:'سقطت كرة'}
   }
   if(b.action==='pause')fixture={...fixture,phase:'paused',rev:4}
   if(b.action==='resume')fixture={...fixture,phase:'ready',rev:5,mode:'human',otherName:'أحمد',chat:[]}
@@ -34,7 +39,7 @@ const idle=()=>new Promise(r=>setImmediate(r))
 ;(async()=>{
  await idle();test.equal(el('computer').hidden,false)
  el('computer').onclick();await idle();test.equal(el('game').hidden,false);test.equal(el('theirName').textContent,'الكمبيوتر');test.equal(el('gamePlayerCount').textContent,'عدد اللاعبين: ١')
- jobs.shift()(now);test.ok(painted.includes('arc'))
+ jobs.shift()(now);test.ok(painted.includes('arc'));const paints=painted.length; jobs.shift()(now+16);test.equal(painted.length,paints,'idle frames must not repaint')
  test.equal(el('viewAngle').value,'90')
  for(const [degrees,zoom] of [[0,1],[90,1],[135,1.6],[180,2.2]]){
   const check=vm.runInContext(`(()=>{const m=cameraMatrix(380,500,${degrees},${zoom},18,-60);return cameraWorld(m,...projected(m,310,220))})()`,x)
@@ -55,9 +60,18 @@ const idle=()=>new Promise(r=>setImmediate(r))
  el('rulesClose').onclick();test.equal(el('rulesPanel').open,false)
  test.equal(Number(el('angle').value),angleChosen)
  el('viewReset').onclick();test.equal(el('viewAngle').value,'90');test.equal(el('viewZoom').value,'100')
- el('shoot').onclick();await idle()
+ stalled=true;void vm.runInContext("go('state')",x);test.equal(stalledSignal.aborted,false);
+ el('shoot').onclick();test.equal(el('shoot').textContent,'جارٍ التسديد…');test.equal(stalledSignal.aborted,true);await idle();
+ releaseRead();await idle();stalled=false;
+ test.equal(el('myPots').textContent,'٢ كرة');test.equal(el('theirPots').textContent,'١ كرة');
  test.equal(hits.length,1);test.equal(hits[0].rev,2);test.ok(Math.abs(hits[0].angle-angleChosen*Math.PI/180)<1e-8);test.ok(hits[0].power>=.08)
  test.ok(el('hint').textContent.includes('حدّد'));test.ok(el('ball').children.some(o=>o.value==='8'))
+ const tap=(px,py,id)=>{const [x0,y0]=vm.runInContext('projected(getCamera(),'+px+','+py+')',x);el('table').onpointerdown({clientX:x0,clientY:y0,pointerId:id});el('table').onpointerup({clientX:x0,clientY:y0,pointerId:id})}
+ tap(615,210,8);test.equal(el('ball').value,'8');tap(834,414,9);test.equal(el('pocket').value,'5');
+ test.match(el('targetSummary').textContent,/الكرة ٨.*الجيب ٦/);el('clearTarget').onclick();test.equal(el('ball').value,'');
+ x.audioCues=[];
+ vm.runInContext("impact=()=>audioCues.push('strike');clap=()=>audioCues.push('applause');const packet={...state,shotAudio:{seq:2,elapsed:.3,potted:1},phase:'ready'};apply(packet);apply(packet);",x);
+ test.deepEqual(x.audioCues,['strike','applause']);
  el('pause').onclick();await idle();test.equal(el('resume').hidden,false)
  el('resume').onclick();await idle();test.equal(el('chat').hidden,false)
  el('message').value='أهلًا';el('chatForm').onsubmit({preventDefault(){}});await idle()

@@ -109,6 +109,9 @@ class PoolRooms(unittest.IsolatedAsyncioTestCase):
         response=await self.action(1,"shoot",angle=.005,power=1)
         self.assertEqual(response["phase"],"rolling")
         self.assertIn("motion",response)
+        self.assertEqual(response["shotAudio"]["potted"],1)
+        self.assertEqual(pool.room_view(self.s,2)["shotAudio"]["seq"],response["shotAudio"]["seq"])
+        self.assertEqual(response["myPots"],0)
         self.assertNotIn("motion",pool.room_view(self.s,1,response["shotSeq"]))
         await pool.play(self.a,self.s,self.u[0],"shoot",{"rev":old,"angle":0,"power":1})
         self.assertEqual(self.s["shots"],1)
@@ -116,7 +119,26 @@ class PoolRooms(unittest.IsolatedAsyncioTestCase):
         await pool.settle(self.a,self.s)
         self.assertEqual(self.s["phase"],"ready")
         self.assertNotIn(5,self.s["balls"])
+        self.assertEqual(pool.room_view(self.s,1)["myPots"],1)
+        self.assertEqual(pool.room_view(self.s,2)["otherPots"],1)
+        self.assertEqual(pool.room_view(self.s,2)["myPots"],0)
+        self.assertEqual(pool.room_view(self.s,2)["shotAudio"]["potted"],1)
         self.assertTrue(self.s["turn"]==1)
+
+    async def test_cue_ball_and_respotted_eight_are_not_counted(self):
+        await self.match()
+        fake={"balls":{2:[500,220]},"first":2,"potted":[(0,0),(8,1)],
+              "rails":[1,2,3,4],"rail":True,"frames":[[]],"duration":.5,
+              "events":[[.1,"pocket",0],[.2,"pocket",8]]}
+        with patch.object(phys,"simulate",return_value=fake):
+            response=await self.action(1,"shoot",angle=0,power=.8)
+        self.assertEqual(response["shotAudio"]["potted"],0)
+        self.assertEqual(response["motion"]["applause"],[])
+        self.assertEqual(len(response["motion"]["events"]),2)
+        pool.cancel_timer(self.s)
+        await pool.settle(self.a,self.s)
+        self.assertEqual(pool.room_view(self.s,2)["otherPots"],0)
+        self.assertIn(8,self.s["balls"])
 
     async def test_stop_resume_resign_two_points_once_and_replay(self):
         await self.match()

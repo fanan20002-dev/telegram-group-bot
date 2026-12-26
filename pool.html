@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>بلياردو 8‑Ball</title>
-<link rel="stylesheet" href="/pool/style.css?v=table-view3">
+<link rel="stylesheet" href="/pool/style.css?v=simple-view1">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script defer src="/pool/main.js?v=play-count1"></script>
+<script defer src="/pool/main.js?v=simple-play1"></script>
 <link rel="stylesheet" href="/arena/invite.css?v=1">
 <script defer src="/arena/invite.js?v=1"></script>
 </head>
@@ -28,27 +28,34 @@
 <section id="game" hidden>
  <div class="tableState"><strong id="turn" role="status"></strong><time id="clock" role="timer" aria-live="off" aria-label="وقت الضربة"></time></div>
  <div class="scoreboard">
-  <div class="player" id="myCard"><small>أنت</small><strong id="myName"></strong><p id="myGroup"></p></div>
-  <div class="player" id="theirCard"><small>المنافس</small><strong id="theirName"></strong><p id="theirGroup"></p></div>
+  <div class="player" id="myCard"><small>أنت</small><strong id="myName"></strong><p id="myGroup"></p><span class="pot-count" id="myPots">٠ كرة</span></div>
+  <div class="player" id="theirCard"><small>المنافس</small><strong id="theirName"></strong><p id="theirGroup"></p><span class="pot-count" id="theirPots">٠ كرة</span></div>
  </div>
  <div id="tableFrame"><canvas id="table" width="1680" height="840" aria-label="طاولة البلياردو. المس للتصويب، واسحب لتحريك المنظر بعد التقريب."></canvas></div>
- <div class="camera" aria-label="عرض الطاولة">
+ <section id="controls" class="panel">
+  <p id="hint" aria-live="polite"></p>
+  <div class="shotline">
+   <label for="power">قوة الضربة <output id="powerValue" for="power">٩٥٪</output><input id="power" type="range" min="8" max="100" value="95"></label>
+   <button id="shoot" type="button">سدّد</button>
+   <button id="place" type="button" class="secondary" aria-pressed="false" hidden>حرّك البيضاء</button>
+  </div>
+  <div id="calls">
+   <p id="targetSummary" class="target-summary">ضربة أمان</p>
+   <button id="clearTarget" type="button" class="secondary" hidden>إلغاء التحديد</button>
+   <details class="manual"><summary>تحديد الكرة والجيب يدويًا</summary><div class="sliders">
+    <label>الكرة<select id="ball"><option value="">بدون تحديد</option></select></label>
+    <label>الجيب<select id="pocket"><option value="">بدون تحديد</option><option value="0">جيب ١</option><option value="1">جيب ٢</option><option value="2">جيب ٣</option><option value="3">جيب ٤</option><option value="4">جيب ٥</option><option value="5">جيب ٦</option></select></label>
+   </div></details>
+  </div>
+  <details class="manual fine"><summary>ضبط دقيق لاتجاه العصا</summary>
+   <div class="sliders"><label for="angle">اتجاه العصا <input id="angle" type="range" min="-180" max="180" step="0.5" value="0"></label></div>
+  </details>
+ </section>
+ <details class="camera-menu" id="cameraMenu"><summary>⚙️ إعدادات العرض</summary><div class="camera" aria-label="عرض الطاولة">
   <label for="viewAngle">زاوية العرض <output id="viewAngleValue" for="viewAngle">٠°</output><input id="viewAngle" type="range" min="0" max="180" step="1" value="0"></label>
   <label for="viewZoom">التقريب <output id="viewZoomValue" for="viewZoom">١×</output><input id="viewZoom" type="range" min="100" max="220" step="5" value="100"></label>
-  <button id="viewReset" type="button" class="secondary" aria-label="إعادة عرض الطاولة للبداية">إعادة العرض</button>
- </div>
- <section id="controls" class="panel">
-  <p id="hint"></p>
-  <div class="sliders">
-   <label for="angle">اتجاه العصا <input id="angle" type="range" min="-180" max="180" step="0.5" value="0"></label>
-   <label for="power">القوة <output id="powerValue" for="power">٩٥٪</output><input id="power" type="range" min="8" max="100" value="95"></label>
-  </div>
-  <div id="calls" class="sliders">
-   <label>الكرة المحددة<select id="ball"><option value="">بدون تحديد · أمان</option></select></label>
-   <label>الجيب المحدد<select id="pocket"><option value="">اختر الجيب</option><option value="0">أعلى يسار</option><option value="1">أعلى وسط</option><option value="2">أعلى يمين</option><option value="3">أسفل يسار</option><option value="4">أسفل وسط</option><option value="5">أسفل يمين</option></select></label>
-  </div>
-  <div class="actions"><button id="shoot">سدّد الضربة</button><button id="place" class="secondary" aria-pressed="false" hidden>حرّك البيضاء</button></div>
- </section>
+  <button id="viewReset" type="button" class="secondary" aria-label="إعادة عرض الطاولة للبداية">عرض الطاولة كاملة</button>
+ </div></details>
  <div id="matchActions" class="actions compact">
   <button id="pause" data-action="pause" class="secondary">إيقاف مؤقت</button>
   <button id="resume" data-action="resume" hidden>استئناف اللعب</button>
@@ -67,7 +74,7 @@
 <dialog id="rulesPanel" class="panel rules" aria-labelledby="rulesTitle">
  <div class="rules-header"><h2 id="rulesTitle">📖 قوانين اللعبة</h2><button id="rulesClose" type="button" class="secondary">إغلاق</button></div>
  <ol>
- <li>حرّك اتجاه العصا بلمس الطاولة، اضبط القوة، واضغط «سدّد الضربة». عند الكسر، ضع البيضاء خلف الخط.</li>
+ <li>المس الطاولة للتصويب أو المس الكرة لتحديدها، ثم المس الجيب المطلوب. اضبط القوة واضغط «سدّد». عند الكسر، ضع البيضاء خلف الخط.</li>
  <li>لك ٦٠ ثانية لكل ضربة، مع تنبيه مسموع في آخر ١٠ ثوانٍ. إذا انتهى العدّاد قبل التسديد، تسدّد اللعبة تلقائيًا، ثم ينتقل الدور للمنافس حتى لو دخلت كرة. في الإيقاف المؤقت يتوقف العدّاد ثم يكمل عند الاستئناف.</li>
  <li>بعد الكسر تكون الطاولة مفتوحة. أول إدخال قانوني لكرة في الجيب الذي حددته يعيّن مجموعتك: سادة (١–٧) أو مخططة (٩–١٥). المجموعة الثانية للمنافس.</li>
  <li>حدّد الكرة والجيب قبل الضربة. إذا دخلت كرتك في الجيب المحدد من دون خطأ، يبقى الدور لك. إذا لم تحدد هدفًا فهي ضربة أمان ويتبدّل الدور بعد ضربة قانونية.</li>
