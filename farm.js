@@ -25,23 +25,72 @@ const person=p=>esc(p.name)+(p.serial?' · <bdi class="numbers">'+codeFmt(p.seri
 function say(text,isError=false){clearTimeout(statusTimer);$('status').textContent=text||'';$('status').classList.toggle('warn',isError);if(text)statusTimer=setTimeout(()=>{$('status').textContent=''},6400)}
 function id(){return window.crypto?.randomUUID?.()??(Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2))}
 const readonly=new Set(['state','find','visit','estate_view']);
-async function call(act='state',data={},silent=false){
- if(!tg?.initData||!group||busy)return null;
+const shelterActions=new Set(['herd','door','release']),foreground=new Map();
+let flight=Promise.resolve(),penFeedback='',penError=false;
+function penNotice(text,error=false){
+ penFeedback=text;penError=error;
+ for(const id of ['herdFeedback','animalsHerdFeedback']){
+  const item=$(id);
+  if(item){item.textContent=text;item.classList.toggle('warn',error);}
+ }
+}
+function penSummary(s){
+ if(!s?.animals)return '';
+ const inside=s.animals.filter(a=>a.inside).length;
+ return 'داخل الحظيرة: '+num(inside)+' من '+num(s.animals.length)+' · الباب '+(s.door?'مغلق':'مفتوح');
+}
+function call(act='state',data={},silent=false){
+ if(!tg?.initData||!group)return Promise.resolve(null);
+ const background=act==='state'&&silent;
+ if(background&&(busy||foreground.size))return Promise.resolve(null);
+ const context={yard:state?.yard??1,yardEpoch:state?.yardEpoch??0,...data};
+ const k=JSON.stringify([act,context]);
+ if(!background&&foreground.has(k))return foreground.get(k);
+ if(shelterActions.has(act))penNotice(busy?'طلبك محفوظ، ننتظر انتهاء التحديث…':'جارٍ تنفيذ طلب الحظيرة…');
+ const task=flight.then(()=>perform(act,context,k,silent));
+ flight=task.catch(()=>null);
+ if(!background){
+  foreground.set(k,task);
+  const release=()=>foreground.delete(k);
+  task.then(release,release);
+ }
+ return task;
+}
+async function perform(act,context,k,silent){
  busy=true;
- const body={group,action:'farm_'+act,tab:tabId,visible:!document.hidden,yard:state?.yard??1,yardEpoch:state?.yardEpoch??0,...data};
- const k=body.yard+act+JSON.stringify(data);
+ const body={group,action:'farm_'+act,tab:tabId,visible:!document.hidden,...context};
  if(!readonly.has(act)){body.op=pending.get(k)||id();pending.set(k,body.op)}
- let clean=false;
+ const feedback=(text,error=false)=>{
+  if(shelterActions.has(act))penNotice(text,error);
+  if(!silent||error&&act!=='state')say(text,error);
+ };
+ let clean=false,timeout,signal;
  try{
-  const r=await fetch('/api/lounge',{method:'POST',credentials:'omit',cache:'no-store',headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},body:JSON.stringify(body),signal:AbortSignal.timeout?.(9000)});
+  if(typeof globalThis.AbortSignal?.timeout==='function')signal=AbortSignal.timeout(9000);
+  else if(typeof AbortController==='function'){
+    const controller=new AbortController();signal=controller.signal;
+    timeout=setTimeout(()=>controller.abort(),9000);
+  }
+  const r=await fetch('/api/lounge',{method:'POST',credentials:'omit',cache:'no-store',headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},body:JSON.stringify(body),signal});
   const res=await r.json();
-  if(!r.ok){clean=r.status>=400&&r.status<500;say(res.error||'تعذّر تحديث المزرعة.',true);return null}
+  if(!r.ok){
+   clean=r.status>=400&&r.status<500;
+   feedback(res.error||'تعذّر تحديث المزرعة.',true);
+   if(silent&&act==='state'&&(r.status===401||r.status===403))say(res.error||'أعد فتح مزرعتك.',true);
+   return null;
+  }
   const next=res.farmState;
-  if(!next?.me){say('تعذّر تحميل المزرعة.',true);return null}
+  if(!next?.me){feedback('تعذّر تحميل المزرعة.',true);return null}
   clean=true;
   const oldNotice=state?.notice;
+  if(state?.yard!==undefined&&state.yard!==next.yard)penNotice('');
   state=next;serverTime=next.now*1000-Date.now();
-  if(state.notice&&state.notice!==oldNotice)say(state.notice);
+  if(shelterActions.has(act)){
+    const outcome=act==='herd'
+      ?(next.door?'القطيع داخل الحظيرة والباب مغلق.':'القطيع داخل الحظيرة. اضغط «إغلاق الباب» لتأمينه.')
+      :act==='release'?'القطيع في المرعى.':(next.door?'أُغلق باب الحظيرة.':'فُتح باب الحظيرة.');
+    feedback(outcome);
+  }else if(state.notice&&state.notice!==oldNotice)say(state.notice);
   else if(!silent&&!readonly.has(act))say('تم الحفظ.');
   if(state.nightAlert&&warningKey!==String(Math.floor(state.now/1800))){
    warningKey=String(Math.floor(state.now/1800));playSound('wolf',.69);
@@ -49,9 +98,10 @@ async function call(act='state',data={},silent=false){
   if(act!=='find'&&act!=='visit')render();
   return next;
  }catch{
-  if(!silent)say('الاتصال متقطع. جرّب نفس العملية مرة ثانية.',true);
+  if(!silent)feedback('الاتصال متقطع. جرّب نفس العملية مرة ثانية.',true);
   return null;
  }finally{
+  if(timeout!==undefined)clearTimeout(timeout);
   if(clean)pending.delete(k);
   if(pending.size>70)pending.delete(pending.keys().next().value);
   busy=false;
@@ -109,7 +159,7 @@ function renderWorld(){
 }
 function renderAnimals(){
  const s=state;
- return '<article class="card"><h2>حظيرتك · '+num(s.animals.length)+' / '+num(s.barn)+'</h2><p class="note">العلف في المخزن: '+num(s.stock.feed)+'</p><div class="buttons">'+button('herd','أدخل القطيع')+button('door',s.door?'افتح الباب':'سكّر الباب')+button('release','أخرج القطيع',{},true)+'</div></article><div class="cards">'+s.animals.map(a=>{
+ return '<article class="card"><h2>حظيرتك · '+num(s.animals.length)+' / '+num(s.barn)+'</h2><p class="note">العلف في المخزن: '+num(s.stock.feed)+'</p><p class="note" id="animalsHerdSummary">'+esc(penSummary(s))+'</p><div class="buttons">'+button('herd','إدخال القطيع')+button('door',s.door?'فتح الباب':'إغلاق الباب')+button('release','إخراج القطيع',{},true)+'</div><p class="note '+(penError?'warn':'')+'" id="animalsHerdFeedback" role="status">'+esc(penFeedback)+'</p></article><div class="cards">'+s.animals.map(a=>{
  const due=a.ready&&a.ready<=now();
  return '<article class="card"><h3>'+esc(animal(a.type))+'</h3><small>'+(a.inside?'في الحظيرة':'في المرعى')+' · '+esc(assets[a.type]?.[3])+'</small>'+
  '<p>'+(a.ready?timer(a.ready):'تحتاج علفًا')+'</p><div class="buttons">'+(a.ready?button('collect',due?'اجمع الإنتاج':'الجمع',{id:a.id}):button('feed','قدّم العلف',{id:a.id}))+
@@ -218,6 +268,9 @@ function render(){
  $('day').textContent=state.phase==='night'?'☾ ليل':state.phase==='dusk'?'🌇 غروب':'☀ نهار';
  $('nightLeft').textContent=state.phase==='night'?'الحظيرة '+(state.door?'مغلقة':'مفتوحة'):'حتى الليل '+num(Math.ceil(state.untilNight/60))+' د';
  $('danger').hidden=!state.nightAlert;
+ if($('herdSummary'))$('herdSummary').textContent=penSummary(state);
+ if($('doorControl'))$('doorControl').textContent=state.door?'فتح باب الحظيرة':'إغلاق باب الحظيرة';
+
  $('worldPanel').hidden=active!=='world';$('panel').hidden=active==='world';
  for(const tab of document.querySelectorAll('#tabs [data-tab]')){
    tab.setAttribute('aria-selected',String(tab.dataset.tab===active));
@@ -400,7 +453,7 @@ document.addEventListener('click',async ev=>{
  if(a.startsWith('estate_')){await estateUI(a,d);return}
  if(a==='switch_yard'){
   const yard=Number(d.yard);
-  if(yard===state.yard||busy)return;
+  if(yard===state.yard)return;
   parkFarm();
   await call('state',{yard});
   return;
@@ -420,6 +473,7 @@ document.addEventListener('click',async ev=>{
  if(['buy','sell','list','contribute'].includes(a)){marketForm(a,d);return}
  if(a.startsWith('loan_')){debtForm(a,d);return}
  const params={...d};delete params.act;
+ if(a==='door')params.closed=!state.door;
  if('offer' in params)params.offer=Number(params.offer);
  if('mail' in params)params.mail=Number(params.mail);
  if('slot' in params)params.slot=Number(params.slot);

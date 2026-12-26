@@ -234,10 +234,11 @@ window.FarmScene=(()=>{
    }
   }
   fences(g,5.4,3.3,3.5,3.3,s,night,view.door);
-  const flock=(view.animals||[]).slice(0,20).map((a,i)=>{
-   const u=a.inside?6.35+(i%4)*.30:5.7+(i%5)*.53;
-   const v=a.inside?2.55+Math.floor(i/4)*.25:3.72+Math.floor(i/5)*.54;
-   const wob=a.inside?.10:.23;
+  // Animals that are already safe are inside the barn, not next to its gate.
+  const flock=(view.animals||[]).filter(a=>!a.inside).slice(0,20).map((a,i)=>{
+   const u=5.7+(i%5)*.53;
+   const v=3.72+Math.floor(i/5)*.54;
+   const wob=.23;
    const [x,y]=P(u+Math.sin(s*.46+i*1.4)*wob,v+Math.cos(s*.33+i)*wob);
    return {a,x,y,i};
   }).sort((a,b)=>a.y-b.y);

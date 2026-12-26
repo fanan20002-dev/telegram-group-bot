@@ -323,17 +323,21 @@ def barn_action(y,act,b):
         s["animals"].append(e.animal(species,y.t));return
     if act in ("herd","release","door"):
         if act=="herd":
-            e.work(s,12)
-            for a in s["animals"]:a["inside"]=True
-            s["notice"]="القطيع داخل الحظيرة. سكّر الباب."
+            outside=[a for a in s["animals"] if not a["inside"]]
+            if outside:
+                e.work(s,12)
+                for a in outside:a["inside"]=True
+            s["notice"]="القطيع داخل الحظيرة." if s["door"] else "القطيع داخل الحظيرة. سكّر الباب."
         if act=="release":
             if phase_public(s,y.t)=="night":raise e.FarmError("انتظر النهار قبل إخراج القطيع.")
             s["door"]=False
             for a in s["animals"]:a["inside"]=False
         if act=="door":
-            if not s["door"] and any(not a["inside"] for a in s["animals"]):raise e.FarmError("أدخل الحيوانات قبل إغلاق الباب.")
-            s["door"]=not s["door"]
-            if s["door"]:s["notice"]="الحظيرة مؤمّنة حتى الصباح."
+            closed=b.get("closed",not s["door"])
+            if type(closed) is not bool:raise e.FarmError("اختر فتح باب الحظيرة أو إغلاقه.")
+            if closed and any(not a["inside"] for a in s["animals"]):raise e.FarmError("أدخل الحيوانات قبل إغلاق الباب.")
+            s["door"]=closed
+            s["notice"]="الحظيرة مؤمّنة." if closed else "فُتح باب الحظيرة."
         return
     a=e.pet(s,b.get("id"));name,goods,qty,duration,price,value=e.ANIMALS[a["type"]]
     if act=="feed":
