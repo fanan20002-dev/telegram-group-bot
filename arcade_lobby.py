@@ -1,4 +1,6 @@
 """Group-bound game lounge; existing invitations and owner controls remain authoritative."""
+import arena_farm as farm
+import farm_economy
 import hashlib
 import hmac
 import random
@@ -11,6 +13,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
 CARDS = ("🌙", "⭐", "🌴", "🎯", "🎲", "💎")
 GAMES = {}
+FARM_MEMBERS = {}
 TTL = 900
 ROUND_SECONDS = 60
 
@@ -36,9 +39,12 @@ def install(db):
         chat_id INTEGER NOT NULL,user_id INTEGER NOT NULL,moves INTEGER NOT NULL,
         PRIMARY KEY(chat_id,user_id))""")
     db.commit()
+    farm.install(db)
 
 
 def drop(cid):
+    for key in tuple(FARM_MEMBERS):
+        if key[0] == cid: del FARM_MEMBERS[key]
     for key in tuple(GAMES):
         if key[0] == cid:
             del GAMES[key]
@@ -145,19 +151,33 @@ def view(g, now, record):
 
 async def dispatch(A, bot, uid, body, token, denied):
     cid = group_id(body.get("group"), token)
-    action = body.get("action")
-    if cid is None or not A.enabled(cid) or action not in ("state", "memory_start", "memory_flip", "memory_close", "join_code", "xo", "million", "color_control", "pool"):
+    action=body.get("action")
+    farming=isinstance(action,str) and action.startswith("farm_")
+    if cid is None or not A.enabled(cid) or not (farming or action in ("state","memory_start","memory_flip","memory_close","join_code","xo","million","color_control","pool")):
         raise denied("صالة الألعاب غير متاحة. افتحها من قروب مفعّل.")
-    # Check real group membership on every operation; never authorize on a URL alone.
-    try:
-        member = await bot.get_chat_member(chat_id=cid, user_id=uid)
-        user = member.user
-        allowed = member.status in ("creator", "administrator", "member") or (
-            member.status == "restricted" and member.is_member and member.can_send_messages)
-    except Exception:
-        raise denied("تعذّر تأكيد عضويتك في القروب.")
+    # A signed group URL alone never authorizes a player. Cache only a recent
+    # Telegram membership check for the farm's periodic reads; controls and mutes
+    # are still checked again immediately before each sync transaction.
+    cached=FARM_MEMBERS.get((cid,uid)) if farming else None
+    if cached and time.monotonic()<cached[0]:
+        user=cached[1];allowed=True
+    else:
+        try:
+            member=await bot.get_chat_member(chat_id=cid,user_id=uid)
+            user=member.user
+            allowed=member.status in ("creator","administrator","member") or (
+                member.status=="restricted" and member.is_member and member.can_send_messages)
+        except Exception:
+            raise denied("تعذّر تأكيد عضويتك في القروب.")
+        if farming and allowed and user and user.id==uid and not user.is_bot:
+            if len(FARM_MEMBERS)>=2400:FARM_MEMBERS.pop(next(iter(FARM_MEMBERS)))
+            FARM_MEMBERS[(cid,uid)]=(time.monotonic()+18,user)
     if not allowed or user.is_bot or user.id != uid or not A.enabled(cid) or A.live.muted(cid, uid):
         raise denied("الألعاب متوقفة أو غير متاحة لك في هذا القروب.")
+    if farming:
+        if action=="farm_open":return {"farm":True}
+        try:return farm.dispatch(A.db(),cid,user,A.uidname(user),action[5:],body)
+        except farm_economy.FarmError as exc:raise denied(str(exc)) from exc
     if action in ("memory_start","memory_flip","memory_close") and not A.live.valid_page(body.get("page")):
         raise denied("أعد فتح صالة الألعاب من القروب.")
     if action=="join_code":

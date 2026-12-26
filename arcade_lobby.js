@@ -117,6 +117,7 @@ async function request(action='state', data={}) {
       return;
     }
     denied = false; $('retry').hidden = true;
+    if(value.farm){location.assign("/farm/?group="+encodeURIComponent(group));return;}
     if (value.arena) {
       notice(value.joinedByCode?'جارٍ فتح الجلسة…':value.practice?'بدأت الجولة الفردية.':'أُرسلت الدعوة في القروب.');
       location.assign((value.game==='colors'?'/colors/':value.game==='pool'?'/pool/':'/arena/')+'?room='+encodeURIComponent(value.arena));

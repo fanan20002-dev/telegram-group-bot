@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>مزرعة القروب</title>
+<link rel="stylesheet" href="/farm/style.css?v=1">
+<script src="https://telegram.org/js/telegram-web-app.js" defer></script>
+<script src="/farm/world.js?v=real1" defer></script><script src="/farm/main.js?v=1" defer></script>
+</head>
+<body><main>
+<header class="mast">
+ <div><small>مركز ألعاب القروب</small><h1>مزرعة القروب <span aria-hidden="true">❋</span></h1></div>
+ <button id="sound" class="ghost" aria-pressed="true">🔊 أصوات المزرعة</button>
+</header>
+<div id="status" role="status">نتحقق من عضويتك…</div>
+<section id="app" hidden>
+ <div class="identity"><div><small>المزارع</small><strong id="who">—</strong><bdi class="serial" id="serial">—</bdi></div>
+  <button class="balance" data-tab="wallet" aria-label="افتح محفظتي"><span class="coin" aria-hidden="true">❋</span><span><small>رصيد المحفظة</small><strong id="money">—</strong></span></button></div>
+ <nav id="tabs" aria-label="أقسام المزرعة">
+  <button data-tab="world" aria-selected="true">المزرعة</button><button data-tab="animals">الحيوانات</button>
+  <button data-tab="build">البناء</button><button data-tab="market">السوق</button>
+  <button data-tab="wallet">المحفظة</button><button data-tab="neighbors">الجيران</button>
+ </nav>
+ <section id="worldPanel" aria-label="منظر المزرعة">
+  <div class="landscape"><canvas id="terrain" width="960" height="530" aria-label="خريطة المزرعة المتحركة بين النهار والليل"></canvas>
+   <div class="landbadge"><span id="day"></span><span id="nightLeft"></span></div>
+   <button id="zoom" class="ghost" aria-pressed="false">تقريب الخريطة</button>
+  </div>
+  <div class="urgent-banner" id="danger" hidden><strong>🐺 عواء قريب</strong><span>أدخل القطيع وقفّل الباب قبل حلول الليل.</span></div>
+  <div class="quick"><button data-act="herd">إدخال القطيع</button><button data-act="door">باب الحظيرة</button><button data-act="release" class="ghost">إخراج القطيع</button></div>
+  <div id="worldDetails"></div>
+ </section>
+ <section id="panel" hidden aria-live="off"></section>
+</section>
+<footer><a href="/farm/guide/" target="_blank" rel="noopener">📖 دليل اللاعب وقوانين المزرعة</a><small>العملات افتراضية، ما لها قيمة نقدية.</small></footer>
+</main>
+<dialog id="modal" aria-labelledby="modalTitle">
+ <header><h2 id="modalTitle">المزرعة</h2><button id="closeModal" class="ghost" type="button">إغلاق</button></header>
+ <div id="modalContent"></div><p id="modalStatus" role="status"></p>
+</dialog>
+</body></html>

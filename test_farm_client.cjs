@@ -1,0 +1,42 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict')
+const dom=new Map(),listeners={},calls=[],draws=[]
+function el(id){
+ if(!dom.has(id))dom.set(id,{id,textContent:'',hidden:false,value:'',open:false,
+   classList:{toggle(){}},addEventListener(){},setAttribute(){},showModal(){this.open=true},close(){this.open=false}})
+ return dom.get(id)
+}
+Object.defineProperty(el('panel'),'innerHTML',{get(){return this.html},set(v){this.html=v}})
+const document={hidden:false,getElementById:el,querySelectorAll:()=>[],addEventListener(k,f){listeners[k]=f}}
+let frame;const time=Math.floor(Date.now()/1000);
+let state={now:time,me:{name:'خالد',serial:'0042'},coins:500,phase:'day',untilNight:900,work:1200,reset:time+7200,
+ animals:[{id:'testhen',type:'hen',ready:time-2,inside:true}],stock:{feed:4,wheat:3},buildings:{barn:1,land:1,well:1},jobs:{},
+ field:4,plots:[],barn:6,stockSpace:24,door:true,project:{done:true},listing:[],debts:[],locked:[],neighbors:[],ledger:[],mail:[],prices:{}}
+const x=vm.createContext({window:{addEventListener(){},Telegram:{WebApp:{initData:'verified',ready(){},expand(){},setHeaderColor(){}}}},
+ FarmScene:null,document,localStorage:{},AbortSignal,URLSearchParams,location:{search:'?group=group-key'},
+ requestAnimationFrame(f){frame=f;return 1},setTimeout(){return 1},clearTimeout(){},setInterval(){},
+ fetch:async(url,opt)=>{
+  const b=JSON.parse(opt.body);calls.push(b)
+  if(b.action==='farm_plant')state={...state,plots:[{id:'plot1',slot:b.slot,item:b.crop,end:time+90}]}
+  if(b.action==='farm_harvest')state={...state,plots:[]}
+  return {ok:true,json:async()=>({farmState:state})}
+ }})
+x.window.FarmScene={draw(...args){draws.push(args)}}
+vm.runInContext(fs.readFileSync('farm.js','utf8'),x)
+const idle=()=>new Promise(r=>setImmediate(r))
+;(async()=>{
+ await idle();assert.equal(el('who').textContent,'خالد');assert.equal(el('serial').textContent,'٠٠٤٢')
+ assert.equal(el('app').hidden,false);assert.equal(calls[0].action,'farm_state')
+ frame(65);assert.equal(draws.length,1)
+ const tap=(a,extras={})=>listeners.click({target:{closest:()=>({disabled:false,dataset:{act:a,...extras}})}})
+ await tap('plant',{crop:'wheat',slot:'2'})
+ assert.equal(calls.at(-1).slot,2);assert.equal(calls.at(-1).action,'farm_plant')
+ assert.ok(calls.at(-1).op.length>=12)
+ assert.ok(el('worldDetails').innerHTML.includes('احصد'))
+ await tap('harvest',{id:'plot1'})
+ assert.equal(calls.at(-1).action,'farm_harvest')
+ vm.runInContext("gameTab('wallet')",x)
+ assert.ok(el('panel').innerHTML.includes('حوّل برقم المزارع'))
+ vm.runInContext("gameTab('market')",x)
+ assert.ok(el('panel').innerHTML.includes('سوق القرية'))
+ console.log('PASS farm UI: permanent number, animated scene, plot selection, harvest, wallet and market')
+})().catch(e=>{console.error(e);process.exitCode=1})

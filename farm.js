@@ -1,0 +1,320 @@
+'use strict';
+const tg=window.Telegram?.WebApp,$=id=>document.getElementById(id);
+const group=new URLSearchParams(location.search).get('group');
+const tabId=window.crypto?.randomUUID?.()??(Date.now().toString(36)+Math.random().toString(36).slice(2));
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num=x=>Number(x||0).toLocaleString('ar-SA');
+const tstamp=x=>new Date(x*1000).toLocaleString('ar-SA',{calendar:'gregory',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
+const codeFmt=x=>String(x).replace(/[0-9]/g,c=>'٠١٢٣٤٥٦٧٨٩'[Number(c)]);
+const assets={sheep:['غنمة',145,105,'صوف'],hen:['دجاجة',92,65,'بيض'],cow:['بقرة',310,235,'حليب'],goat:['ماعز',175,125,'حليب ماعز'],bee:['خلية نحل',220,165,'عسل']};
+const products={feed:['علف',10,3],seed_wheat:['بذور قمح',7,2],seed_tomato:['بذور طماطم',10,3],wheat:['قمح',14,8],tomato:['طماطم',18,12],egg:['بيض',13,9],milk:['حليب',22,16],goatmilk:['حليب ماعز',19,13],wool:['صوف',17,12],honey:['عسل',28,22],flour:['دقيق',23,17],bread:['خبز',32,25],cheese:['جبن',39,32],wood:['خشب',15,6]};
+const buildings={house:['البيت','المستوى ٢ يفتح المصانع والمعدات المتقدمة.',3],barn:['الحظيرة','تزيد سعتها أربعة حيوانات لكل مستوى.',4],store:['المخزن','يضيف ٢٤ وحدة مساحة عند كل توسعة.',5],land:['الأرض','كل توسعة تضيف قطعتين للزراعة.',5],well:['البئر','يسرّع نمو المحاصيل.',3],mill:['المطحنة','تحوّل القمح إلى دقيق أو علف.',1],oven:['المخبز','يحوّل الدقيق إلى خبز.',1],dairy:['معمل الألبان','يحوّل الحليب إلى جبن.',1],feeder:['المعلف الآلي','يعلف الحيوان بعد جمع إنتاجه إذا كان العلف متوفرًا.',1],gate:['الباب الآلي','يدخل القطيع ويغلق الحظيرة ليلاً عندما تفتح المزرعة.',1],tractor:['الجرار','يوفّر ٨ ثوانٍ من وقت العمل في كل عملية.',1]};
+const recipes={flour:['mill','٣ قمح ← ٢ دقيق · ١٥ دقيقة'],bread:['oven','٢ دقيق ← ٢ خبز · ١٢ دقيقة'],cheese:['dairy','٣ حليب ← ٢ جبن · ٢٠ دقيقة'],feed:['mill','٢ قمح ← ٣ علف · ٣ دقائق']};
+let state,active='world',serverTime=0,busy=false,zoomed=false,visiting=null,animFrame=0,lastDraw=0,statusTimer;
+let audio,sound=true,wind,warningKey='',lastAnimal=0,soundPick=0;const audioCache={},pending=new Map();
+try{sound=localStorage.farmSound!=='off';tg?.ready();tg?.expand();tg?.setHeaderColor?.('#081816')}catch{}
+const now=()=>serverTime?Math.floor((Date.now()+serverTime)/1000):Math.floor(Date.now()/1000);
+const product=k=>products[k]?.[0]||k;
+const animal=k=>assets[k]?.[0]||k;
+const money=n=>'<span class="tinycoin">'+num(n)+' ❋</span>';
+const timer=end=>'<span class="timer" data-end="'+Number(end||0)+'"></span>';
+const button=(act,label,params={},ghost=false)=>'<button type="button" '+(ghost?'class="ghost" ':'')+'data-act="'+esc(act)+'"'+Object.entries(params).map(([k,v])=>' data-'+k+'="'+esc(v)+'"').join('')+'>'+esc(label)+'</button>';
+const person=p=>esc(p.name)+' · <bdi class="numbers">'+codeFmt(p.serial)+'</bdi>';
+function say(text,isError=false){clearTimeout(statusTimer);$('status').textContent=text||'';$('status').classList.toggle('warn',isError);if(text)statusTimer=setTimeout(()=>{$('status').textContent=''},6400)}
+function id(){return window.crypto?.randomUUID?.()??(Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2))}
+const readonly=new Set(['state','find','visit']);
+async function call(act='state',data={},silent=false){
+ if(!tg?.initData||!group||busy)return null;
+ busy=true;
+ const body={group,action:'farm_'+act,tab:tabId,visible:!document.hidden,...data};
+ const k=act+JSON.stringify(data);
+ if(!readonly.has(act)){body.op=pending.get(k)||id();pending.set(k,body.op)}
+ let clean=false;
+ try{
+  const r=await fetch('/api/lounge',{method:'POST',credentials:'omit',cache:'no-store',headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},body:JSON.stringify(body),signal:AbortSignal.timeout?.(9000)});
+  const res=await r.json();
+  if(!r.ok){clean=r.status>=400&&r.status<500;say(res.error||'تعذّر تحديث المزرعة.',true);return null}
+  const next=res.farmState;
+  if(!next?.me){say('تعذّر تحميل المزرعة.',true);return null}
+  clean=true;
+  const oldNotice=state?.notice;
+  state=next;serverTime=next.now*1000-Date.now();
+  if(state.notice&&state.notice!==oldNotice)say(state.notice);
+  else if(!silent&&!readonly.has(act))say('تم الحفظ.');
+  if(state.nightAlert&&warningKey!==String(Math.floor(state.now/1800))){
+   warningKey=String(Math.floor(state.now/1800));playSound('wolf',.69);
+  }
+  if(act!=='find'&&act!=='visit')render();
+  return next;
+ }catch{
+  if(!silent)say('الاتصال متقطع. جرّب نفس العملية مرة ثانية.',true);
+  return null;
+ }finally{
+  if(clean)pending.delete(k);
+  if(pending.size>70)pending.delete(pending.keys().next().value);
+  busy=false;
+ }
+}
+function soundLabel(){$('sound').textContent=sound?'🔊 أصوات المزرعة':'🔇 الأصوات مكتومة';$('sound').setAttribute('aria-pressed',String(sound))}
+function audioGet(k){
+ if(!audio)return Promise.resolve(null);
+ return audioCache[k]??=fetch('/farm/audio/'+k+'.mp3',{credentials:'omit'}).then(r=>r.ok?r.arrayBuffer():Promise.reject()).then(x=>audio.decodeAudioData(x)).catch(()=>null)
+}
+function playSound(k,volume=.28){
+ if(!sound||!audio||audio.state!=='running'||document.hidden)return;
+ audioGet(k).then(buf=>{if(!buf||!sound||document.hidden)return;
+ const src=audio.createBufferSource(),gain=audio.createGain();
+ src.buffer=buf;gain.gain.value=volume;src.connect(gain);gain.connect(audio.destination);
+ src.onended=()=>{src.disconnect();gain.disconnect()};src.start();
+ });
+}
+function unlock(){
+ if(!sound)return;
+ try{
+  audio??=new (window.AudioContext||window.webkitAudioContext)();
+  audio.resume().then(()=>{
+   if(state?.nightAlert)playSound('wolf',.69);
+   if(wind||document.hidden)return;
+   audioGet('wind').then(track=>{if(!track||wind||!sound||document.hidden)return;
+    const src=audio.createBufferSource(),gain=audio.createGain();src.buffer=track;src.loop=true;gain.gain.value=.18;
+    src.connect(gain);gain.connect(audio.destination);src.onended=()=>{src.disconnect();gain.disconnect()};
+    wind=src;src.start()});
+  }).catch(()=>{});
+ }catch{}
+}
+function stopAudio(){if(wind){try{wind.stop()}catch{}wind=null}audio?.suspend().catch(()=>{})}
+$('sound').onclick=()=>{sound=!sound;try{localStorage.farmSound=sound?'on':'off'}catch{}soundLabel();if(sound)unlock();else stopAudio()};
+soundLabel();
+document.addEventListener('pointerdown',unlock,{once:true,capture:true});
+function gameTab(t){
+ active=t;
+ if(t!=='world')visiting=null;
+ render();
+}
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>gameTab(b.dataset.tab));
+$('zoom').onclick=()=>{zoomed=!zoomed;$('zoom').setAttribute('aria-pressed',String(zoomed));$('zoom').textContent=zoomed?'إعادة العرض':'تقريب الخريطة'};
+function renderWorld(){
+ const s=state,project=s.project;
+ $('worldDetails').innerHTML='<article class="card"><h2>وقت العمل</h2><div class="tags"><span class="tag">متبقي '+num(Math.floor(s.work/60))+' دقيقة و'+num(s.work%60)+' ث</span><span class="tag">يتجدد بعد '+timer(s.reset)+'</span><span class="tag">باب الحظيرة '+(s.door?'مغلق':'مفتوح')+'</span></div><p class="note">الإنتاج يكمل وأنت خارجها. المحفظة والتجميع متاحان إذا انتهى وقت العمل.</p></article>'+
+ '<article class="card"><h2>الأرض · '+num(s.plots.length)+' / '+num(s.field)+'</h2>'+
+ Array.from({length:s.field},(_,i)=>{
+  const p=s.plots.find((q,j)=>(q.slot??j)===i);
+  return '<div class="line"><span>قطعة '+num(i+1)+' · '+(p?esc(product(p.item))+' · '+timer(p.end):'فارغة')+'</span><div class="buttons">'+
+   (p?button('harvest','احصد',{id:p.id})+(s.buildings.well&&!p.watered&&p.end>now()?button('water','اسقِها',{id:p.id},true):''):
+    button('plant','ازرع قمحًا',{crop:'wheat',slot:i})+button('plant','ازرع طماطم',{crop:'tomato',slot:i},true))+'</div></div>';
+ }).join('')+'</article>'+
+ '<article class="card"><h2>مشروع القرية</h2>'+(project.done?'<p>اكتملت مشاريع القرية.</p>':'<p>'+esc(project.name)+'</p>'+Object.entries(project.need).map(([k,v])=>'<div class="line"><span>'+esc(product(k))+' '+num(project.current[k])+' / '+num(v)+'</span>'+button('contribute','ساهم',{item:k})+'</div>').join(''))+'</article>';
+}
+function renderAnimals(){
+ const s=state;
+ return '<article class="card"><h2>حظيرتك · '+num(s.animals.length)+' / '+num(s.barn)+'</h2><p class="note">العلف في المخزن: '+num(s.stock.feed)+'</p><div class="buttons">'+button('herd','أدخل القطيع')+button('door',s.door?'افتح الباب':'سكّر الباب')+button('release','أخرج القطيع',{},true)+'</div></article><div class="cards">'+s.animals.map(a=>{
+ const due=a.ready&&a.ready<=now();
+ return '<article class="card"><h3>'+esc(animal(a.type))+'</h3><small>'+(a.inside?'في الحظيرة':'في المرعى')+' · '+esc(assets[a.type]?.[3])+'</small>'+
+ '<p>'+(a.ready?timer(a.ready):'تحتاج علفًا')+'</p><div class="buttons">'+(a.ready?button('collect',due?'اجمع الإنتاج':'الجمع',{id:a.id}):button('feed','قدّم العلف',{id:a.id}))+
+ (s.locked.includes(a.id)?'<small>مرهون</small>':button('sell_animal','بيع',{id:a.id},true))+'</div></article>';
+ }).join('')+'</div><article class="card"><h2>شراء حيوانات</h2><div class="buttons">'+Object.entries(assets).map(([k,v])=>button('buy_animal',v[0]+' · '+num(v[1])+' ❋',{species:k})).join('')+'</div></article>';
+}
+function renderBuild(){
+ const s=state;
+ return '<div class="cards">'+Object.entries(buildings).map(([k,v])=>{
+ const level=s.buildings[k]||0,job=s.jobs['build:'+k],block=['mill','oven','dairy','gate','tractor'].includes(k)&&s.buildings.house<2;
+ return '<article class="card"><h3>'+esc(v[0])+(level?' · '+num(level):'')+'</h3><p class="note">'+esc(v[1])+'</p>'+
+ (job?timer(job.end):level>=v[2]?'<small>اكتمل</small>':block?'<small>يفتح بعد ترقية البيت</small>':button('build',(level?'رقِّ':'ابنِ')+' · '+num(s.prices[k])+' ❋',{building:k}))+'</article>';
+ }).join('')+'</div><article class="card"><h2>التصنيع</h2>'+Object.entries(recipes).map(([k,[building,text]])=>{
+ if(!s.buildings[building])return '<div class="line">'+esc(product(k))+' <small>يحتاج '+esc(buildings[building][0])+'</small></div>';
+ const job=s.jobs[building];
+ return '<div class="line"><span>'+esc(text)+'</span>'+(job?(job.item===k?timer(job.end)+button('craft_take','اجمع',{building}):'<small>المبنى مشغول</small>'):button('craft','ابدأ',{recipe:k}))+'</div>';
+ }).join('')+'</article>';
+}
+function renderMarket(){
+ const s=state;
+ return '<article class="card"><h2>سوق القرية</h2><p class="note">المساحة الفاضية في المخزن: '+num(s.stockSpace)+'</p>'+
+ Object.entries(products).map(([k,[label,buy,sell]])=>'<div class="line"><div><strong>'+esc(label)+'</strong> <small>عندك '+num(s.stock[k])+'</small></div><div class="buttons">'+button('buy','شراء '+num(buy)+' ❋',{item:k})+(s.stock[k]?button('sell','بيع '+num(sell)+' ❋',{item:k},true)+button('list','اعرض للاعبين',{item:k},true):'')+'</div></div>').join('')+'</article>'+
+ '<article class="card"><h2>سوق اللاعبين</h2>'+(s.listing.length?s.listing.map(p=>'<div class="line"><span>'+num(p.qty)+' '+esc(product(p.item))+' · '+person(p.seller)+' · '+money(p.total)+'</span>'+button(p.mine?'unlist':'buy_offer',p.mine?'استرجع العرض':'اشترِ العرض',{offer:p.id},p.mine)+'</div>').join(''):'<p class="note">لا توجد عروض حاليًا.</p>')+'</article>';
+}
+function renderWallet(){
+ const s=state;
+ return '<article class="card"><h2>محفظتي · '+money(s.coins)+'</h2><p class="note">حد التحويل: ثلاث عمليات أو ١٬٥٠٠ عملة خلال ٢٤ ساعة، داخل القروب فقط.</p><div class="buttons">'+button('money_send','حوّل برقم المزارع')+button('loan_prepare','اعرض دينًا بلا فوائد',{},true)+'</div></article>'+
+ '<article class="card"><h2>الدين والسداد</h2><p class="note">لا ينتقل المبلغ قبل الموافقة والضمان. بعد الموعد يمكن السداد أو الخصم وفق العقد أو تمديد يتفق عليه الطرفان.</p>'+
+ (s.debts.length?s.debts.map(d=>'<div class="line"><span>'+person(d.other)+' · '+money(d.left)+' باقي · '+esc(tstamp(d.due))+' '+(d.late&&d.state==='active'?'<b class="warn">متأخر</b>':'')+'</span><div class="buttons">'+debtButtons(d)+'</div></div>').join(''):'<p class="note">لا توجد عقود.</p>')+'</article>'+
+ '<article class="card"><h2>سجل المحفظة</h2>'+s.ledger.map(l=>'<div class="line"><span>'+esc(l.text)+'<br><small>'+esc(tstamp(l.at))+'</small></span><strong class="'+(l.delta<0?'warn':'good')+'">'+(l.delta>0?'+':'')+num(l.delta)+' ❋</strong></div>').join('')+'</article>';
+}
+function debtButtons(d){
+ const prop={loan:d.id};
+ if(d.state==='offer')return (d.mine?'بانتظار الموافقة':button('loan_accept','راجع ووافق',prop))+button('loan_decline',d.mine?'اسحب العرض':'ارفض',prop,true);
+ if(d.state==='active'){
+  let result=d.mine?(d.late?button('loan_collect','خصم المتاح',prop)+button('loan_auto','خصم آلي للمتبقي',prop,true)+button('loan_asset','نفّذ الضمان',prop,true):'')+button('loan_extend','اقترح تمديدًا',prop,true):button('loan_pay','سدّد',prop);
+  if(!d.mine&&d.extend)result+=button('loan_extend_ok','وافق على التمديد',prop,true);
+  return result+(d.auto?'<small>السداد الآلي مفعّل</small>':'');
+ }
+ return '<small>'+esc(({paid:'مسدّد',secured:'نُفذ الضمان',closed:'مغلق',expired:'انتهى العرض'})[d.state]||'مغلق')+'</small>';
+}
+function renderNeighbors(){
+ const s=state;
+ return '<article class="card"><h2>مزارع قريبة على الخريطة</h2><p class="note">قرب داخل اللعبة، مو موقع جغرافي. زيارة الجيران للعرض فقط.</p>'+button('find_neighbor','ابحث برقم المزارع',{},true)+
+ (s.neighbors.length?s.neighbors.map(p=>'<div class="line"><span>'+person(p)+'</span><div class="buttons">'+button('visit','زيارة',{to:p.serial})+button('letter','راسل',{to:p.serial},true)+'</div></div>').join(''):'<p>أرسل لأعضاء القروب يدخلون المزرعة عشان تظهر لك مزارع جيران.</p>')+'</article>'+
+ '<article class="card"><h2>بريد المزرعة</h2>'+(s.mail.length?s.mail.map(m=>'<div class="line"><div><small>'+person(m.mine?m.to:m.sender)+' · '+esc(tstamp(m.at))+'</small><p class="mline">'+esc(m.text)+'</p></div>'+(m.mine?'':'<div class="buttons">'+button('letter','رد',{to:m.sender.serial})+button('block','حظر الرسائل',{to:m.sender.serial},true)+'</div>')+'</div>').join(''):'<p class="note">ما وصلتك رسائل.</p>')+'</article>';
+}
+function render(){
+ if(!state)return;
+ $('app').hidden=false;$('who').textContent=state.me.name;$('serial').textContent=codeFmt(state.me.serial);$('money').textContent=num(state.coins)+' عملة';
+ $('day').textContent=state.phase==='night'?'☾ ليل':state.phase==='dusk'?'🌇 غروب':'☀ نهار';
+ $('nightLeft').textContent=state.phase==='night'?'الحظيرة '+(state.door?'مغلقة':'مفتوحة'):'حتى الليل '+num(Math.ceil(state.untilNight/60))+' د';
+ $('danger').hidden=!state.nightAlert;
+ $('worldPanel').hidden=active!=='world';$('panel').hidden=active==='world';
+ for(const tab of document.querySelectorAll('#tabs [data-tab]'))tab.setAttribute('aria-selected',String(tab.dataset.tab===active));
+ if(active==='world')renderWorld();
+ else $('panel').innerHTML=({animals:renderAnimals,build:renderBuild,market:renderMarket,wallet:renderWallet,neighbors:renderNeighbors}[active]||renderAnimals)();
+ refreshTimers();
+}
+function refreshTimers(){
+ const t=now();
+ for(const p of document.querySelectorAll('[data-end]')){
+  const l=Math.max(0,Number(p.dataset.end)-t);
+  const value=l?num(Math.floor(l/60))+':'+codeFmt(String(l%60).padStart(2,'0')):'جاهز';
+  if(p.textContent!==value)p.textContent=value;
+ }
+}
+setInterval(refreshTimers,500);
+function drawFrame(t){
+ if(t-lastDraw>53&&state&&!document.hidden){
+  lastDraw=t;
+  if(active==='world')window.FarmScene?.draw($('terrain'),state,t/1000,zoomed?1.16:1);
+  if(visiting&&$('modal').open)window.FarmScene?.draw($('visitCanvas'),{...visiting,phase:state.phase},t/1000,1);
+  if(audio?.state==='running'&&(t-lastAnimal)>11000){
+   const roster=state.animals.filter(a=>a.type!=='bee');
+   if(roster.length&&state.phase!=='night')playSound(roster[soundPick++%roster.length].type,.37);
+   lastAnimal=t;
+  }
+ }
+ animFrame=requestAnimationFrame(drawFrame);
+}
+animFrame=requestAnimationFrame(drawFrame);
+const modal=$('modal');
+function closeModal(){visiting=null;if(modal.close&&modal.open)modal.close();else modal.removeAttribute('open');}
+$('closeModal').onclick=closeModal;
+modal.addEventListener('cancel',()=>{visiting=null});
+function form(title,html,handler,verb='تأكيد'){
+ $('modalTitle').textContent=title;$('modalStatus').textContent='';
+ $('modalContent').innerHTML=html+(handler?'<form id="modalForm"><div id="inputs"></div><button type="submit">'+esc(verb)+'</button></form>':'');
+ if(!modal.open){if(modal.showModal)modal.showModal();else modal.setAttribute('open','')}
+ if(handler){
+  const f=$('modalForm');
+  f.onsubmit=async ev=>{
+   ev.preventDefault();const b=f.querySelector('button');if(b.disabled)return;b.disabled=true;
+   const fields=new FormData(f);
+   try{await handler(fields)}finally{b.disabled=false}
+  };
+ }
+}
+function fields(html){$('inputs').innerHTML=html}
+function field(name,label,type='text',extra=''){return '<label>'+esc(label)+'<input name="'+esc(name)+'" type="'+type+'" '+extra+' required></label>'}
+async function done(act,data){const a=await call(act,data);if(a)closeModal();else $('modalStatus').textContent=$('status').textContent}
+function digits(s){return String(s).trim().replace(/[٠-٩۰-۹]/g,c=>'٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹'.indexOf(c)%10)}
+function confirm(title,html,act,data){form(title,html,()=>done(act,data))}
+function farmForm(mode,initial=''){
+ const titles={money_send:'تحويل عملات',loan_prepare:'إرسال عرض دين',find_neighbor:'البحث عن مزرعة',letter:'رسالة داخل المزرعة'};
+ form(titles[mode],'<p class="note">راجع الاسم والرقم قبل الإرسال.</p>',async f=>{
+  const to=digits(f.get('to'));
+  if(!/^\d{4}$/.test(to)){$('modalStatus').textContent='أدخل الرقم الرباعي.';return}
+  const hit=await call('find',{to},true);
+  if(!hit?.found){$('modalStatus').textContent=$('status').textContent;return}
+  const p=hit.found,lead='<p>المزارع: <strong>'+person(p)+'</strong></p>';
+  if(mode==='money_send'){
+   const amount=Number(f.get('amount'));
+   confirm('مراجعة التحويل',lead+'<p>المبلغ: '+money(amount)+' من محفظتك. بعد التأكيد يسجل التحويل في المحفظتين.</p>','transfer',{to,amount});
+  }else if(mode==='loan_prepare'){
+   const amount=Number(f.get('amount')),due=Math.floor(new Date(f.get('due')).getTime()/1000);
+   if(!Number.isFinite(due)){$('modalStatus').textContent='اختر تاريخ سداد صحيح.';return}
+   confirm('مراجعة عرض الدين',lead+'<p>المبلغ: '+money(amount)+' · موعد السداد '+esc(tstamp(due))+'.</p><p>لا يُصرف المبلغ إلا إذا وافق اللاعب واختار الحيوانات المرهونة. العقد بلا فوائد.</p>','loan_offer',{to,amount,due});
+  }else if(mode==='letter'){
+   const text=String(f.get('text'));
+   confirm('إرسال رسالة',lead+'<p class="modal-msg">'+esc(text)+'</p>','message',{to,text});
+  }else{
+   form('مزرعة الجار',lead+'<div class="buttons">'+button('visit','زيارة للقراءة فقط',{to})+button('letter','راسل',{to})+'</div>');
+  }
+ },'مراجعة');
+ fields(field('to','رقم المزارع','text','inputmode="numeric" maxlength="4" value="'+esc(initial)+'"')+
+    (mode==='money_send'||mode==='loan_prepare'?field('amount','المبلغ بالعملات الافتراضية','number','min="1" max="'+(mode==='loan_prepare'?1200:1500)+'"'): '')+
+    (mode==='loan_prepare'?field('due','تاريخ ووقت السداد','datetime-local'): '')+
+    (mode==='letter'?'<label>رسالتك<textarea name="text" maxlength="240" rows="3" required></textarea></label>':''));
+}
+async function visit(to){
+ const r=await call('visit',{to},true);if(!r?.visit)return;
+ visiting=r.visit;
+ form('مزرعة '+r.visit.name,'<p>'+person(r.visit)+' · زيارة فقط</p><canvas id="visitCanvas" width="720" height="420" aria-label="مزرعة الجار"></canvas><p class="note">المشاهدة فقط. لا يمكنك الحصاد أو تغيير أي شيء.</p>'+button('letter','راسل صاحب المزرعة',{to}));
+ // form() does not change the visiting state.
+}
+function marketForm(a,d){
+ const k=d.item;
+ if(!products[k])return;
+ const [label,buy,sell]=products[k];
+ const mode=a==='buy'?'شراء من سوق القرية':a==='sell'?'بيع لسوق القرية':a==='list'?'عرض في سوق اللاعبين':'المساهمة بمشروع القرية';
+ form(mode,'<p>'+esc(label)+' · '+(a==='buy'?money(buy)+' للوحدة':a==='sell'?money(sell)+' للوحدة':a==='list'?'السعر للدفعة كلها.':'تحصل على مكافأة حسب ما تساهم به.')+'</p>',f=>{
+  const qty=Number(f.get('qty')),amount=Number(f.get('amount'));
+  const keys={item:k,qty,...(a==='list'?{amount}:{})};
+  if(a==='contribute')return done(a,keys);
+  const cost=(a==='buy'?buy:a==='sell'?sell:0)*qty||amount;
+  confirm(mode,'<p>'+num(qty)+' '+esc(label)+' · الإجمالي '+money(cost)+'.</p>',a,keys);
+ },'مراجعة');
+ fields(field('qty','الكمية','number','min="1" max="30" value="1"')+(a==='list'?field('amount','سعر الدفعة بالعملات الافتراضية','number','min="1" max="5000"'): ''));
+}
+function debtForm(a,d){
+ const loan=Number(d.loan),l=state.debts.find(p=>p.id===loan);
+ if(!l)return;
+ const lead='<p>'+person(l.other)+' · المتبقي '+money(l.left)+' · السداد '+esc(tstamp(l.due))+'</p>';
+ if(a==='loan_accept'){
+  const choices=state.animals.filter(p=>!state.locked.includes(p.id)).map((p,i)=>'<label class="check"><input type="checkbox" name="asset" value="'+esc(p.id)+'"> '+num(i+1)+'. '+esc(animal(p.type))+' · قيمة الضمان '+money(assets[p.type][2])+'</label>').join('');
+  form('راجع شروط الدين',lead+'<p>اختر من حيوان واحد إلى ثلاثة بقيمة لا تقل عن المبلغ. إذا تأخرت، يقدر صاحب الدين يخصم من الفائض المتاح أو يأخذ الحيوانات اللي رهنْتها فقط ويرجع لك فرق قيمتها. لا فوائد.</p>',f=>done(a,{loan,assets:f.getAll('asset')}),'أوافق على العقد');
+  fields(choices||'<p>لا توجد حيوانات متاحة للرهن.</p>');
+ }else if(a==='loan_pay'){
+  form('سداد الدين',lead,f=>done(a,{loan,amount:Number(f.get('amount'))}),'سدّد');
+  fields(field('amount','المبلغ','number','min="1" max="'+l.left+'" value="'+l.left+'"'));
+ }else if(a==='loan_extend'){
+  form('اقتراح موعد جديد',lead+'<p>لا يتغير الموعد إلا بعد موافقة المزارع الآخر.</p>',f=>{
+   const due=Math.floor(new Date(f.get('due')).getTime()/1000);
+   if(!Number.isFinite(due)){$('modalStatus').textContent='اختر تاريخًا صحيحًا.';return}
+   return done(a,{loan,due});
+  },'أرسل التمديد');fields(field('due','الموعد الجديد','datetime-local'));
+ }else{
+  const word={loan_auto:'خصم آلي من الرصيد المتاح عند توفره بعد الاستحقاق.',loan_collect:'خصم المتاح الآن، بدون رصيد سالب.',loan_asset:'استلام الحيوانات المرهونة فقط وإرجاع فرق القيمة للمالك.',loan_extend_ok:'اعتماد الموعد الجديد: '+tstamp(l.extend),loan_decline:'إغلاق هذا العرض دون صرف عملات.'}[a];
+  confirm('تأكيد إجراء المحفظة',lead+'<p>'+esc(word)+'</p>',a,{loan});
+ }
+}
+document.addEventListener('click',async ev=>{
+ const b=ev.target.closest('[data-act]');if(!b||!state)return;
+ unlock();
+ const d=b.dataset,a=d.act;
+ if(['money_send','loan_prepare','find_neighbor','letter'].includes(a)){visiting=null;farmForm(a,d.to||'');return}
+ if(a==='visit'){await visit(d.to);return}
+ if(['buy','sell','list','contribute'].includes(a)){marketForm(a,d);return}
+ if(a.startsWith('loan_')){debtForm(a,d);return}
+ const params={...d};delete params.act;
+ if('offer' in params)params.offer=Number(params.offer);
+ if('slot' in params)params.slot=Number(params.slot);
+ if(a==='buy_animal'||a==='build'||a==='buy_offer'||a==='sell_animal'||a==='block'){
+  const terms=a==='buy_animal'?esc(assets[d.species]?.[0])+' · '+money(assets[d.species]?.[1]):a==='build'?esc(buildings[d.building]?.[0])+' · '+money(state.prices[d.building]):a==='buy_offer'?money(state.listing.find(o=>o.id===params.offer)?.total):a==='sell_animal'?'بيع الحيوان نهائيًا من المزرعة.':'تغيير حظر التواصل مع صاحب هذه المزرعة.';
+  confirm('مراجعة العملية','<p>'+terms+'</p>',a,params);return
+ }
+ const result=await call(a,params);
+ if(result&&(a==='collect'||a==='feed')){
+  const pet=state.animals.find(p=>p.id===d.id);
+  if(pet&&pet.type!=='bee')playSound(pet.type,.42);
+ }
+});
+function parkFarm(){
+ if(!state||!group||!tg?.initData)return;
+ fetch('/api/lounge',{method:'POST',credentials:'omit',cache:'no-store',keepalive:true,
+  headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},
+  body:JSON.stringify({group,action:'farm_away',tab:tabId,visible:false})}).catch(()=>{});
+}
+window.addEventListener('pagehide',parkFarm);
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){stopAudio();parkFarm()}
+ else {if(sound&&audio)unlock();void call('state',{},true)}
+});
+if(!tg?.initData||!group)say('افتح مزرعة القروب من زر الألعاب في تيليجرام.',true);
+else{
+ call('state');
+ setInterval(()=>{if(!document.hidden&&!busy&&(!modal.open||visiting))void call('state',{},true)},10000);
+}
