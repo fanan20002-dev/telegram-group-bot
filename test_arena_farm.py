@@ -1,0 +1,158 @@
+"""Farm economy, privacy, storage, and transfer regression tests (no Telegram)."""
+import os
+import sqlite3
+import tempfile
+from types import SimpleNamespace as N
+import unittest
+from unittest.mock import patch
+import arena_farm as f
+import farm_economy as e
+
+class FarmTests(unittest.TestCase):
+    def setUp(self):
+        self.file=tempfile.TemporaryDirectory();self.addCleanup(self.file.cleanup)
+        self.path=os.path.join(self.file.name,"farm.sqlite")
+        self.db=sqlite3.connect(self.path);self.addCleanup(lambda:self.db.close())
+        f.install(self.db)
+        self.t=180000;self.step=0
+        self.c=-100777
+        self.n1=self.go(1)["me"]["serial"]
+        self.n2=self.go(2)["me"]["serial"]
+
+    def go(self,uid,action="state",cid=None,**data):
+        self.step+=1
+        body={"op":"farm_test_id_"+str(self.step),"visible":True,**data}
+        with patch.object(e,"now",return_value=self.t):
+            out=f.dispatch(self.db,self.c if cid is None else cid,N(id=uid),f"لاعب {uid}",action,body)
+        return out.get("farmState",out)
+
+    def edit(self,uid,**values):
+        y=f.Yard(self.db,self.c,uid,self.t);y.s.update(values);y.write();self.db.commit()
+
+    def test_persistence_number_progress_and_isolated_group(self):
+        self.assertEqual(self.n1,"0001");self.assertEqual(self.n2,"0002")
+        s=self.go(1)
+        self.assertEqual(s["coins"],500)
+        self.assertEqual(sum(x["type"]=="sheep" for x in s["animals"]),3)
+        self.assertEqual(len(s["animals"]),6)
+        planted=self.go(1,"plant",crop="wheat")["plots"][0]
+        self.t+=100
+        self.db.close();self.db=sqlite3.connect(self.path)
+        self.assertEqual(self.go(1)["me"]["serial"],self.n1)
+        self.go(1,"harvest",id=planted["id"])
+        self.assertEqual(self.go(1)["stock"]["wheat"],3)
+        sold=self.go(1,"sell",item="wheat",qty=1)
+        self.assertEqual(sold["coins"],508)
+        self.assertEqual(self.go(1,cid=-100888)["coins"],500)
+        self.assertEqual(self.go(1,cid=-100888)["me"]["serial"],self.n1)
+        self.assertEqual(self.go(1)["coins"],508)
+
+    def test_transfer_confirmable_by_code_and_idempotent(self):
+        self.assertEqual(self.go(1,"find",to="٠٠٠٢")["found"]["serial"],self.n2)
+        for _ in range(2):self.go(1,"transfer",to=self.n2,amount=120,op="repeat-the-same-id")
+        self.assertEqual(self.go(1)["coins"],380)
+        self.assertEqual(self.go(2)["coins"],620)
+        with self.assertRaises(e.FarmError):self.go(1,"transfer",to=self.n2,amount=999)
+        with self.assertRaises(e.FarmError):self.go(1,"transfer",cid=-100888,to=self.n2,amount=10)
+        self.assertEqual(self.go(2)["coins"],620)
+
+    def test_market_escrow_has_only_one_buyer(self):
+        self.go(1,"list",item="feed",qty=3,amount=42)
+        listing=self.go(2)["listing"][0]["id"]
+        self.assertEqual(self.go(1)["stock"]["feed"],5)
+        self.go(2,"buy_offer",offer=listing)
+        self.assertEqual(self.go(2)["stock"]["feed"],11)
+        self.assertEqual(self.go(2)["coins"],458)
+        self.assertEqual(self.go(1)["coins"],542)
+        with self.assertRaises(e.FarmError):self.go(2,"buy_offer",offer=listing)
+        self.go(1,"list",item="wood",qty=2,amount=20)
+        self.go(1,"unlist",offer=self.go(1)["listing"][0]["id"])
+        self.assertEqual(self.go(1)["stock"]["wood"],3)
+
+    def test_read_only_visit_and_private_mail(self):
+        snap=self.go(1,"visit",to=self.n2)["visit"]
+        self.assertEqual(set(snap),{"name","serial","animals","plots","buildings"})
+        self.go(1,"message",to=self.n2,text="السلام عليكم")
+        self.assertEqual(self.go(2)["mail"][0]["text"],"السلام عليكم")
+        self.assertFalse(self.go(3)["mail"])
+        self.go(2,"block",to=self.n1)
+        with self.assertRaises(e.FarmError):self.go(1,"message",to=self.n2,text="هذه محجوبة")
+
+    def test_materials_from_mill_and_harvest_survive_closing(self):
+        self.go(1,"build",building="house")
+        self.t+=200
+        self.assertEqual(self.go(1)["buildings"]["house"],2)
+        self.go(1,"build",building="mill")
+        self.t+=200
+        self.go(1,"plant",crop="wheat")
+        self.t+=100
+        plot=self.go(1)["plots"][0]["id"]
+        self.go(1,"harvest",id=plot)
+        self.go(1,"craft",recipe="flour")
+        self.t+=1000
+        res=self.go(1,"craft_take",building="mill")
+        self.assertEqual(res["stock"]["flour"],2)
+        self.assertEqual(res["coins"],360-300)
+
+    def test_loan_consent_extend_and_no_double_collection(self):
+        debt=self.go(1,"loan_offer",to=self.n2,amount=100,due=self.t+86400)["debts"][0]["id"]
+        self.assertEqual(self.go(1)["coins"],500)
+        cow=next(a["id"] for a in self.go(2)["animals"] if a["type"]=="cow")
+        self.go(2,"loan_accept",loan=debt,assets=[cow])
+        self.assertEqual(self.go(2)["coins"],600)
+        self.assertEqual(self.go(1)["coins"],400)
+        with self.assertRaises(e.FarmError):self.go(2,"sell_animal",id=cow)
+        with self.assertRaises(e.FarmError):self.go(1,"loan_collect",loan=debt)
+        extension=self.t+2*86400
+        self.go(1,"loan_extend",due=extension,loan=debt)
+        self.go(2,"loan_extend_ok",loan=debt)
+        self.assertEqual(self.go(1)["debts"][0]["due"],extension)
+        self.t=extension+5
+        self.go(2,"loan_pay",loan=debt,amount=33)
+        self.go(1,"loan_collect",loan=debt)
+        self.assertEqual(self.go(1)["coins"],500)
+        self.assertEqual(self.go(2)["coins"],500)
+        self.assertEqual(self.go(2)["debts"][0]["state"],"paid")
+        with self.assertRaises(e.FarmError):self.go(1,"loan_collect",loan=debt)
+
+    def test_debt_collateral_only_and_excess_refunded(self):
+        loan=self.go(1,"loan_offer",to=self.n2,amount=100,due=self.t+86400)["debts"][0]["id"]
+        sheep=next(a["id"] for a in self.go(2)["animals"] if a["type"]=="sheep")
+        self.go(2,"loan_accept",loan=loan,assets=[sheep])
+        self.go(1,"build",building="barn")
+        self.t+=86400+1
+        self.go(1,"loan_asset",loan=loan)
+        self.assertEqual(self.go(1)["coins"],245)
+        self.assertEqual(self.go(2)["coins"],605)
+        self.assertEqual(self.go(2)["debts"][0]["state"],"secured")
+        self.assertIn(sheep,{a["id"] for a in self.go(1)["animals"]})
+        self.assertNotIn(sheep,{a["id"] for a in self.go(2)["animals"]})
+
+    def test_online_dusk_warning_loses_at_most_one_and_closing_protects(self):
+        self.go(1,"release",tab="browser-tab-first")
+        self.go(2,"release",tab="browser-tab-second")
+        self.t+=e.DUSK+10
+        self.assertTrue(self.go(1,tab="browser-tab-first")["nightAlert"])
+        self.assertTrue(self.go(2,tab="browser-tab-second")["nightAlert"])
+        self.go(2,"away",tab="browser-tab-second",visible=False)
+        self.t+=100
+        self.go(1,tab="browser-tab-first")
+        self.t+=11
+        self.go(1,tab="browser-tab-first")
+        # A new continuous dusk period for player one; player two remains protected.
+        self.t=180000+e.WORLD+e.DUSK+102
+        self.go(1,tab="browser-tab-first")
+        self.t+=15
+        self.go(1,tab="browser-tab-first")
+        self.t+=13
+        alarm=self.go(1,tab="browser-tab-first")
+        self.assertEqual(len(alarm["animals"]),5)
+        self.assertIn("الذئب",alarm["notice"])
+        self.assertEqual(len(self.go(1,tab="browser-tab-first")["animals"]),5)
+        self.assertEqual(len(self.go(2,tab="new-browser-tab-two")["animals"]),6)
+
+    def test_active_market_listing_cannot_be_bought_by_guest_scope(self):
+        self.go(1,"list",item="feed",qty=2,amount=33)
+        listing=self.go(2)["listing"][0]["id"]
+        with self.assertRaises(e.FarmError):self.go(2,"buy_offer",cid=-1000,offer=listing)
+        self.assertEqual(len(self.go(1)["listing"]),1)

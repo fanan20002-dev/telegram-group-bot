@@ -16,6 +16,7 @@ class LoungeTests(unittest.IsolatedAsyncioTestCase):
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
         self.addCleanup(lounge.GAMES.clear)
+        self.addCleanup(lounge.FARM_MEMBERS.clear)
         lounge.install(self.db)
         self.token = "telegram-test-token"
         self.cid = -1001234
@@ -29,7 +30,7 @@ class LoungeTests(unittest.IsolatedAsyncioTestCase):
         self.xo = AsyncMock()
         self.million = AsyncMock()
         self.A = NS(enabled=lambda cid: cid == self.cid and self.enabled, db=lambda: self.db,
-                    valid=self.allow, multi_start=self.xo, MATCHES={}, live=NS(muted=lambda *a:False,valid_page=live.valid_page,new_from_lounge=AsyncMock(),lookup_code=Mock(return_value=None),claim_code=Mock(return_value=False)),
+                    valid=self.allow, uidname=lambda u:"مزارع", multi_start=self.xo, MATCHES={}, live=NS(muted=lambda *a:False,valid_page=live.valid_page,new_from_lounge=AsyncMock(),lookup_code=Mock(return_value=None),claim_code=Mock(return_value=False)),
                     million=NS(SESSIONS={}, start=self.million))
 
     async def act(self, action="state", **body):
@@ -95,6 +96,20 @@ class LoungeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result,{"arena":"table","game":"pool","joinedByCode":True})
         self.A.live.claim_code.return_value=False
         with self.assertRaises(live.Denied):await self.act("join_code",code="2345ABCD")
+
+    async def test_farm_reuses_verified_group_gate_and_persists_when_disabled(self):
+        self.assertEqual(await self.act("farm_open"),{"farm":True})
+        farm=(await self.act("farm_state"))["farmState"]
+        self.assertEqual(farm["coins"],500)
+        self.assertEqual(farm["me"]["serial"],"0001")
+        self.enabled=False
+        with self.assertRaises(live.Denied):await self.act("farm_state")
+        lounge.drop(self.cid)
+        self.enabled=True
+        self.assertEqual((await self.act("farm_state"))["farmState"]["me"],farm["me"])
+        lounge.FARM_MEMBERS.clear()
+        self.bot.get_chat_member.return_value.status="left"
+        with self.assertRaises(live.Denied):await self.act("farm_state")
 
     async def test_central_stop_during_membership_await(self):
         async def fetching(*args,**kwargs):
