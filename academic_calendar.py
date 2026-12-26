@@ -15,8 +15,8 @@ import student_web
 LOG = logging.getLogger("groupbot.academic_calendar")
 RIYADH = timezone(timedelta(hours=3))
 LEADS = (1440, 60)
-MAX_STALE = 36 * 3600
-REFRESH = 1800
+MAX_STALE = 45 * 60
+REFRESH = 300
 TICK = 30
 
 
@@ -40,6 +40,10 @@ def install(db):
       leads TEXT NOT NULL, saved_target INTEGER NOT NULL,
       PRIMARY KEY(uid,event_id)
     );
+    CREATE TABLE IF NOT EXISTS tg_academic_release (
+      id TEXT PRIMARY KEY, edition TEXT NOT NULL, url TEXT NOT NULL,
+      published INTEGER NOT NULL, probed INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS tg_academic_delivery (
       uid INTEGER NOT NULL, event_id TEXT NOT NULL, phase TEXT NOT NULL,
       target INTEGER NOT NULL, lead INTEGER NOT NULL, claimed INTEGER NOT NULL,
@@ -61,24 +65,59 @@ def install(db):
 
 
 def snapshot(db):
-    return {key:(checked,json.loads(data)) for key,checked,data in
+    return {key:(checked,[official.normalize_event(e) for e in json.loads(data)]) for key,checked,data in
             db.execute("SELECT id,checked,events FROM tg_academic_source")}
 
 
 def refresh(path):
+    now=int(time.time())
     for sid in official.SOURCES:
         try:
-            events = official.fetch_source(sid)
-            if (not events or len(events) > 500
-                    or any(e["source"] != sid or e["start"] >= e["end"] for e in events)
-                    or len({e["id"] for e in events}) != len(events)):
-                raise ValueError("Invalid official source snapshot")
+            default=official.SOURCES[sid]
+            baseline=official.BASE_EDITIONS[sid]
             with database(path) as db:
-                db.execute("INSERT OR REPLACE INTO tg_academic_source VALUES(?,?,?)",
-                           (sid, int(time.time()), json.dumps(events, ensure_ascii=False)))
-            LOG.info("Academic calendar refreshed: %s (%d events)", sid, len(events))
+                prior=db.execute("SELECT edition,url,published,probed FROM tg_academic_release WHERE id=?",(sid,)).fetchone()
+            edition,url,published,probed=prior or (baseline,default,0,0)
+            events=None
+            try:
+                events=official.fetch_source(sid) if url==default else official.fetch_source(sid,url)
+            except Exception:
+                LOG.warning("Could not refresh the current calendar for %s",sid)
+            if now-probed>=3600:
+                probed=now
+                for candidate in official.next_sources(sid,edition):
+                    try:
+                        new=official.fetch_source(sid,candidate)
+                        latest=max((e.get("edition",baseline) for e in new),default=baseline)
+                        if latest>edition and sum(e["edition"]==latest and e["end"]>now for e in new)>=3:
+                            events, url = new, candidate
+                            break
+                    except Exception:
+                        continue
+            with database(path) as db:
+                if events:
+                    if (len(events)>500 or any(e["source"]!=sid or e["start"]>=e["end"] for e in events)
+                            or len({e["id"] for e in events})!=len(events)):
+                        raise ValueError("Invalid official source snapshot")
+                    latest=max(e.get("edition",baseline) for e in events)
+                    if latest>=edition:
+                        if latest>edition and sum(e.get("edition")==latest and e["end"]>now for e in events)>=3:
+                            edition,published=latest,now
+                        db.execute("INSERT OR REPLACE INTO tg_academic_source VALUES(?,?,?)",
+                                   (sid,now,json.dumps(events,ensure_ascii=False)))
+                        LOG.info("Academic calendar refreshed: %s (%d events)",sid,len(events))
+                db.execute("INSERT OR REPLACE INTO tg_academic_release VALUES(?,?,?,?,?)",
+                           (sid,edition,url,published,probed))
         except Exception:
             LOG.warning("Academic calendar source unavailable: %s; preserving last verified dates",sid)
+
+
+def news(db,now):
+    labels={"distance":"التعليم عن بُعد","general":"الانتظام"}
+    return [{"id":sid,"edition":edition,"url":url,"label":labels.get(sid,sid),"detectedAt":seen}
+            for sid,edition,url,seen in db.execute(
+                "SELECT id,edition,url,published FROM tg_academic_release WHERE published>? ORDER BY published DESC",
+                (now-14*86400,)) if seen>0 and sid in official.SOURCES]
 
 
 def reference(event, phase):
@@ -89,9 +128,12 @@ def reference(event, phase):
 
 
 def state(db, uid, now, body):
+    if body.get("action")=="news":
+        return {"ok":True,"news":news(db,now)}
     data = snapshot(db)
+    links=dict(db.execute("SELECT id,url FROM tg_academic_release"))
     labels = getattr(official,"SOURCE_LABELS",{})
-    sources = [{"id":sid,"label":labels.get(sid,"جامعة الملك فيصل"),"url":url,
+    sources = [{"id":sid,"label":labels.get(sid,"جامعة الملك فيصل"),"url":links.get(sid,url),
                 "checkedAt":data.get(sid,(None,[]))[0]}
                for sid,url in official.SOURCES.items()]
     events = sorted((e for _, records in data.values() for e in records
@@ -118,7 +160,9 @@ def state(db, uid, now, body):
                 raise student_web.Problem(409,"انتهى هذا الموعد أو لم يعد متاحًا.")
             if now-data[event["source"]][0] > MAX_STALE:
                 raise student_web.Problem(503,"لم يمكن التحقق من آخر مواعيد الجامعة. جرّب لاحقًا.")
-            phase = old[0] if old else ("start" if now<event["start"] else "end")
+            phase = "start" if event.get("point") else (old[0] if old else ("start" if now<event["start"] else "end"))
+            if old and event.get("point") and old[0]=="end":
+                db.execute("DELETE FROM tg_academic_subscription WHERE uid=? AND event_id=?", (uid,eid))
             target = reference(event,phase)
             if any(target-v*60<=now for v in added):
                 raise student_web.Problem(409,"وقت التنبيه المحدد فات. اختر وقتًا أقرب للموعد إن توفر.")
@@ -127,11 +171,12 @@ def state(db, uid, now, body):
                        (uid,eid,phase,json.dumps(sorted(set(leads))),target))
     elif action != "list":
         raise student_web.Problem(400,"طلب غير صالح.")
+    point_ids={e["id"] for e in events if e.get("point")}
     records = (db.execute("SELECT event_id,phase,leads FROM tg_academic_subscription WHERE uid=?",(uid,))
                .fetchall() if uid else [])
-    return {"ok":True,"now":now,"sources":sources,"events":events,
-            "subscriptions":{eid:json.loads(v) for eid,_,v in records},
-            "subscriptionsTargets":{eid:phase for eid,phase,_ in records}}
+    return {"ok":True,"now":now,"sources":sources,"events":events,"news":news(db,now),
+            "subscriptions":{eid:json.loads(v) for eid,phase,v in records if eid not in point_ids or phase=="start"},
+            "subscriptionsTargets":{eid:phase for eid,phase,_ in records if eid not in point_ids or phase=="start"}}
 
 
 def handle_post(handler,path,token,db_path):
@@ -173,7 +218,7 @@ def candidates(path, now):
                           (now-90*86400,)).fetchall()
         for uid,eid,phase,leads,saved in rows:
             event = byid.get(eid)
-            if not event:
+            if not event or (phase=="end" and event.get("point")):
                 continue
             target = reference(event,phase)
             if target <= now:

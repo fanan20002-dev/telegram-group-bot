@@ -10,6 +10,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 DISTANCE_URL = "https://www.kfu.edu.sa/ar/Deans/E-Learning/Documents/Interactive_Calender/calander_1448_term.html"
 GENERAL_URL = "https://www.kfu.edu.sa/ar/Deans/AdmissionRecordsDeanship/Documents/acadPlan/calender48/1448-2.html"
 GENERAL_DATA = GENERAL_URL.rsplit("/", 1)[0] + "/data2.js"
+BASE_EDITIONS = {"distance": "1448-1", "general": "1448-2"}
 SOURCES = {"distance": DISTANCE_URL, "general": GENERAL_URL}
 SOURCE_LABELS = {"distance": "التعلم الإلكتروني والتعليم عن بعد", "general": "التقويم الأكاديمي العام"}
 SAUDI = timezone(timedelta(hours=3), "Asia/Riyadh")
@@ -17,6 +18,7 @@ NUMBERS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890
 DATE_PATTERN = r"(?<!\d)\d{4}[/\-]\d{1,2}[/\-]\d{1,2}(?!\d)"
 COURSE_REGISTRATION = re.compile(r"(?:(?:بداية|نهاية)\s+)?فترة\s+تسجيل\s+المقررات")
 MAX_BYTES = 2_000_000
+STUDY_START = re.compile(r"^بداية\s+الدراس[ةه]\b")
 
 
 def clean(value):
@@ -90,6 +92,15 @@ def event(source, scope, title, start, end, mapped, start_hour=None, end_hour=No
             "url": SOURCES[source]}
 
 
+def normalize_event(item):
+    """The distance feed gives study-start a hidden span; it is a dated milestone."""
+    if item["source"] == "distance" and STUDY_START.match(item["title"]):
+        return dict(item, point=True, endDate=item["startDate"],
+                    end=stamped(date.fromisoformat(item["startDate"])+timedelta(days=1)),
+                    endHijri=item.get("startHijri"), endTimed=False)
+    return item
+
+
 def distance_events(html):
     parser = DistanceBlocks()
     parser.feed(html)
@@ -97,6 +108,8 @@ def distance_events(html):
     if not parser.blocks:
         raise ValueError("Missing calendar data blocks")
     notes = clean(" ".join(parser.text))
+    year_match=re.search(r"التقويم الزمني للعام الجامعي\s+(14[0-9]{2})",notes.translate(NUMBERS))
+    year=year_match[1] if year_match else "1448"
     six_pm = "تبدأ فترات التسجيل للمقررات الساعة السادسة مساء وتنتهي السادسة مساء" in notes
     mapped = {}
     rows = []
@@ -129,7 +142,10 @@ def distance_events(html):
                 rows.append((term, title, start, end, start_hour, end_hour))
     result = {}
     for term, title, start, end, start_hour, end_hour in rows:
-        item = event("distance", term, title, start, end, mapped, start_hour, end_hour)
+        item = normalize_event(event("distance", term, title, start, end, mapped, start_hour, end_hour))
+        item["edition"]=f"{year}-{term.rsplit('term',1)[-1]}"
+        if year!="1448":
+            item["id"]=f"{year}-{item['id']}"
         if item["id"] in result and result[item["id"]] != item:
             raise ValueError("Ambiguous KFU calendar event identity")
         result[item["id"]] = item
@@ -142,7 +158,7 @@ GENERAL_TOKEN = re.compile(r'\s+|//[^\r\n]*|/\*[\s\S]*?\*/|"(?:[^"\\\x00-\x1f]|\
 GENERAL_KEYS = {"appointEn", "appoint", "from", "to", "fromH", "toH", "act"}
 
 
-def general_events(js):
+def general_events(js, page_url=GENERAL_URL):
     tokens = []
     pos = 0
     while pos < len(js):
@@ -166,6 +182,7 @@ def general_events(js):
         else:
             raise ValueError("Unsupported KFU calendar literal")
     rows = json.loads("".join(parts))
+    edition=urlparse(page_url).path.rsplit("/",1)[-1].removesuffix(".html")
     result = {}
     for row in rows:
         start, end = kfu_date(row.get("from")), kfu_date(row.get("to"))
@@ -173,20 +190,21 @@ def general_events(js):
         end_hijri = hijri_label(clean(row.get("toH")).translate(NUMBERS))
         if start == end and start_hijri != end_hijri:
             raise ValueError("Inconsistent Hijri date")
-        item = event("general", "1448-2", clean(row.get("appoint")), start, end,
+        item = event("general", edition, clean(row.get("appoint")), start, end,
                      {start: start_hijri, end: end_hijri})
+        item.update(url=page_url,edition=edition)
         if item["id"] in result and result[item["id"]] != item:
             raise ValueError("Ambiguous academic event identity")
         result[item["id"]] = item
     return list(result.values())
 
 
-def parse_events(html, source="distance"):
+def parse_events(html, source="distance", page_url=GENERAL_URL):
     if len(html) > MAX_BYTES:
         raise ValueError("Oversized KFU calendar")
     if source not in SOURCES:
         raise ValueError("Unknown KFU calendar source")
-    result = distance_events(html) if source == "distance" else general_events(html)
+    result = distance_events(html) if source == "distance" else general_events(html,page_url)
     if not result:
         raise ValueError("Empty KFU calendar")
     return sorted(result, key=lambda e: (e["start"], e["end"], e["id"]))
@@ -207,15 +225,46 @@ class KfuRedirect(HTTPRedirectHandler):
 def download(url):
     if not authorized_url(url):
         raise ValueError("Unexpected KFU host")
-    with build_opener(KfuRedirect()).open(Request(url, headers={"User-Agent": "KFU Calendar Reader/1.0"}), timeout=12) as response:
+    with build_opener(KfuRedirect()).open(Request(url, headers={"User-Agent": "KFU Calendar Reader/1.0", "Cache-Control": "no-cache", "Pragma": "no-cache"}), timeout=12) as response:
         raw = response.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
             raise ValueError("Oversized KFU response")
         return raw.decode("utf-8-sig")
 
 
-def fetch_source(source_id):
-    return parse_events(download(GENERAL_DATA if source_id == "general" else SOURCES[source_id]), source_id)
+def fetch_source(source_id, page_url=None):
+    page_url=page_url or SOURCES[source_id]
+    if source_id=="distance":
+        records=parse_events(download(page_url),source_id)
+        if page_url!=DISTANCE_URL:
+            year=re.search(r"calander_(14[0-9]{2})_term\.html$",page_url)
+            if not year or not all(e["edition"].startswith(year[1]+"-") for e in records):
+                raise ValueError("Download does not identify the advertised distance calendar")
+        return [dict(e,url=page_url) for e in records]
+    edition=re.search(r"/(14[0-9]{2})-([1-3])\.html$",page_url)
+    if not edition:
+        raise ValueError("Invalid general calendar page")
+    filename="data"+edition[2]+".js"
+    if page_url!=GENERAL_URL:
+        page=download(page_url)
+        if "التقويم الأكاديمي" not in page or edition[1] not in page.translate(NUMBERS):
+            raise ValueError("Not an official calendar publication")
+        linked=re.search(r"""<script\b[^>]*\bsrc\s*=\s*["'](?:\./)?(data[0-9]{0,2}\.js)["']""",page,re.I)
+        if not linked:
+            raise ValueError("Missing official calendar data script")
+        filename=linked[1]
+    url=page_url.rsplit("/",1)[0]+"/"+filename
+    return parse_events(download(url),source_id,page_url)
+
+
+def next_sources(source_id, edition):
+    """Only public official sibling calendar names, following the current URLs."""
+    year,term=map(int,edition.split("-"))
+    if source_id=="distance":
+        return [DISTANCE_URL.replace("_1448_",f"_{year+1}_")]
+    base=GENERAL_URL.rsplit("/",2)[0]
+    scope=[(year,term+1)] if term<3 else []
+    return [f"{base}/calender{y%100:02d}/{y}-{n}.html" for y,n in scope+[(year+1,1)]]
 
 
 def fetch_events():
