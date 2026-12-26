@@ -24,13 +24,14 @@ button:disabled{cursor:default;opacity:.57}button:focus-visible,input:focus-visi
 #leaders,#lines{margin:8px 0;padding-inline-start:24px}#lines{max-height:150px;overflow:auto;list-style:none;padding:0}
 #lines li{overflow-wrap:anywhere;padding:5px 0;border-bottom:1px solid #28473d}#lines b{color:var(--gold);margin-inline-end:.4em}
 #message,#link{background:#061c16;color:#fff;border:1px solid #638375;min-width:0}#message{flex:1}#link{width:100%;margin-top:8px;font-size:.85rem}
-summary{cursor:pointer;font-weight:700}footer{display:flex;flex-wrap:wrap;gap:8px}
+footer{display:flex;flex-wrap:wrap;gap:8px}
 .a11y{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 @media(max-width:350px){#answers{grid-template-columns:1fr}}
 
 #flag{text-align:center;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;font-size:4.3rem;line-height:1.3}
 
-.rosterhead.row{justify-content:space-between;margin-top:0}
+.chat-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.chat-toggle{min-width:44px;padding:6px;font-size:1.1rem}
 #people{list-style:none;padding:0;max-height:215px;overflow:auto;margin:8px 0 0}
 #people li{display:flex;justify-content:space-between;gap:10px;padding:6px 2px;border-bottom:1px solid #365348;overflow-wrap:anywhere}
 #people li small{color:var(--gold);white-space:nowrap}
