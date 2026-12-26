@@ -7,14 +7,31 @@
 <title>مركز الألعاب</title>
 <link rel="stylesheet" href="/arena/style.css">
 <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
+<script src="/arena/voice.js" defer></script>
 <script src="/arena/main.js" defer></script>
 </head>
 <body>
 <main>
 <header><div><small>مركز الألعاب</small><h1 id="title">غرفة اللعب</h1></div>
-<button id="audio" aria-pressed="true">🔊 الصوت</button></header>
+<button id="audio" aria-pressed="true">🔊 المؤثرات</button></header>
 <div id="notice" role="status"></div>
 <section id="stage"><p>جارٍ التحقق من الدعوة…</p></section>
+<section id="voice" aria-label="المكالمة الصوتية بين اللاعبين" hidden>
+ <div class="callRow">
+  <strong id="callStatus" role="status"></strong>
+  <small id="ringTime"></small>
+  <button id="callInvite">
+   <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 3h4l2 5-2 2c1 3 3 5 6 6l2-2 5 2v4q0 2-3 1C10 20 4 14 3 6q0-3 1-3Z"/></svg>اتصال صوتي
+  </button>
+ </div>
+ <small id="callHint"></small>
+ <div class="callButtons">
+  <button id="callAccept" hidden>قبول</button>
+  <button id="callDecline" hidden>رفض</button>
+  <button id="callMute" hidden>كتم الميكروفون</button>
+  <button id="callEnd" hidden>إنهاء المكالمة</button>
+ </div>
+</section>
 <section id="chat" hidden>
  <div class="chatHead"><strong>محادثة اللاعبين</strong><small>تُمسح بانتهاء اللعب</small></div>
  <div id="messages" role="log" aria-live="polite"></div>

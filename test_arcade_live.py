@@ -1,5 +1,7 @@
 """Isolated tests for the private match boundary; no bot or HTTP connection."""
 import asyncio
+import base64
+import arena_voice
 from types import SimpleNamespace as NS
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import Mock, patch
@@ -55,3 +57,60 @@ class PrivateMatchTests(IsolatedAsyncioTestCase):
                 await self.act(rival,'move',seq=seq,cell=cell)
         state=await self.act(rival,'move',seq=1,cell=3)
         self.assertEqual(state['seq'],2)
+
+    async def test_call_consent_and_cleanup(self):
+        key=base64.b64encode(bytes([4])+bytes(64)).decode()
+        a,b='a'*32,'b'*32
+        await self.act(1,'accept')
+        with self.assertRaises(live.Denied):
+            await self.act(1,'voice_invite',device=a,key=key)
+        await self.act(2,'accept')
+        invite=(await self.act(1,'voice_invite',device=a,key=key))['voice']
+        self.assertTrue(invite['outgoing'])
+        self.assertNotIn('ticket',invite)
+        self.assertNotIn('key',(await self.act(2,'state',device=b))['voice'])
+        for uid, action, call_id in [(1,'voice_accept',invite['id']),(1,'voice_decline',invite['id']),
+                                      (2,'voice_accept','expired'),(3,'voice_accept',invite['id']),
+                                      (2,'voice_end',invite['id'])]:
+            with self.assertRaises(live.Denied):
+                await self.act(uid,action,device=b,key=key,callId=call_id)
+        received=(await self.act(2,'voice_accept',device=b,key=key,callId=invite['id']))['voice']
+        sent=(await self.act(1,'state',device=a))['voice']
+        self.assertNotEqual(sent['ticket'],received['ticket'])
+        self.assertEqual((await self.act(2,'state',device=a))['voice'],{'phase':'elsewhere'})
+        self.assertEqual((await self.act(1,'state',device=a))['chat'],[])
+        with self.assertRaises(live.Denied):
+            await self.act(2,'voice_end',device=a,callId=invite['id'])
+        link=self.s['call']['link']
+        self.assertTrue(link.live())
+        self.assertIn(sent['ticket'],arena_voice.TICKETS)
+        live.close(self.s,'finished')
+        self.assertFalse(link.live())
+        self.assertNotIn(sent['ticket'],arena_voice.TICKETS)
+        self.assertNotIn(received['ticket'],arena_voice.TICKETS)
+        self.assertNotIn('voice',await self.act(2,'state',device=b))
+
+    async def test_decline_timeout_and_hangup_preserve_the_board(self):
+        key=base64.b64encode(bytes([4])+bytes(64)).decode()
+        a,b='a'*32,'b'*32
+        await self.act(1,'accept')
+        await self.act(2,'accept')
+        await self.act(2,'chat',text='hello')
+        for reason in ('declined','missed','ended'):
+            self.s.pop('lastCall',None)
+            invite=(await self.act(2,'voice_invite',device=b,key=key))['voice']
+            if reason=='declined':
+                await self.act(1,'voice_decline',device=a,callId=invite['id'])
+            elif reason=='missed':
+                self.s['call']['until']=0
+            else:
+                await self.act(1,'voice_accept',device=a,key=key,callId=invite['id'])
+                self.s['call']['link'].stop()
+                await self.act(1,'voice_end',device=a,callId=invite['id'])
+            result=await self.act(2,'state',device=b)
+            self.assertEqual(result['voice']['reason'],reason)
+            self.assertEqual(result['phase'],'board')
+            self.assertEqual(result['chat'],[dict(mine=True,text='hello')])
+            self.assertNotIn('call',self.s)
+            with self.assertRaises(live.Denied):
+                await self.act(1,'voice_accept',device=a,key=key,callId=invite['id'])

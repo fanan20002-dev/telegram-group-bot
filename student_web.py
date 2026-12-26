@@ -18,6 +18,7 @@ import uuid
 import httpx
 import usage_stats
 import student_art
+import arena_voice
 
 log=logging.getLogger("groupbot.student_web")
 BASE=Path(__file__).resolve().parent
@@ -36,6 +37,8 @@ ASSETS={
  "/arena/":("arena.html","text/html; charset=utf-8"),
  "/arena/style.css":("arena.css","text/css; charset=utf-8"),
  "/arena/main.js":("arena.js","application/javascript; charset=utf-8"),
+ "/arena/voice.js":("voice.js","application/javascript; charset=utf-8"),
+ "/arena/stream.js":("voice_stream.js","application/javascript; charset=utf-8"),
  "/apps/theme.css":("theme.css","text/css; charset=utf-8"),
  "/apps/":("hub.html","text/html; charset=utf-8"),
  "/apps/style.css":("hub.css","text/css; charset=utf-8"),
@@ -243,7 +246,11 @@ def send(handler,status,content,ctype,extra=None):
     handler.send_header("Cache-Control","no-store, private, max-age=0")
     handler.send_header("X-Content-Type-Options","nosniff");handler.send_header("Referrer-Policy","no-referrer")
     if ctype.startswith("text/html"):
-        handler.send_header("Content-Security-Policy","default-src 'none'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org; object-src 'none'")
+        ws = ""
+        if getattr(handler,"path","").startswith("/arena/"):
+            ws = " " + arena_voice.ORIGIN.replace("https://","wss://",1)
+            handler.send_header("Permissions-Policy","microphone=(self), camera=()")
+        handler.send_header("Content-Security-Policy",f"default-src 'none'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'{ws}; base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org; object-src 'none'")
     if extra:
         for name,value in extra.items():handler.send_header(name,value)
     handler.end_headers()
@@ -251,6 +258,9 @@ def send(handler,status,content,ctype,extra=None):
     except (BrokenPipeError,ConnectionResetError):pass
 def response(handler,status,data):send(handler,status,encode(data).encode("utf-8"),"application/json; charset=utf-8")
 def handle_get(handler,path):
+    if path=="/arena/voice":
+        arena_voice.socket_handler(handler)
+        return True
     if path.startswith("/apps/feed/"):return daily_feed(handler,path.split("/")[-1])
     if path=="/apps/data.json":
         import member_services as services

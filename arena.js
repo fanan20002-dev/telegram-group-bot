@@ -4,11 +4,12 @@ const tg = window.Telegram?.WebApp
 const room = new URLSearchParams(location.search).get('room')
 const esc = value => String(value??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const num = n => n.toLocaleString('ar-SA')
-let sound=true, audio, lastTick, previous, deadline=0, pollTimer, viewKey='', chatKey='', busy=false, queued, running=true
+let sound=true, audio, lastTick, previous, deadline=0, pollTimer, viewKey='', chatKey='', busy=false, running=true
+const queued=[]
 try{tg?.ready();tg?.expand();tg?.setHeaderColor?.('#092b32');tg?.setBackgroundColor?.('#092b32')}catch{}
 try{sound=localStorage.arenaAudio!=='off'}catch{}
 function labelSound(){
- $('audio').textContent=sound?'🔊 الصوت':'🔇 مكتوم'
+ $('audio').textContent=sound?'🔊 المؤثرات':'🔇 المؤثرات'
  $('audio').setAttribute('aria-pressed',String(sound))
 }
 labelSound()
@@ -18,11 +19,15 @@ function unlock(){
  if(!sound)return
  try{
   audio??=new (window.AudioContext||window.webkitAudioContext)()
-  if(audio.state==='suspended')audio.resume().catch(()=>{})
+  if(audio.state!=='running')audio.resume().catch(()=>{})
  }catch{}
 }
 function effect(type){
- if(!sound||!audio||audio.state!=='running')return
+ if(!sound||!audio)return
+ if(audio.state!=='running'){
+  if(type==='tap')audio.resume().then(()=>{if(audio.state==='running')effect(type)}).catch(()=>{})
+  return
+ }
  const now=audio.currentTime
  function strike(freq,decay,volume,delay=0,noise=false){
   const t=now+delay, g=audio.createGain()
@@ -80,7 +85,7 @@ function xo(s){
  if(s.phase==='invite'){
   return '<div class="panel"><div class="art">'+mark('X')+mark('O')+'</div><h2>'+esc(s.x)+' · صاحب التحدّي</h2>'+
    '<p>تبدأ المواجهة بين صاحب الدعوة وأول منافس يوافق، بعد موافقة الطرفين. لكل دور ٣ دقائق، والفوز بـ٣ نقاط والتعادل بنقطتين والخسارة بنقطة.</p>'+
-   '<small>المحادثة متاحة للاعبين أثناء المباراة فقط.</small><div class="row status"><span>الموافقات · '+num(s.count)+' من ٢</span>'+clock+'</div>'+
+   '<small>الشات الكتابي خاص باللاعبين. المكالمة الصوتية اختيارية وتتطلب موافقة منفصلة.</small><div class="row status"><span>الموافقات · '+num(s.count)+' من ٢</span>'+clock+'</div>'+
    '<div class="stack">'+(s.ready?'<strong>بانتظار موافقة الطرف الآخر…</strong>'+button('withdraw','سحب موافقتي','secondary'):button('accept','أوافق على اللعب'))+
    (s.host?button('cancel','إلغاء الدعوة','secondary'):'')+'</div></div>'
  }
@@ -91,7 +96,7 @@ function xo(s){
  html+='<div class="players">'+player('X',s.x)+player('O',s.o)+'</div>'
  html+=end?'<div class="feedback">نقاطك في الجولة · '+num(s.points)+'</div>':'<div class="row status"><span>'+(s.turn===s.me?'دورك الآن':'بانتظار المنافس')+'</span>'+clock+'</div>'
  html+='<div class="board">'+s.cells.map((v,i)=>'<button aria-label="الخانة '+(i+1)+' '+v+'" data-cell="'+i+'" class="cell '+(s.line.includes(i)?'win':'')+'" '+(end||v||s.turn!==s.me?'disabled':'')+'>'+(v?mark(v):'')+'</button>').join('')+'</div>'
- return html+(end?'':'<button id="resign" class="secondary" data-act="resign">استسلام</button>')
+ return html+(end?'':'<button id="resign" class="secondary" data-act="resign">انسحاب من المباراة</button>')
 }
 function million(s){
  const stop=s.host?button('stop','إيقاف المسابقة','secondary action'):''
@@ -143,7 +148,7 @@ function showChat(items){
  log.scrollTop=log.scrollHeight
 }
 function render(s){
- const {left,chat,note,...state}=s
+ const {left,chat,note,voice,...state}=s
  const key=JSON.stringify(state)
  deadline=performance.now()+left*1000
  const isXO=s.kind==='xo',end=s.phase==='finished'
@@ -163,6 +168,7 @@ function render(s){
   $('stage').innerHTML=isXO?xo(s):million(s)
   if(changedRound)window.scrollTo(0,0)
  }
+ Voice.render(voice)
  if(chat)showChat(chat);else clearChat()
  if(note)notice(note)
  tick()
@@ -173,29 +179,46 @@ function notice(text){
  clearTimeout(noteTimer);$('notice').textContent=text
  noteTimer=setTimeout(()=>{$('notice').textContent=''},3500)
 }
-function fail(message){
- running=false;clearChat();previous=null;viewKey=''
- $('stage').innerHTML='<div class="panel">'+esc(message)+'<div class="stack">'+button('retry','إعادة المحاولة')+'</div></div>'
+function fail(message,terminal=false){
+ running=false;clearChat();Voice.leave();previous=null;viewKey='';queued.length=0
+ const action=terminal?button('exit','العودة إلى تيليجرام'):button('retry','إعادة المحاولة')
+ $('stage').innerHTML='<div class="panel">'+esc(message)+'<div class="stack">'+action+'</div></div>'
+}
+function postArena(action,extra,keepalive=false){
+ return fetch('/api/arena',{method:'POST',cache:'no-store',credentials:'omit',keepalive,
+  headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},
+  body:JSON.stringify({room,action,device:Voice.device,...extra}),
+  signal:AbortSignal.timeout?.(action==='state'?5500:9000)})
 }
 async function request(action='state',extra={}){
  if(!running||!tg?.initData||!room)return
- if(busy){if(action!=='state'&&!queued)queued=[action,extra];return}
+ if(busy){
+  if(action!=='state'&&!queued.some(q=>q[0]===action))queued.push([action,extra])
+  return
+ }
  busy=true;clearTimeout(pollTimer)
+ let ok=false
  try{
-  const res=await fetch('/api/arena',{method:'POST',cache:'no-store',credentials:'omit',
-   headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},
-   body:JSON.stringify({room,action,...extra}),signal:AbortSignal.timeout?.(14000)})
+  const res=await postArena(action,extra)
   const data=await res.json()
   if(!res.ok){
-   if(res.status===401||res.status===403&&action==='state')return fail(data.error)
+   if([401,410].includes(res.status)||res.status===403&&action==='state')return fail(data.error,true)
+   if(!previous&&action==='state')return fail(data.error)
    notice(data.error);return
   }
+  ok=true
+  Voice.settled(action,true)
   if(action==='chat'&&$('message').value===extra.text)$('message').value=''
   if(!document.hidden)render(data)
- }catch{notice('الاتصال متقطّع، نعيد المحاولة…')}
+  else if(data.voice?.outgoing||data.voice?.phase==='talk')postArena('voice_end',{callId:data.voice.id},true).catch(()=>{})
+ }catch{
+  if(!previous)return fail('تعذّر الاتصال بالغرفة. تحقّق من الشبكة ثم حاول مجددًا.')
+  notice('الاتصال متقطّع، نعيد المحاولة…')
+ }
  finally{
+  if(!ok)Voice.settled(action,false)
   busy=false
-  const next=queued;queued=null
+  const next=queued.shift()
   if(next&&running)request(...next)
   else if(running&&!document.hidden)pollTimer=setTimeout(()=>request(),previous?.phase==='open'?850:1200)
  }
@@ -205,16 +228,22 @@ $('stage').onclick=e=>{
  if(!b||b.disabled)return
  unlock()
  const action=b.dataset.act
- if(action==='retry'){running=true;previous=null;return request()}
+ if(action==='exit'){tg.close();return}
+ if(action==='retry'){
+  b.disabled=true;b.textContent='جارٍ إعادة الاتصال…'
+  effect('tap');running=true;previous=null;return request()
+ }
  if(b.dataset.cell!==undefined)return request('move',{cell:Number(b.dataset.cell),seq:previous.seq})
  if(['stop','cancel','resign'].includes(action)){
   const stamp=previous.stamp
-  const prompt=action==='resign'?'تأكيد الاستسلام؟ سيُحتسب الفوز للمنافس.':'هل تريد إنهاء الجولة؟'
+  const prompt=action==='resign'?'تأكيد الانسحاب؟ ستنتهي المباراة والمحادثة ويُحتسب الفوز للمنافس.':'هل تريد إنهاء الجولة؟'
+  const confirmExit=()=>{if(action==='resign')Voice.leave();request(action,{stamp})}
   if(tg?.isVersionAtLeast?.('6.2')&&tg.showConfirm){
-   tg.showConfirm(prompt,yes=>{if(yes)request(action,{stamp})})
+   tg.showConfirm(prompt,yes=>{if(yes)confirmExit()})
    return
   }
-  if(!confirm(prompt))return
+  if(confirm(prompt))confirmExit()
+  return
  }
  if(action){effect('tap');request(action,{stamp:previous.stamp})}
 }
@@ -224,10 +253,18 @@ $('send').onclick=()=>{
  if(text.trim())request('chat',{text})
 }
 $('message').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$('send').click()}
+function leavePage(){
+ clearTimeout(pollTimer);clearChat();Voice.leave();audio?.suspend().catch(()=>{})
+ for(let i=queued.length-1;i>=0;i--)if(queued[i][0].startsWith('voice_'))queued.splice(i,1)
+}
 document.addEventListener('visibilitychange',()=>{
- if(document.hidden){clearTimeout(pollTimer);clearChat();audio?.suspend().catch(()=>{})}
+ if(document.hidden)leavePage()
  else{unlock();request()}
 })
-window.addEventListener('pagehide',clearChat)
+window.addEventListener('pagehide',leavePage)
+try{
+ tg?.onEvent?.('deactivated',leavePage)
+ tg?.onEvent?.('activated',()=>{if(!document.hidden)request()})
+}catch{}
 if(!tg?.initData||!room)$('stage').innerHTML='<div class="panel">افتح دعوة اللعبة من مركز الألعاب في القروب ثم من زر البوت في الخاص.</div>'
 else request()

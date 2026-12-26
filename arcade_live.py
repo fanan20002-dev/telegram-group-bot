@@ -2,8 +2,8 @@
 import asyncio
 import json
 import logging
-import os
 import time
+import arena_voice
 from collections import deque
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
@@ -23,6 +23,10 @@ class Denied(Exception):
     pass
 
 
+class Expired(Denied):
+    pass
+
+
 def invitation(s, kind):
     s.update(kind=kind, members={}, ready={}, messages=deque(maxlen=60), sent={})
     ROOMS[s["id"]] = s
@@ -34,6 +38,7 @@ def invitation(s, kind):
 def close(s, reason):
     if ROOMS.get(s["id"]) is not s or "ended" in s:
         return
+    arena_voice.end(s)
     s["messages"].clear()
     s["sent"].clear()
     s["ended"] = reason
@@ -52,7 +57,8 @@ async def launch(up, ctx, key):
     uid = up.effective_user.id
     if not s or "ended" in s or not allowed_seat(s, uid) or not await A.valid(ctx.bot, s["chat"], up.effective_user):
         return await up.effective_message.reply_text("الغرفة غير متاحة لك أو انتهت. افتح مركز الألعاب في القروب.")
-    base = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/") or "https://telegram-group-bot-kfba.onrender.com"
+    s["members"][uid] = (time.monotonic() + 20, up.effective_user)
+    base = arena_voice.ORIGIN
     title = "إكس أو" if s["kind"] == "xo" else "مسابقة المليون"
     button = InlineKeyboardButton("فتح " + title, web_app=WebAppInfo(url=f"{base}/arena/?room={key}"))
     await up.effective_message.reply_text("🎮 " + title + " · افتح الصفحة للمشاركة في الجولة.",
@@ -74,11 +80,13 @@ async def member(s, uid):
     cached = s["members"].get(uid)
     if cached and time.monotonic() < cached[0]:
         return cached[1]
-    cm = await s["bot"].get_chat_member(chat_id=s["cid"], user_id=uid)
+    cm = await asyncio.wait_for(s["bot"].get_chat_member(chat_id=s["cid"], user_id=uid), 4)
     if cm.user.id != uid or cm.user.is_bot or not (
         cm.status in ("creator", "administrator", "member") or
         (cm.status == "restricted" and cm.is_member and cm.can_send_messages)
     ):
+        if uid in (s.get("a"), s.get("b")):
+            arena_voice.end(s)
         raise Denied("اللعب للأعضاء المسموح لهم بالمشاركة في القروب.")
     s["members"][uid] = (time.monotonic() + 30, cm.user)
     return cm.user
@@ -138,6 +146,7 @@ async def xo(s, user, action, body):
             s.update(phase="board", b=rival, slots=[""]*9, turn=s["a"], seq=0,
                      deadline=now+180, consented=True)
             A.arm(s, 180)
+            return dict(xo_view(s,uid), voice={"phase":"idle"})
         return xo_view(s, uid)
     if s["phase"] != "board" or uid not in (s["a"],s["b"]):
         raise Denied("المباراة غير متاحة.")
@@ -158,7 +167,7 @@ async def xo(s, user, action, body):
             s["deadline"] = now + 180
             A.arm(s, 180)
     elif action == "resign":
-        await A.board_finish(s, "استسلام أحد اللاعبين.", A.other(s, uid))
+        await A.board_finish(s, "انسحب أحد اللاعبين من المباراة.", A.other(s, uid))
     elif action == "chat":
         text = body.get("text")
         if not isinstance(text,str) or not 1 <= len(text.strip()) <= 300:
@@ -167,9 +176,15 @@ async def xo(s, user, action, body):
             raise Denied("انتظر لحظة قبل إرسال رسالة أخرى.")
         s["sent"][uid] = now
         s["messages"].append((uid, text.strip()))
-    elif action != "state":
+    elif action != "state" and not action.startswith("voice_"):
         raise Denied("تغيّرت حالة المباراة.")
-    return xo_view(s, uid)
+    data = xo_view(s, uid)
+    if data["phase"] == "board":
+        try:
+            data["voice"] = arena_voice.update(s, uid, action, body)
+        except ValueError:
+            raise Denied("تغيّرت حالة المكالمة. انتظر لحظة ثم حاول مجددًا.")
+    return data
 
 
 async def dispatch(uid, body):
@@ -177,11 +192,16 @@ async def dispatch(uid, body):
     if not isinstance(key,str) or not isinstance(action,str):
         raise Denied("طلب غير صالح.")
     s = ROOMS.get(key)
-    if not s or not A.enabled(s["cid"]):
-        raise Denied("انتهت الجولة أو أوقفت الإدارة الألعاب.")
+    if not s:
+        raise Expired("انتهت صلاحية هذه الغرفة. اكتب /games في القروب لبدء جولة جديدة.")
+    if not A.enabled(s["cid"]):
+        arena_voice.end(s)
+        raise Denied("الألعاب متوقفة حاليًا في هذا القروب.")
     user = await member(s, uid)
     # Recheck after the Telegram await; another player may have filled a seat.
     if ROOMS.get(key) is not s or not allowed_seat(s,uid) or not A.enabled(s["cid"]) or muted(s["cid"],uid):
+        if uid in (s.get("a"), s.get("b")):
+            arena_voice.end(s)
         raise Denied("لا يمكنك دخول هذه الجولة.")
     if s["kind"] == "xo":
         return await xo(s,user,action,body)
@@ -208,6 +228,8 @@ def handle(handler, token, web):
     job = asyncio.run_coroutine_threadsafe(dispatch(uid,body), LOOP)
     try:
         result = job.result(timeout=12)
+    except Expired as error:
+        return web.response(handler,410,{"error":str(error)})
     except Denied as error:
         return web.response(handler,403,{"error":str(error)})
     except Exception as error:

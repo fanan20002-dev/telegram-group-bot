@@ -4,3 +4,4 @@ Pillow>=10.0
 python-docx>=1.0
 pypdf>=4.0
 python-chess>=1.999,<2
+wsproto>=1.2.0,<2

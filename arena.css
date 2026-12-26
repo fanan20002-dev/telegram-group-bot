@@ -53,7 +53,22 @@ header small{color:var(--accent);font-weight:650}
 .bubble:not(.mine){margin-right:auto;margin-left:0}
 .compose{margin-top:8px}
 .compose input#message{background:#09252c;padding:9px}
-#resign{display:block;margin:8px auto 0;padding:5px 12px;min-height:34px;font-size:13px}
+#resign{display:block;margin:8px auto 0;padding:6px 16px;min-height:40px;font-size:14px;color:#ffd5ce}
+#voice{background:linear-gradient(120deg,#104344,#0b2d38);padding:11px 12px;border:1px solid var(--edge);border-radius:19px;margin:10px 0}
+#voice[data-phase="ring"]{border-color:var(--amber);background:linear-gradient(140deg,#165454,#103340)}
+#voice[data-phase="talk"]{border-color:var(--accent)}
+.callRow,.callButtons,#callInvite{display:flex;align-items:center;gap:8px;justify-content:space-between}
+#callStatus{font-size:15px;overflow-wrap:anywhere}
+#ringTime{color:var(--amber);font-variant-numeric:tabular-nums}
+#ringTime:empty{display:none}
+#callHint{display:block;margin-top:4px;line-height:1.5}
+#callHint:empty{display:none}
+#voice button{font-size:14px;padding:8px 10px}
+#callInvite,#callAccept{background:var(--accent);color:var(--ink);flex-shrink:0;border-color:transparent}
+#callEnd,#callDecline{background:#5c2d39;border-color:#c67378}
+.callButtons button{flex:1;margin-top:10px}
+#callMute[aria-pressed=true]{background:var(--amber);color:var(--ink)}
+#voice[data-phase=talk] #callStatus{color:var(--accent)}
 .million .panel{background:linear-gradient(135deg,#172d50cc,#0b162e)}
 .prize{color:var(--amber);font:800 clamp(28px,9vw,45px) system-ui;letter-spacing:.03em;display:block;text-shadow:0 0 25px #ffcd6640}
 .beams{background:linear-gradient(65deg,transparent 25%,#91dbff10 26%,transparent 43%),linear-gradient(-65deg,transparent 25%,#91dbff10 26%,transparent 43%);padding:12px 0}
