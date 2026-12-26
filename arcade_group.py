@@ -19,7 +19,7 @@ CATEGORIES={
 "sports":("⚽ الرياضة والترفيه",("dice","football","basketball"))
 }
 LABELS={"letters":"🌍 اسم حيوان نبات جماد بلاد","colors":"🎨 تحدي الألوان","scramble":"🔀 ترتيب الحروف والكلمات","whoami":"🕵️ من أنا؟"}
-MENU="🎮 🏆 مركز الألعاب والتحديات\n━━━━━━━━━━━━━━━━━━\nمسابقات مفتوحة لكل أعضاء القروب؛ أول إجابة تنهي السؤال.\n✅ الفوز +3 | ❌ الخسارة +1 | 🤝 التعادل +2 (إن وُجد). المليون لها نظام مستقل.\nالعب واجمع النقاط وارتقِ بالألقاب. اختر قسمًا:"
+MENU="🎮 🏆 مركز الألعاب والتحديات\n━━━━━━━━━━━━━━━━━━\nمسابقات مفتوحة لكل أعضاء القروب؛ أول إجابة تنهي السؤال.\n✅ الفوز +3 | ❌ الخسارة +1 | 🤝 التعادل +2 (إن وُجد). بعض الألعاب لها نظام نقاط مستقل.\nالعب واجمع النقاط وارتقِ بالألقاب. اختر قسمًا:"
 def btn(t,d):return InlineKeyboardButton(t,callback_data=d)
 def kb(rows):return InlineKeyboardMarkup(rows)
 def token():return uuid.uuid4().hex[:16]
@@ -39,7 +39,7 @@ def install(a,g):
         PRIMARY KEY(chat_id,kind))""");g["db"].commit()
 def menu(bot=None,cid=None):
     entry = [[InlineKeyboardButton("🕹️ الألعاب التفاعلية",url=A.lounge.menu_url(bot,cid,CORE["TOKEN"]))]] if bot and cid and A.enabled(cid) else []
-    return kb(entry+[[btn("💰 مسابقة المليون","ax:arena:million"),btn("❌ إكس أو","ax:arena:xo")],[btn("🏆 مليونيرات القروب","ax:milboard:all")]]+[[btn(t,f"ax:gcat:{k}")] for k,(t,_) in CATEGORIES.items()]+[
+    return kb(entry+[[btn("🏆 مليونيرات القروب","ax:milboard:all")]]+[[btn(t,f"ax:gcat:{k}")] for k,(t,_) in CATEGORIES.items()]+[
         [btn("🏆 نخبة أبطال الألعاب","ax:t:elite")],
         [btn("🏅 تدرج الألقاب","ax:t:ladder"),btn("⭐ نقاطي ولقبي","ax:t:mine")],
         [btn("📅 المتصدرون أسبوعيًا","gm:top:week"),btn("🗓️ شهريًا","gm:top:month")],

@@ -140,4 +140,10 @@ class LoungeTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(group,"A",NS(lounge=lounge,enabled=lambda _:True)), patch.object(group,"CORE",{"TOKEN":token}):
             rows=group.menu(self.bot,self.cid).inline_keyboard
         self.assertEqual(rows[0][0].url,f"https://t.me/test_bot?start=lounge_{self.group}")
-        self.assertEqual({item.callback_data for item in rows[1]}, {"ax:arena:xo","ax:arena:million"})
+        callbacks = {item.callback_data for row in rows for item in row}
+        self.assertFalse(callbacks & {"ax:arena:xo","ax:arena:million"})
+        self.assertIn("ax:milboard:all", callbacks)
+        self.assertEqual(sum(b.text == "🕹️ الألعاب التفاعلية" for row in rows for b in row), 1)
+        html = (student_web.BASE / "arcade_lobby.html").read_text()
+        self.assertIn('data-game="xo"', html)
+        self.assertIn('data-game="million"', html)
