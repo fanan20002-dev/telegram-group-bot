@@ -119,7 +119,7 @@ class BankTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(again["points"],0)
         self.assertEqual(again["winner"],answered["winner"])
         self.assertIn(answered["winner"].split()[0],(await self.play(1,"bank_announcement",stamp=stamp))["speech"])
-        for turn in range(2,11):
+        for turn in range(2,bank.ROUNDS+1):
             await self.next_phase()
             self.assertEqual(self.s["round"],turn)
             await self.next_phase()
@@ -131,9 +131,84 @@ class BankTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["phase"],"finished")
         self.assertEqual(result["winner"],answered["winner"])
         self.assertTrue((await self.play(1,"bank_photo",stamp=result["stamp"]))["photo"].startswith("data:image/jpeg;base64,"))
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM tg_quiz_bank_used").fetchone()[0],10)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM tg_quiz_bank_used").fetchone()[0],bank.ROUNDS)
         self.assertNotEqual(room,await self.begin())
-        self.assertEqual(len(self.s["used"]),10)
+        self.assertEqual(len(self.s["used"]),bank.ROUNDS)
+
+    async def test_thirtieth_question_starts_two_person_private_tiebreak(self):
+        await self.begin()
+        for uid in (2,3,4):await self.play(uid,"join")
+        await self.play(1,"bank_start")
+        self.assertEqual((await self.play(3))["total"],30)
+        self.s["round"]=29
+        self.s["players"][1].update(name="خالد",correct=8,speed=15)
+        self.s["players"][2].update(name="سارة",correct=8,speed=17)
+        self.s["players"][3].update(name="نور",correct=8,speed=22)
+        self.s["players"][4].update(name="نواف",correct=5,speed=7)
+        self.s["phase"]="result"
+        await self.next_phase()
+        self.assertEqual(self.s["round"],30)
+        self.assertEqual(self.s["phase"],"reading")
+        await self.next_phase()
+        idx=self.s["correct"]
+        # All four can try question 30 but nobody scores.
+        for uid in (1,2,3,4):
+            await self.play(uid,"bank_answer",stamp=self.s["stamp"],choice=(idx+1)%4)
+        self.assertEqual(self.s["phase"],"result")
+        with patch.object(bank,"custom_prompt",return_value=("recorded-names",3.0)) as narration:
+            await self.next_phase()
+            line=narration.call_args.args[0]
+            self.assertIn("خالد",line);self.assertIn("سارة",line);self.assertNotIn("نور",line)
+        announced=await self.play(3)
+        self.assertEqual(announced["phase"],"tie_intro")
+        self.assertEqual(announced["finalists"],["خالد","سارة"])
+        self.assertEqual(announced["options"],[])
+        self.assertEqual((await self.play(3,"bank_prompt",stamp=announced["stamp"]))["audio"],"recorded-names")
+        await self.next_phase()
+        stamp=self.s["stamp"]
+        self.assertEqual((await self.play(2,"bank_prompt",stamp=stamp))["audio"],"test-recorded-clip")
+        self.assertEqual(await self.play(3,"bank_prompt",stamp=stamp),{"audio":None})
+        self.assertIsNone((await self.play(4))["prompt"])
+        await self.next_phase()
+        shown=await self.play(1);hidden=await self.play(3)
+        self.assertEqual(shown["round"],30)
+        self.assertEqual(shown["tieRound"],1)
+        self.assertGreater(shown["left"],29.7)
+        self.assertTrue(shown["canAnswer"])
+        self.assertFalse(hidden["canAnswer"])
+        self.assertEqual(hidden["options"],[])
+        idx=self.s["correct"]
+        skipped=await self.play(3,"bank_answer",stamp=stamp,choice=idx)
+        self.assertEqual(skipped["phase"],"open")
+        self.assertNotIn(3,self.s["attempted"])
+        await self.play(1,"bank_answer",stamp=stamp,choice=(idx+1)%4)
+        won=await self.play(2,"bank_answer",stamp=stamp,choice=idx)
+        self.assertEqual(won["winner"],"سارة")
+        public_result=await self.play(3)
+        self.assertEqual(public_result["winner"],"سارة")
+        self.assertIsNone(public_result["correct"])
+        self.assertIsNone(public_result["prompt"])
+        await self.next_phase()
+        self.assertEqual((await self.play(3))["phase"],"finished")
+        self.assertEqual((await self.play(3))["winner"],"سارة")
+
+    async def test_no_tiebreak_correct_retries_then_records_draw(self):
+        await self.begin()
+        await self.play(2,"join")
+        await self.play(1,"bank_start")
+        self.s.update(round=bank.ROUNDS,phase="result")
+        with patch.object(bank,"custom_prompt",return_value=("names",1.0)):
+            await self.next_phase()
+        for attempt in range(1,bank.MAX_TIE_QUESTIONS+1):
+            await self.next_phase()
+            self.assertEqual(self.s["tie_round"],attempt)
+            await self.next_phase()
+            await self.next_phase()
+        await self.next_phase()
+        result=await self.play(1)
+        self.assertEqual(result["phase"],"finished")
+        self.assertIsNone(result["winner"])
+        self.assertIn("التعادل",result["notice"])
 
     async def test_owner_controls_and_no_outside_creation(self):
         await self.begin()

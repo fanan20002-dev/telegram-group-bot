@@ -7,6 +7,7 @@ from functools import lru_cache
 import random
 import secrets
 import time
+import unicodedata
 
 import arena_finish
 import arena_quiz_voice
@@ -16,7 +17,8 @@ from question_bank_data import QUESTIONS
 ACTIVE = {}
 QUESTION_SECONDS = 30
 READ_LEAD = 4.0
-ROUNDS = 10
+ROUNDS = 30
+MAX_TIE_QUESTIONS = 3
 LABEL = "بنك الأسئلة"
 
 
@@ -94,14 +96,13 @@ async def on_timer(s,version):
         return close(s,"أُوقفت الألعاب في القروب.")
     phase=s["phase"]
     if phase=="lobby": close(s,"انتهى وقت انتظار اللاعبين.")
+    elif phase=="tie_intro": await question(s)
     elif phase=="reading":
         s["phase"]="open"
         s["opened_at"]=time.monotonic()
         arm(s, QUESTION_SECONDS)
     elif phase=="open": grade(s,None)
-    elif phase=="result":
-        if s["round"] == ROUNDS: finish(s)
-        else: await question(s)
+    elif phase=="result": await after_result(s)
 
 
 def drop(cid):
@@ -132,7 +133,11 @@ def leave(s,uid):
         s["players"].pop(uid)
     elif not any(v not in s["departed"] for v in s["players"]):
         close(s,"غادر جميع المتسابقين.")
-    elif s["phase"]=="open" and all(v in s["attempted"] or v in s["departed"] for v in s["players"]):
+    elif s.get("finalists") and uid in s["finalists"] and s.get("win") is None:
+        eligible=eligible_players(s)
+        if eligible:finish(s,winner=eligible[0])
+        else:finish(s,tie_draw=True)
+    elif s["phase"]=="open" and all(v in s["attempted"] for v in eligible_players(s)):
         grade(s,None)
 
 
@@ -145,7 +150,7 @@ def draw(s):
         live.A.db().commit()
         s["used"].clear()
         choices=[q for q in QUESTIONS if q.key not in s["seen"]]
-    level=min(4,s["round"]//2)
+    level=4 if s.get("finalists") else min(4,s["round"]//6)
     different=[q for q in choices if q.topic not in s["topics"]]
     preferred=different or choices
     close=[q for q in preferred if abs(q.level-level)<=1]
@@ -174,7 +179,8 @@ async def question(s):
         live.A.db().execute("INSERT OR IGNORE INTO tg_quiz_bank_used VALUES(?,?)",(s["cid"],q.key))
         live.A.db().commit()
         s["used"].add(q.key)
-        s["round"]+=1
+        if s.get("finalists"):s["tie_round"]+=1
+        else:s["round"]+=1
         opts=[q.answer,*q.wrong]
         random.shuffle(opts)
         s["topics"]=(s["topics"]+[q.topic])[-5:]
@@ -187,6 +193,45 @@ async def question(s):
 
 def ranked(s):
     return sorted(s["players"], key=lambda u:(-s["players"][u]["correct"],s["players"][u]["speed"]))
+
+
+def eligible_players(s):
+    return [u for u in (s.get("finalists") or s["players"]) if u not in s["departed"]]
+
+
+def spoken_name(name, fallback):
+    text=unicodedata.normalize("NFKC",name[:80])
+    text=" ".join("".join(c if c.isalpha() or c.isspace() else " " for c in text).split())[:24].strip()
+    return text or fallback
+
+
+async def after_result(s):
+    if s.get("finalists"):
+        if s.get("win") is not None:
+            return finish(s,winner=s["win"])
+        if s["tie_round"]>=MAX_TIE_QUESTIONS:
+            return finish(s,tie_draw=True)
+        return await question(s)
+    if s["round"]<ROUNDS:return await question(s)
+    top=[u for u in ranked(s) if u not in s["departed"]]
+    if len(top)<2 or s["players"][top[0]]["correct"]!=s["players"][top[1]]["correct"]:
+        return finish(s)
+    # If several players share first place, only the two quickest qualify.
+    first,second=top[:2]
+    s.update(finalists=(first,second),tie_round=0,phase="tie_preparing",stamp=secrets.token_urlsafe(12),
+             deadline=0,win=None,clip=None,prompt=None,flag="",choices=[],correct=None,attempted=set(),applause_at=None)
+    stamp=s["stamp"]
+    a=spoken_name(s["players"][first]["name"],"المتسابق الأول")
+    b=spoken_name(s["players"][second]["name"],"المتسابق الثاني")
+    phrase=f"انتهت الأسئلة الثلاثون بالتعادل بين {a}، و {b}. عندنا سؤال فاصل للمتسابقين فقط."
+    def announcement():
+        return custom_prompt(phrase) or arena_finish.quiz_prompt(phrase)
+    try:clip=await asyncio.wait_for(asyncio.to_thread(announcement),6)
+    except (TimeoutError, ValueError, wave.Error, EOFError):clip=None
+    if not alive(s) or s["stamp"]!=stamp:return
+    s.update(phase="tie_intro",clip=clip[0] if clip else None,read_at=time.monotonic()+READ_LEAD,
+             read_seconds=clip[1] if clip else 2.5)
+    arm(s,READ_LEAD+s["read_seconds"]+.2)
 
 
 def speak(s, phrase):
@@ -233,9 +278,11 @@ def photo_data(data):
     return "data:image/jpeg;base64,"+base64.b64encode(out.getvalue()).decode("ascii")
 
 
-def finish(s):
-    top=ranked(s)
-    winner=top[0] if top and s["players"][top[0]]["correct"]>0 else None
+def finish(s,winner=None,tie_draw=False):
+    if not alive(s):return
+    top=[u for u in ranked(s) if u not in s["departed"]]
+    if winner is None and not tie_draw and top and s["players"][top[0]]["correct"]>0:winner=top[0]
+    if tie_draw:s["notice"]="انتهت المسابقة بالتعادل؛ لم تُسجّل إجابة صحيحة في الأسئلة الفاصلة."
     s.update(phase="finished",win=winner,stamp=secrets.token_urlsafe(12),speech=None,sound_job=None,
              applause_at=time.monotonic()+2 if winner is not None else None)
     if winner is not None:
@@ -251,15 +298,19 @@ def view(s,uid,client_roster=None):
     winner=s["players"].get(s.get("win"))
     ranked_ids=ranked(s) if s["phase"]!="reading" and s["phase"]!="open" else []
     result=s["phase"]=="result"
+    finalists=s.get("finalists",())
+    show_question=not finalists or uid in finalists
     chat=[dict(name=s["players"].get(sender,{}).get("name","لاعب"),mine=sender==uid,text=text) for sender,text in list(s["messages"])[-14:]] if p else []
     people=[dict(name=p["name"],score=p["correct"],host=u==s["host"],left=u in s["departed"]) for u,p in s["players"].items()] if client_roster!=s["roster_version"] else None
     return dict(phase=s["phase"], stamp=s.get("stamp",s["id"]), match=s["id"],
-        round=s["round"], total=ROUNDS, left=max(0,s["deadline"]-time.monotonic()),
+        round=s["round"], total=ROUNDS, tieRound=s.get("tie_round",0),
+        finalists=[s["players"][u]["name"] for u in finalists], canAnswer=uid in eligible_players(s), left=max(0,s["deadline"]-time.monotonic()),
         count=sum(u not in s["departed"] for u in s["players"]),
         host=uid==s["host"], rosterVersion=s["roster_version"], people=people, chatOpen=s["chat_open"], joined=p is not None, stoppedByHost=s.get("host_stopped",False), points=p["correct"] if p else 0,
         attempted=uid in s.get("attempted",()), notice=s.get("notice"),
-        prompt=s.get("prompt"), flag=s.get("flag",""), options=s.get("choices",[]) if s["phase"] in ("open","result") else [], chat=chat,
-        correct=s.get("correct") if result else None, applauseIn=(s["applause_at"]-time.monotonic()) if s.get("applause_at") else None, winner=winner["name"] if winner else None,
+        prompt=s.get("prompt") if show_question else None, flag=s.get("flag","") if show_question else "",
+        options=s.get("choices",[]) if show_question and s["phase"] in ("open","result") else [], chat=chat,
+        correct=s.get("correct") if show_question and result else None, applauseIn=(s["applause_at"]-time.monotonic()) if s.get("applause_at") else None, winner=winner["name"] if winner else None,
         winnerScore=winner["correct"] if winner else None,
         leaders=[dict(name=s["players"][u]["name"],points=s["players"][u]["correct"]) for u in ranked_ids[:8] if s["players"][u]["correct"]],
         share=f"https://t.me/{s['bot'].username}?start=arena_{s['id']}" if s["phase"]=="lobby" and p else None)
@@ -286,16 +337,18 @@ async def play(A,s,user,action,body,denied):
         if not s["chat_open"]:raise denied("قفل مدير اللعبة الدردشة الكتابية.")
         import arcade_live as live
         live.store_chat(s,uid,body.get("text"))
-    elif action=="bank_answer" and p and phase=="open" and stamp==s.get("stamp"):
+    elif action=="bank_answer" and p and phase=="open" and uid in eligible_players(s) and stamp==s.get("stamp"):
         choice=body.get("choice")
         if time.monotonic() >= s["deadline"]:
             grade(s,None)
         elif uid not in s["attempted"] and type(choice) is int and 0<=choice<4:
             s["attempted"].add(uid)
             if choice==s["correct"]:grade(s,uid)
-            elif all(v in s["attempted"] or v in s["departed"] for v in s["players"]):
+            elif all(v in s["attempted"] for v in eligible_players(s)):
                 grade(s,None)
-    elif action=="bank_prompt" and p and phase=="reading" and stamp==s.get("stamp"):
+    elif action=="bank_prompt" and p and stamp==s.get("stamp"):
+        if not (phase=="tie_intro" or phase=="reading" and uid in eligible_players(s)):
+            return {"audio":None}
         return dict(audio=s["clip"], startsIn=s["read_at"]-time.monotonic(), duration=s["read_seconds"])
     elif action=="bank_announcement" and p and phase in ("result","finished") and stamp==s.get("stamp"):
         job=s.get("sound_job")

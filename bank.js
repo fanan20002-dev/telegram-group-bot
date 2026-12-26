@@ -121,7 +121,7 @@ async function soundPhase(){
  lastSoundKey=key;stopSounds();
  const fits=()=>running&&sound&&key===phaseKey()&&key===lastSoundKey;
  try{
-  if(s.phase==='reading'&&s.joined){
+  if(s.joined&&(s.phase==='tie_intro'||s.phase==='reading'&&s.canAnswer!==false)){
    const start=performance.now(), r=await api('bank_prompt');
    const data=await r.json(), received=performance.now();
    if(!r.ok||!fits()||!data.audio)return;
@@ -129,7 +129,7 @@ async function soundPhase(){
    if(!fits())return;
    const ahead=data.startsIn-(performance.now()-received)/1000-Math.min(.65,(received-start)/2000);
    voice=play(clip,.92,Math.max(0,ahead),Math.max(0,-ahead));
-  }else if(s.phase==='open'&&s.joined){
+  }else if(s.phase==='open'&&s.joined&&s.canAnswer!==false){
    const clip=await track('music');
    if(fits())music=play(clip,.42,0,0,true);
   }else if(s.joined&&s.winner&&['result','finished'].includes(s.phase)){
@@ -163,9 +163,12 @@ function render(){
  const s=state;
  const end=['finished','cancelled'].includes(s.phase);
  const waiting=s.phase==='lobby';
- const inGame=['loading','reading','open','result'].includes(s.phase);
+ const inGame=['loading','tie_preparing','tie_intro','reading','open','result'].includes(s.phase);
+ const isTie=!!s.finalists?.length;
+ const audience=isTie&&!s.canAnswer;
  $('meta').hidden=false;
- $('round').textContent='السؤال '+fmt.format(s.round)+' / '+fmt.format(s.total);
+ $('round').textContent=isTie?'السؤال الفاصل':'السؤال '+fmt.format(s.round)+' / '+fmt.format(s.total);
+ $('leftQuestions').hidden=isTie;
  $('leftQuestions').textContent='المتبقي: '+fmt.format(Math.max(0,s.total-s.round));
  $('count').textContent='👥 '+fmt.format(s.count)+' متسابق';
  $('points').textContent='رصيدك: '+fmt.format(s.points)+' إجابة صحيحة';
@@ -179,25 +182,27 @@ function render(){
  if(code)$('link').value=code;
  $('stop').hidden=end||!s.host;
  $('game').hidden=!inGame;
- $('phase').textContent={loading:'لحظة… نجهّز السؤال',reading:'المذيعة تقرأ السؤال',open:s.attempted?'سُجّلت إجابتك':'أسرع إجابة صحيحة تفوز',result:'نتيجة السؤال'}[s.phase]||'';
+ $('phase').textContent={loading:'لحظة… نجهّز السؤال',tie_preparing:'النتيجة تعادل',tie_intro:'المذيعة تعلن اسمي المتعادلين',reading:'المذيعة تقرأ السؤال',open:s.attempted?'سُجّلت إجابتك':'أسرع إجابة صحيحة تفوز',result:'نتيجة السؤال'}[s.phase]||'';
+ $('tieNames').hidden=!isTie;
+ $('tieNames').textContent=isTie?s.finalists.join(' × '):'';
  $('clock').hidden=!['reading','open'].includes(s.phase);
  if(s.phase==='reading'){$('clock').textContent='٣٠ ث';$('clock').classList.remove('urgent');}
- $('question').textContent=s.prompt||'';
+ $('question').textContent=s.prompt||(audience&&['reading','open'].includes(s.phase)?'السؤال والخيارات للمتسابقين المتعادلين فقط.':'');
  $('flag').hidden=!s.flag;$('flag').textContent=s.flag||'';
  const bkey=s.stamp+'|'+JSON.stringify(s.options);
  if(bkey!==buttonsKey){
   buttonsKey=bkey;
   $('answers').replaceChildren(...s.options.map((answer,index)=>{
    const b=document.createElement('button'); b.className='answer'; b.textContent=['أ','ب','ج','د'][index]+' · '+answer;
-   b.onclick=()=>{if(state?.phase==='open'&&!state.attempted&&deadline>performance.now()){unlock();request('bank_answer',{choice:index});}};
+   b.onclick=()=>{if(state?.phase==='open'&&state.canAnswer!==false&&!state.attempted&&deadline>performance.now()){unlock();request('bank_answer',{choice:index});}};
    return b;
   }));
  }
  Array.from($('answers').children).forEach((b,i)=>{
-  b.disabled=s.phase!=='open'||s.attempted;
+  b.disabled=s.phase!=='open'||s.canAnswer===false||s.attempted;
   b.classList.toggle('correct',s.phase==='result'&&i===s.correct);
  });
- $('result').textContent=s.phase==='result'?(s.winner?'👏 '+s.winner+' · أول إجابة صحيحة':'لم تُسجّل إجابة صحيحة.'):'';
+ $('result').textContent=s.phase==='result'?(s.winner?'👏 '+s.winner+' · أول إجابة صحيحة':isTie?'لا إجابة صحيحة في هذا السؤال الفاصل.':'لم تُسجّل إجابة صحيحة.'):'';
  $('winner').hidden=s.phase!=='finished'||!s.winner;
  $('winnerName').textContent=s.winner||'';
  $('winnerScore').textContent=s.winner?fmt.format(s.winnerScore)+' إجابة صحيحة':'';
