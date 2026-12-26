@@ -20,6 +20,7 @@ READ_LEAD = 4.0
 ROUNDS = 30
 MAX_TIE_QUESTIONS = 3
 LABEL = "بنك الأسئلة"
+CHAT_PHASES = frozenset(("loading", "reading", "open", "result", "tie_preparing", "tie_intro"))
 
 
 def install(db):
@@ -300,13 +301,14 @@ def view(s,uid,client_roster=None):
     result=s["phase"]=="result"
     finalists=s.get("finalists",())
     show_question=not finalists or uid in finalists
-    chat=[dict(name=s["players"].get(sender,{}).get("name","لاعب"),mine=sender==uid,text=text) for sender,text in list(s["messages"])[-14:]] if p else []
+    chat_live=s["phase"] in CHAT_PHASES and p is not None
+    chat=[dict(name=s["players"].get(sender,{}).get("name","لاعب"),mine=sender==uid,text=text) for sender,text in list(s["messages"])[-14:]] if chat_live else []
     people=[dict(name=p["name"],score=p["correct"],host=u==s["host"],left=u in s["departed"]) for u,p in s["players"].items()] if client_roster!=s["roster_version"] else None
     return dict(phase=s["phase"], stamp=s.get("stamp",s["id"]), match=s["id"],
         round=s["round"], total=ROUNDS, tieRound=s.get("tie_round",0),
         finalists=[s["players"][u]["name"] for u in finalists], canAnswer=uid in eligible_players(s), left=max(0,s["deadline"]-time.monotonic()),
         count=sum(u not in s["departed"] for u in s["players"]),
-        host=uid==s["host"], rosterVersion=s["roster_version"], people=people, chatOpen=s["chat_open"], joined=p is not None, stoppedByHost=s.get("host_stopped",False), points=p["correct"] if p else 0,
+        host=uid==s["host"], rosterVersion=s["roster_version"], people=people, chatLive=chat_live, chatOpen=chat_live and s["chat_open"], joined=p is not None, stoppedByHost=s.get("host_stopped",False), points=p["correct"] if p else 0,
         attempted=uid in s.get("attempted",()), notice=s.get("notice"),
         prompt=s.get("prompt") if show_question else None, flag=s.get("flag","") if show_question else "",
         options=s.get("choices",[]) if show_question and s["phase"] in ("open","result") else [], chat=chat,
@@ -331,9 +333,14 @@ async def play(A,s,user,action,body,denied):
     elif action=="bank_stop" and uid==s["host"] and phase not in ("finished","cancelled"):
         s["host_stopped"]=True
         close(s,"أغلق مدير اللعبة المسابقة للجميع.")
-    elif action=="bank_chat_toggle" and uid==s["host"] and phase not in ("cancelled","finished"):
-        s["chat_open"]=not s["chat_open"]
-    elif action=="bank_chat" and p and phase not in ("cancelled","finished"):
+    elif action=="bank_chat_toggle":
+        if uid!=s["host"] or phase not in CHAT_PHASES:
+            raise denied("التحكم بالدردشة لمدير الجلسة أثناء المسابقة فقط.")
+        if type(body.get("open")) is not bool:
+            raise denied("اختر فتح الدردشة أو قفلها.")
+        s["chat_open"]=body["open"]
+    elif action=="bank_chat":
+        if not p or phase not in CHAT_PHASES:raise denied("الدردشة متاحة داخل المسابقة بعد بدايتها فقط.")
         if not s["chat_open"]:raise denied("قفل مدير اللعبة الدردشة الكتابية.")
         import arcade_live as live
         live.store_chat(s,uid,body.get("text"))

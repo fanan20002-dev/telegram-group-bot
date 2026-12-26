@@ -223,11 +223,14 @@ function render(){
    const row=document.createElement('li');row.textContent=p.name+' · '+fmt.format(p.points);return row;
   }));
  }
- $('chat').hidden=!s.joined||s.phase==='cancelled';
- $('chatForm').hidden=end||!s.chatOpen;
- $('chatLock').hidden=end||s.chatOpen;
- $('chatToggle').hidden=end||!s.host;
- $('chatToggle').textContent=s.chatOpen?'قفل الدردشة':'فتح الدردشة';
+ $('chat').hidden=!s.chatLive;
+ $('chatForm').hidden=!s.chatLive||!s.chatOpen;
+ $('chatLock').hidden=!s.chatLive||s.chatOpen;
+ $('chatToggle').hidden=!s.chatLive||!s.host;
+ const toggleLabel=s.chatOpen?'قفل الدردشة':'فتح الدردشة';
+ $('chatToggle').textContent=s.chatOpen?'🔒':'🔓';
+ $('chatToggle').title=toggleLabel;
+ $('chatToggle').setAttribute('aria-label',toggleLabel);
  $('players').hidden=false;
  if(s.people){
   rosterVersion=s.rosterVersion;
@@ -272,7 +275,7 @@ $('copy').onclick=async()=>{
  try{await navigator.clipboard.writeText(state.share);$('notice').textContent='نُسخ رابط المسابقة.';}
  catch{$('link').hidden=false;$('link').select();}
 };
-$('chatToggle').onclick=()=>request('bank_chat_toggle');
+$('chatToggle').onclick=()=>{if(state?.chatLive&&state.host)request('bank_chat_toggle',{open:!state.chatOpen});};
 $('chatForm').onsubmit=e=>{
  e.preventDefault();
  const t=$('message').value.trim();
