@@ -140,7 +140,7 @@ def view(g, now, record):
 async def dispatch(A, bot, uid, body, token, denied):
     cid = group_id(body.get("group"), token)
     action = body.get("action")
-    if cid is None or not A.enabled(cid) or action not in ("state", "memory_start", "memory_flip", "xo", "million"):
+    if cid is None or not A.enabled(cid) or action not in ("state", "memory_start", "memory_flip", "xo", "million", "color_control"):
         raise denied("صالة الألعاب غير متاحة. افتحها من قروب مفعّل.")
     # Check real group membership on every operation; never authorize on a URL alone.
     try:
@@ -152,6 +152,9 @@ async def dispatch(A, bot, uid, body, token, denied):
         raise denied("تعذّر تأكيد عضويتك في القروب.")
     if not allowed or user.is_bot or user.id != uid or not A.enabled(cid) or A.live.muted(cid, uid):
         raise denied("الألعاب متوقفة أو غير متاحة لك في هذا القروب.")
+    if action == "color_control":
+        arena = await A.live.color.create(A,bot,cid,user,body.get("size"),denied)
+        return {"arena":arena,"game":"colors","practice":body.get("size")==1}
     if action in ("xo", "million"):
         # Reuse existing session checks, consent, invitations and scoring.
         async def feedback(text, **kwargs):

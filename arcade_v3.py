@@ -97,6 +97,7 @@ def set_state(cid,uid,enabled=None,blocked=None):
             cancel_timer(cid)
             live.close(match,"أوقفت الإدارة الألعاب.")
         lounge.drop(cid)
+        live.color.drop(__import__(__name__),cid)
         extra.disabled(cid)
         group.drop(cid)
         million.drop(cid)
@@ -644,6 +645,8 @@ async def callback(update,context):
     if parts[1] in ("s","p"):return await update.callback_query.answer("تم تحديث الألعاب إلى مسابقات جماعية. افتح /games.",show_alert=True)
     if parts[1]=="g":return await group.callback(update,context,parts)
     if parts[1]=="gcat":return await group.category(update,context,parts)
+    if parts[1]=="colorjoin" and len(parts)==3:
+        return await live.color.enter_from_group(__import__(__name__),update,context,parts[2])
     if parts[1]=="mod":return await moderation.callback(update,context,parts)
     if parts[1]=="arena" and len(parts)==3 and parts[2] in ("xo","million"):
         return await start_round(update,context,parts[2])

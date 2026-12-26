@@ -34,6 +34,10 @@ TEXT_FIELDS=("name","major","level")
 SUB_FIELDS=("name","lecture","discussion")
 MASKS={"follow":28,"live":3,"homework":3}
 ASSETS={
+ "/colors/":("color_control.html","text/html; charset=utf-8"),
+ "/colors/style.css":("color_control.css","text/css; charset=utf-8"),
+ "/colors/main.js":("color_control.js","application/javascript; charset=utf-8"),
+ "/colors/voice.js":("color_voice.js","application/javascript; charset=utf-8"),
  "/lounge/":("arcade_lobby.html","text/html; charset=utf-8"),
  "/lounge/style.css":("arcade_lobby.css","text/css; charset=utf-8"),
  "/lounge/main.js":("arcade_lobby.js","application/javascript; charset=utf-8"),
@@ -250,7 +254,7 @@ def send(handler,status,content,ctype,extra=None):
     handler.send_header("X-Content-Type-Options","nosniff");handler.send_header("Referrer-Policy","no-referrer")
     if ctype.startswith("text/html"):
         ws = ""
-        if getattr(handler,"path","").startswith("/arena/"):
+        if getattr(handler,"path","").startswith(("/arena/","/colors/")):
             ws = " " + arena_voice.ORIGIN.replace("https://","wss://",1)
             handler.send_header("Permissions-Policy","microphone=(self), camera=()")
         handler.send_header("Content-Security-Policy",f"default-src 'none'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'{ws}; base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org; object-src 'none'")

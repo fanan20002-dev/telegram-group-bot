@@ -116,8 +116,8 @@ async function request(action='state', data={}) {
     }
     denied = false; $('retry').hidden = true;
     if (value.arena) {
-      notice('أُرسلت الدعوة في القروب.');
-      location.assign('/arena/?room='+encodeURIComponent(value.arena));
+      notice(value.practice?'بدأت الجولة الفردية.':'أُرسلت الدعوة في القروب.');
+      location.assign((value.game==='colors'?'/colors/':'/arena/')+'?room='+encodeURIComponent(value.arena));
       return;
     }
     if (action === 'memory_start') screen = 'memory';
@@ -143,7 +143,7 @@ async function request(action='state', data={}) {
 document.querySelectorAll('[data-game]').forEach(b => b.onclick = () => {
   if (busy||denied) return;
   Promise.resolve(unlock()).then(()=>effect('enter'));
-  request(b.dataset.game);
+  request(b.dataset.game,b.dataset.size?{size:Number(b.dataset.size)}:{});
 });
 document.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => {
   document.querySelectorAll('[data-filter]').forEach(f => f.setAttribute('aria-pressed', String(f === b)));

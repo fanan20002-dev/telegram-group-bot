@@ -5,6 +5,7 @@ import logging
 import time
 import arena_voice
 import arena_finish as ending
+import arena_colors as color
 from collections import deque
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
@@ -35,8 +36,14 @@ class Expired(Denied):
 def invitation(s, kind):
     s.update(kind=kind, members={}, ready={}, messages=deque(maxlen=60), sent={})
     ROOMS[s["id"]] = s
+    return invitation_markup(s,kind)
+
+
+def invitation_markup(s, kind):
+    if kind == "color_control":
+        return InlineKeyboardMarkup([[InlineKeyboardButton("انضم إلى سيطرة الألوان",callback_data=f"ax:colorjoin:{s['id']}")]])
     url = f"https://t.me/{s['bot'].username}?start=arena_{s['id']}"
-    text = "الانتقال إلى إكس أو" if kind == "xo" else "دخول مسابقة المليون"
+    text = {"xo":"الانتقال إلى إكس أو","color_control":"انضم إلى سيطرة الألوان"}.get(kind,"دخول مسابقة المليون")
     return InlineKeyboardMarkup([[InlineKeyboardButton(text, url=url)]])
 
 
@@ -62,6 +69,8 @@ def close(s, reason):
 
 
 def allowed_seat(s, uid):
+    if s["kind"] == "color_control":
+        return color.allowed(s,uid)
     if s["kind"] != "xo":
         return True
     return uid == s["a"] or uid == s.get("b") or (not s.get("b") and "ended" not in s)
@@ -71,12 +80,14 @@ async def launch(up, ctx, key):
     s = ROOMS.get(key)
     uid = up.effective_user.id
     if (not s or ("ended" in s and s.get("rematch_until", 0) <= time.monotonic())
-            or not allowed_seat(s, uid) or not await A.valid(ctx.bot, s["chat"], up.effective_user)):
+            or not allowed_seat(s, uid) or (s["kind"]=="color_control" and not color.opened(s,uid))
+            or not await A.valid(ctx.bot, s["chat"], up.effective_user)):
         return await up.effective_message.reply_text("الغرفة غير متاحة لك أو انتهت. افتح مركز الألعاب في القروب.")
-    s["members"][uid] = (time.monotonic() + 20, up.effective_user)
+    s["members"][uid] = (time.monotonic() + (6 if s["kind"]=="color_control" else 20), up.effective_user)
     base = arena_voice.ORIGIN
-    title = "إكس أو" if s["kind"] == "xo" else "مسابقة المليون"
-    button = InlineKeyboardButton("فتح " + title, web_app=WebAppInfo(url=f"{base}/arena/?room={key}"))
+    title = {"xo":"إكس أو","color_control":"سيطرة الألوان"}.get(s["kind"],"مسابقة المليون")
+    prefix = "colors" if s["kind"]=="color_control" else "arena"
+    button = InlineKeyboardButton("فتح " + title, web_app=WebAppInfo(url=f"{base}/{prefix}/?room={key}"))
     await up.effective_message.reply_text("🎮 " + title + " · افتح الصفحة للمشاركة في الجولة.",
                                           reply_markup=InlineKeyboardMarkup([[button]]))
 
@@ -90,21 +101,21 @@ def muted(cid, uid):
                           (cid, uid, int(time.time()))).fetchone())
 
 
-async def member(s, uid):
+async def member(s, uid, *, fresh=False):
     if not allowed_seat(s, uid):
         raise Denied("هذه المواجهة خاصة باللاعبين فقط.")
     cached = s["members"].get(uid)
-    if cached and time.monotonic() < cached[0]:
+    if not fresh and cached and time.monotonic() < cached[0]:
         return cached[1]
     cm = await asyncio.wait_for(s["bot"].get_chat_member(chat_id=s["cid"], user_id=uid), 4)
     if cm.user.id != uid or cm.user.is_bot or not (
         cm.status in ("creator", "administrator", "member") or
         (cm.status == "restricted" and cm.is_member and cm.can_send_messages)
     ):
-        if uid in (s.get("a"), s.get("b")):
+        if uid in (s.get("a"), s.get("b")) or uid in s.get("players",{}):
             arena_voice.end(s)
         raise Denied("اللعب للأعضاء المسموح لهم بالمشاركة في القروب.")
-    s["members"][uid] = (time.monotonic() + 30, cm.user)
+    s["members"][uid] = (time.monotonic() + (6 if s["kind"]=="color_control" else 30), cm.user)
     return cm.user
 
 
@@ -282,14 +293,22 @@ async def dispatch(uid, body):
     if not A.enabled(s["cid"]):
         arena_voice.end(s)
         raise Denied("الألعاب متوقفة حاليًا في هذا القروب.")
-    user = await member(s, uid)
+    if s["kind"]=="color_control" and not color.opened(s,uid):
+        raise Denied("ابدأ من زر الانضمام في القروب نفسه.")
+    user = await member(s, uid, fresh=s["kind"]=="color_control" and action in ("join","share","voice_invite","voice_accept"))
     # Recheck after the Telegram await; another player may have filled a seat.
     if ROOMS.get(key) is not s and key in ROOMS and "rematch_until" in s:
         return await dispatch(uid, dict(body, action="state"))
     if ROOMS.get(key) is not s or not allowed_seat(s,uid) or not A.enabled(s["cid"]) or muted(s["cid"],uid):
-        if uid in (s.get("a"), s.get("b")):
+        if uid in (s.get("a"), s.get("b")) or uid in s.get("players",{}):
             arena_voice.end(s)
         raise Denied("لا يمكنك دخول هذه الجولة.")
+    if s["kind"] == "color_control":
+        if not color.opened(s,uid):
+            raise Denied("ابدأ من زر الانضمام في القروب نفسه.")
+        if action=="share":
+            return await color.share(A,s,user,Denied)
+        return color.play(A,s,user,action,body,Denied)
     if action == "finish_audio":
         if (s["kind"] != "xo" or "ended" not in s or not s.get("consented")
                 or not s.get("announcement") or body.get("stamp") != s["id"]
