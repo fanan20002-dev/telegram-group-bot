@@ -22,7 +22,8 @@ SYSTEM_IDS = (1087968824, 136817688, 777000)
 
 def install(db):
     remember.cache_clear()
-    with db:
+    # The bot delegates sqlite methods via a thread-local proxy.
+    try:
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         db.execute("CREATE TABLE IF NOT EXISTS bot_unique_users(uid INTEGER PRIMARY KEY)")
         db.execute("CREATE TABLE IF NOT EXISTS bot_migrated_groups(old_id INTEGER PRIMARY KEY)")
@@ -41,6 +42,10 @@ def install(db):
             db.execute(f"""INSERT OR IGNORE INTO bot_unique_users(uid)
                 SELECT {key} FROM {table} WHERE typeof({key})='integer' AND {key}>0
                 AND {key} NOT IN (?,?,?)""", SYSTEM_IDS)
+        db.commit()
+    except sqlite3.Error:
+        db.rollback()
+        raise
 
 
 @lru_cache(maxsize=8192)

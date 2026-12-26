@@ -29,7 +29,10 @@ class UsageTests(unittest.TestCase):
             INSERT INTO tg_private_notes VALUES (1),(1),(0),(-5),(NULL),(1087968824);
             INSERT INTO tg_student_pages VALUES (1),(2);
         """)
-        stats.install(self.db)
+        class ConnectionProxy:
+            def __getattr__(_, name):
+                return getattr(self.db, name)
+        stats.install(ConnectionProxy())
 
     def test_restart_and_simultaneous_visits(self):
         self.assertEqual(stats.totals(self.path), {"users":2,"groups":0})
