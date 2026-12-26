@@ -19716,6 +19716,7 @@ class HealthHandler(BaseHTTPRequestHandler):
             return arcade_v3.live.handle(self,TOKEN,member_services.student_services.student_web,lounge=True)
         if path == "/api/arena":
             return arcade_v3.live.handle(self,TOKEN,member_services.student_services.student_web)
+        if academic_calendar.handle_post(self,path,TOKEN,DB_PATH):return
         if member_services.student_services.notes_web.handle_post(self,path,TOKEN,DB_PATH):return
         if member_services.student_services.student_web.handle_post(self,path,TOKEN,DB_PATH):return
         uid=self._user_id()
@@ -20534,6 +20535,10 @@ async def daily_system_audit_worker(app):
         await asyncio.sleep(24 * 60 * 60)
 
 
+async def academic_reminder_worker(app):
+    await academic_calendar.worker(app, DB_PATH)
+
+
 async def post_init(app):
     """Start background workers and publish readiness only after Telegram/SQLite checks."""
     global HEALTH_RUNTIME_READY
@@ -20561,6 +20566,7 @@ async def post_init(app):
         (publish_campaigns_worker, "publish-campaigns-worker"),
         (daily_system_audit_worker, "daily-system-audit-worker"),
         (member_services.worker, "member-services-clock-calendar-worker"),
+        (academic_reminder_worker, "academic-calendar-reminder-worker"),
         # Disabled per owner request: stop scheduled morning/evening group greetings.
     ]
     # Application is a library object: do not assign undocumented private attributes.
@@ -21195,6 +21201,8 @@ async def game_play_callback(update,context):
 import arcade_v3
 arcade_v3.install(globals())
 import member_services
+import academic_calendar
+academic_calendar.install(db)
 import usage_stats
 member_services.install(globals())
 
