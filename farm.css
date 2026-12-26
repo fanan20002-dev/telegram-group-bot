@@ -31,3 +31,7 @@ dialog{color:var(--text);background:#142f28;border:1px solid #b79c64;border-radi
  .manual .manual-download,.manual .manual-credits{display:none}
  .manual .manual-contents a{color:#1d4a38;text-decoration:none}
 }
+
+#herdSummary,#animalsHerdSummary{font-weight:650;margin:.5rem 0}
+#herdFeedback,#animalsHerdFeedback{padding:.4rem .65rem;border-inline-start:3px solid var(--gold);background:#18352e}
+#herdFeedback:empty,#animalsHerdFeedback:empty{display:none}

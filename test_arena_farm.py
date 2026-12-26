@@ -210,6 +210,21 @@ class FarmTests(unittest.TestCase):
         self.assertIn(sheep,{a["id"] for a in self.go(1)["animals"]})
         self.assertNotIn(sheep,{a["id"] for a in self.go(2)["animals"]})
 
+    def test_herd_at_night_then_close_returns_clear_idempotent_state(self):
+        self.go(1,"release",tab="browser-herd-test")
+        self.assertFalse(self.go(1)["door"])
+        self.assertTrue(all(not x["inside"] for x in self.go(1)["animals"]))
+        self.t+=e.NIGHT+60
+        sheltered=self.go(1,"herd",tab="browser-herd-test")
+        self.assertTrue(all(x["inside"] for x in sheltered["animals"]))
+        before=sheltered["work"]
+        already=self.go(1,"herd",tab="browser-herd-test")
+        self.assertEqual(already["work"],before)
+        self.assertTrue(self.go(1,"door",closed=True)["door"])
+        self.assertTrue(self.go(1,"door",closed=True)["door"])
+        with self.assertRaises(e.FarmError):self.go(1,"release")
+        self.assertTrue(self.go(1)["door"])
+
     def test_online_dusk_warning_loses_at_most_one_and_closing_protects(self):
         self.go(1,"release",tab="browser-tab-first")
         self.go(2,"release",tab="browser-tab-second")
