@@ -14,7 +14,7 @@ SESSIONS={};TIMERS={};ART={};BOARDS={};REFRESH={}
 PRIZES=wallet.PRIZES
 QUESTION_SECONDS=30
 READ_LEAD=1.5
-REVEAL_SECONDS=7
+REVEAL_SECONDS=13
 STAGES=("البداية","التحدي","الاحتراف","النخبة","المليون")
 COLORS=("#40bba5","#62a6ff","#bd94ff","#eca95a","#efc76a")
 RULES=f"""💰 مسابقة المليون
@@ -168,6 +168,7 @@ def drop(cid,status="cancelled"):
     if not s:return
     cancel_timer(s)
     s.pop("reading_audio",None);s.pop("read_start",None)
+    s.pop("stake_tracks",None);s.pop("stake_start",None)
     live.close(s,s.get("reason","أُلغيت المسابقة."))
     db().execute("UPDATE tg_million_players SET status='cancelled',provisional=0 WHERE chat_id=? AND session=? AND status='active'",(cid,s["id"]))
     db().execute("UPDATE tg_million_games SET status=?,ended_at=? WHERE chat_id=? AND session=? AND status IN ('lobby','playing')",(status,now(),cid,s["id"]));db().commit()
@@ -230,11 +231,17 @@ async def show(s):
         clip=None
     if not running(s) or stamp!=s["stamp"] or s["phase"]!="publishing":
         return
+    s["question_values"]={uid:wallet.next_gain(p) for uid,p in active_players(s).items()}
     if clip:
         s["reading_audio"], duration=clip
-        s["read_start"]=time.monotonic()+READ_LEAD
+        bank=arena_quiz_voice.stake_recordings()
+        values={amount:bank[amount] for amount in set(s["question_values"].values()) if amount in bank}
+        lead=max((v[1]+.22 for v in values.values()),default=0)
+        s["stake_tracks"]=values
+        s["stake_start"]=time.monotonic()+READ_LEAD
+        s["read_start"]=s["stake_start"]+lead
         s["phase"]="reading";s["deadline"]=s["read_start"]+duration+.25
-        arm(s,READ_LEAD+duration+.25,open_question)
+        arm(s,READ_LEAD+lead+duration+.25,open_question)
     else:
         await open_question(s)
 
@@ -413,6 +420,8 @@ def view(s,uid,note=""):
               prize=(p["earned"] or p["provisional"]) if p else 0,
               delta=p.get("delta",0) if p else 0, cashout=bool(p and p.get("decision")) and phase=="decision",
               rounds=wallet.MAX_ROUNDS, note=note)
+    if phase in ("reading","open") and uid in s.get("question_values",{}):
+        data["questionValue"]=s["question_values"][uid]
     if phase=="lobby":
         data["rules"]=RULES
     if phase=="finished":
@@ -441,7 +450,12 @@ async def play(s,user,act,stamp):
     if act=="quiz_prompt_audio":
         if (running(s) and stamp==s["stamp"] and s["phase"]=="reading"
                 and s.get("reading_audio") and s["deadline"]>time.monotonic()):
-            return {"audio":s["reading_audio"],"startsIn":s["read_start"]-time.monotonic()}
+            current=time.monotonic()
+            data={"audio":s["reading_audio"],"startsIn":s["read_start"]-current}
+            stake=s.get("stake_tracks",{}).get(s.get("question_values",{}).get(uid))
+            if stake:
+                data.update(stakeAudio=stake[0],stakeStartsIn=s["stake_start"]-current)
+            return data
         return {"audio":None}
     if act=="quiz_result_audio":
         result=s.get("answer_results",{}).get(uid)

@@ -38,3 +38,14 @@ def load(key):
     except (OSError,KeyError,zipfile.BadZipFile):
         return None
     return base64.b64encode(track).decode("ascii"),seconds
+
+
+@lru_cache(maxsize=1)
+def stake_recordings():
+    try:
+        raw=json.loads((ROOT/"stakes.json").read_text(encoding="utf-8"))
+        return {int(k):(v[0],v[1]) for k,v in raw.items()
+                if isinstance(v,list) and len(v)==2 and isinstance(v[0],str)
+                and 0<len(v[0])<48000 and isinstance(v[1],(int,float)) and .4<v[1]<7}
+    except (OSError,ValueError,TypeError,KeyError):
+        return {}
