@@ -24,11 +24,11 @@ const button=(act,label,params={},ghost=false)=>'<button type="button" '+(ghost?
 const person=p=>esc(p.name)+(p.serial?' · <bdi class="numbers">'+codeFmt(p.serial)+'</bdi>':'');
 function say(text,isError=false){clearTimeout(statusTimer);$('status').textContent=text||'';$('status').classList.toggle('warn',isError);if(text)statusTimer=setTimeout(()=>{$('status').textContent=''},6400)}
 function id(){return window.crypto?.randomUUID?.()??(Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2))}
-const readonly=new Set(['state','find','visit']);
+const readonly=new Set(['state','find','visit','estate_view']);
 async function call(act='state',data={},silent=false){
  if(!tg?.initData||!group||busy)return null;
  busy=true;
- const body={group,action:'farm_'+act,tab:tabId,visible:!document.hidden,yard:state?.yard??1,...data};
+ const body={group,action:'farm_'+act,tab:tabId,visible:!document.hidden,yard:state?.yard??1,yardEpoch:state?.yardEpoch??0,...data};
  const k=body.yard+act+JSON.stringify(data);
  if(!readonly.has(act)){body.op=pending.get(k)||id();pending.set(k,body.op)}
  let clean=false;
@@ -134,6 +134,24 @@ function renderMarket(){
  Object.entries(products).map(([k,[label,buy,sell]])=>'<div class="line"><div><strong>'+esc(label)+'</strong> <small>عندك '+num(s.stock[k])+'</small></div><div class="buttons">'+button('buy','شراء '+num(buy)+' ❋',{item:k})+(s.stock[k]?button('sell','بيع '+num(sell)+' ❋',{item:k},true)+(!s.guest?button('list','اعرض للاعبين',{item:k},true):''):'')+'</div></div>').join('')+'</article>'+
  (s.guest?'':'<article class="card"><h2>سوق اللاعبين</h2>'+(s.listing.length?s.listing.map(p=>'<div class="line"><span>'+num(p.qty)+' '+esc(product(p.item))+' · '+person(p.seller)+' · '+money(p.total)+'</span>'+button(p.mine?'unlist':'buy_offer',p.mine?'استرجع العرض':'اشترِ العرض',{offer:p.id},p.mine)+'</div>').join(''):'<p class="note">لا توجد عروض حاليًا.</p>')+'</article>');
 }
+function renderEstates(){
+ const s=state,m=s.estate,q=m?.qualification;
+ if(!m||!q)return '<p>سوق المزارع غير متاح الآن.</p>';
+ const readiness='<p>البناء: <strong>'+num(q.build)+'٪</strong> · الإنتاج: <strong>'+num(q.produce)+'٪</strong>. لكل واحد حد أدنى ٥٠٪.</p>'+
+  '<details><summary>ما الذي يُحسب؟</summary><p>البناء: '+q.buildings.map(x=>(x.done?'✓ ':'')+esc(x.name)).join('، ')+'</p><p>الإنتاج الفعلي الذي جمعته: '+q.products.map(x=>(x.done?'✓ ':'')+esc(x.name)).join('، ')+'</p></details>';
+ const own=m.offers.find(x=>x.mine);
+ const selling=own?(own.yard===s.yard?'<p>هذه المزرعة معروضة؛ أوقفنا العمل فيها إلى أن تُباع أو تُلغي العرض.</p>':'<p>مزرعتك الأخرى معروضة.</p>')+button('estate_cancel','إلغاء عرض مزرعتي',{listing:own.id},true):
+  s.yards!==2?'<p class="note">تحتاج مزرعتين لتعرض واحدة وتحتفظ بالأخرى.</p>':q.eligible?button('estate_list','اعرض المزرعة المختارة للبيع'): '<p class="note">أكمل ٥٠٪ في البناء و٥٠٪ في الإنتاج حتى يتاح العرض.</p>';
+ const offers=m.offers.length?m.offers.map(o=>'<div class="line"><span><strong>'+esc(o.seller)+'</strong> · المزرعة '+num(o.yard)+'<br>'+money(o.price)+'</span><div class="buttons">'+button('estate_view','معاينة',{listing:o.id},true)+(!o.mine?button('estate_message','تفاوض',{listing:o.id},true)+button('estate_bid','اقترح سعرًا',{listing:o.id,price:o.price}):'')+'</div></div>').join(''):'<p>ما فيه مزارع معروضة الآن.</p>';
+ const labels={pending:'ينتظر قبول السعر',accepted:'مقبول وينتظر تأكيد المشتري',cancelled:'أُلغي',sold:'اكتمل البيع'};
+ const contracts=m.contracts.length?m.contracts.map(c=>'<div class="line"><span>'+esc(c.other)+' · '+money(c.price)+'<br><small>'+esc(labels[c.state]||c.state)+' · '+esc(tstamp(c.updated))+'</small> <bdi>'+esc(c.id)+'</bdi></span><div class="buttons">'+
+  (c.state==='pending'&&c.mine?button('estate_accept','اقبل السعر',{contract:c.id}):'')+
+  (c.state==='accepted'&&!c.mine?button('estate_confirm','أكّد الشراء',{contract:c.id,price:c.price}):'')+
+  (['pending','accepted'].includes(c.state)?button('estate_decline','إلغاء العقد',{contract:c.id},true):'')+'</div></div>').join(''):'<p>ما عندك عقود بيع أو شراء.</p>';
+ return '<article class="card"><h2>أهلية بيع المزرعة '+num(s.yard||1)+'</h2>'+readiness+selling+'</article>'+
+  '<article class="card"><h2>المزارع المعروضة للبيع</h2><p class="note">المفاوضة تُحسب ضمن رسائلك العشر اليومية. لا تحوّل رصيدك يدويًا؛ الدفع يتم عند تأكيد العقد.</p>'+offers+'</article>'+
+  '<article class="card"><h2>عقود البيع والشراء</h2>'+contracts+'</article>';
+}
 function renderWallet(){
  const s=state;
  return (s.guest?'<article class="card"><h2>محفظتي · '+money(s.coins)+'</h2><p>التحويل والدين متاحان لأعضاء القروب.</p></article>':'<article class="card"><h2>محفظتي · '+money(s.coins)+'</h2><p class="note">حد التحويل: ثلاث عمليات أو ١٬٥٠٠ عملة خلال ٢٤ ساعة، داخل القروب فقط.</p><div class="buttons">'+button('money_send','حوّل برقم المزارع')+button('loan_prepare','اعرض دينًا بلا فوائد',{},true)+'</div></article>'+
@@ -154,11 +172,11 @@ function debtButtons(d){
 function renderNeighbors(){
  const s=state;
  return '<article class="card"><h2>المزارع القريبة</h2><p class="note">هذه مزارع قريبة داخل اللعبة. الزيارة للمشاهدة ولا تظهر أرقام العضوية.</p>'+
- (s.neighbors.length?s.neighbors.map(p=>'<div class="line"><span>'+person(p)+'</span>'+button('visit','زيارة',{key:p.key})+'</div>').join(''):'<p>ما فيه مزارع قريبة حتى الآن.</p>')+'</article>'+
+ (s.neighbors.length?s.neighbors.map(p=>'<div class="line"><span>'+person(p)+'</span>'+button('visit','زيارة',{key:p.key})+(p.sale?button('estate_view','معروضة للبيع · '+num(p.asking),{listing:p.sale},true):'')+'</div>').join(''):'<p>ما فيه مزارع قريبة حتى الآن.</p>')+'</article>'+
  '<article class="card"><h2>بريد المزرعة</h2><p class="note">أرسل فقط لرقم عضوية أعطاك إياه صاحبه. المتبقي اليوم: '+num(s.mailLeft)+' من ١٠. يتجدد عند منتصف الليل بتوقيت السعودية.</p>'+
  (s.mailLeft===0?'':button('letter','رسالة برقم العضوية'))+
  (s.mail.length?s.mail.map(m=>'<div class="line"><div><small>'+person(m.mine?m.to:m.sender)+' · '+esc(tstamp(m.at))+'</small><p class="mline">'+esc(m.text)+'</p></div>'+
- (m.mine?'':button('mail_block',m.blocked?'إلغاء الحظر':'حظر الرسائل',{mail:m.id},true))+'</div>').join(''):'<p class="note">ما وصلتك رسائل.</p>')+'</article>';
+ (m.mine?'':(m.negotiation&&!m.blocked?button('estate_reply','رد على التفاوض',{mail:m.id},true):'')+button('mail_block',m.blocked?'إلغاء الحظر':'حظر الرسائل',{mail:m.id},true))+'</div>').join(''):'<p class="note">ما وصلتك رسائل.</p>')+'</article>';
 }
 function journey(s){
  const card=$('journey'),p=s.progress;
@@ -205,7 +223,7 @@ function render(){
    tab.setAttribute('aria-selected',String(tab.dataset.tab===active));
  }
  if(active==='world')renderWorld();
- else $('panel').innerHTML=({animals:renderAnimals,build:renderBuild,market:renderMarket,wallet:renderWallet,neighbors:renderNeighbors}[active]||renderAnimals)();
+ else $('panel').innerHTML=({animals:renderAnimals,build:renderBuild,market:renderMarket,estates:renderEstates,wallet:renderWallet,neighbors:renderNeighbors}[active]||renderAnimals)();
  refreshTimers();
 }
 function refreshTimers(){
@@ -320,6 +338,42 @@ function debtForm(a,d){
   confirm('تأكيد إجراء المحفظة',lead+'<p>'+esc(word)+'</p>',a,{loan});
  }
 }
+async function estateUI(act,d){
+ const listing=d.listing,contract=d.contract;
+ if(act==='estate_view'){
+  const response=await call(act,{listing}),v=response?.estateView;
+  if(!v)return;
+  visiting=v;
+  const goods=Object.entries(v.stock).map(([k,n])=>esc(product(k))+' '+num(n)).join('، ');
+  form('مزرعة '+v.name,'<p>السعر المعروض: '+money(v.price)+' · مزرعة '+num(v.yard)+'</p><canvas id="visitCanvas" width="720" height="420" aria-label="معاينة المزرعة المعروضة"></canvas><p>المخزون: '+(goods||'فارغ')+'</p>'+
+    '<p>البناء '+num(v.qualification.build)+'٪ · الإنتاج '+num(v.qualification.produce)+'٪</p>'+
+    (v.mine?'':'<div class="buttons">'+button('estate_message','تفاوض',{listing},true)+button('estate_bid','اقترح سعرًا',{listing,price:v.price})+'</div>'));
+  return;
+ }
+ visiting=null;
+ if(act==='estate_message'||act==='estate_reply'){
+  form('رسالة تفاوض','<p>تُحسب من رصيد الرسائل اليومي. المتبقي: '+num(state.mailLeft)+' من ١٠.</p>',f=>
+   done(act,{...(listing?{listing}:{mail:Number(d.mail)}),text:String(f.get('text'))}),'أرسل');
+  fields('<label>الرسالة<textarea name="text" maxlength="240" rows="3" required></textarea></label>');
+ }else if(act==='estate_list'||act==='estate_bid'){
+  const listingMode=act==='estate_list';
+  form(listingMode?'عرض المزرعة المختارة':'اقتراح سعر الشراء',listingMode?
+    '<p>العمل في المزرعة المعروضة يتوقف من لحظة عرضها. المشتري يستلم الأرض والمباني والحيوانات والمخزون، دون حسابك أو محفظتك.</p>':
+    '<p>ما يخصم شيء عند اقتراح السعر. تنتظر البائع يقبل، وبعدها تؤكد الشراء من العقود.</p>',
+    f=>done(act,{...(listingMode?{}:{listing}),amount:Number(f.get('amount'))}),'اعتمد السعر');
+  fields(field('amount','السعر بالعملات الافتراضية','number','min="1" max="99999999" value="'+Number(d.price||50000)+'"'));
+ }else if(act==='estate_confirm'){
+  form('تأكيد عقد الشراء','<p>سيُخصم '+money(Number(d.price))+' من محفظتك وتنتقل المزرعة للموضع الثاني. لا يشمل العقد هوية البائع أو محفظته.</p>',async()=>{
+   const got=await call(act,{contract});
+   if(!got){$('modalStatus').textContent=$('status').textContent;return}
+   closeModal();await call('state',{yard:2});
+  },'أكّد الدفع والنقل');
+ }else{
+  const wording={estate_accept:'قبول السعر المقترح، ثم ننتظر تأكيد المشتري قبل نقل أي شيء.',
+   estate_cancel:'إلغاء العرض والعقود المعلّقة وإعادة فتح المزرعة للعمل.',estate_decline:'إلغاء العقد دون خصم أو نقل.'};
+  confirm('تأكيد الإجراء','<p>'+esc(wording[act]||'')+'</p>',act,listing?{listing}:{contract});
+ }
+}
 function shareFarm(){
  const link=state?.shareUrl;
  if(typeof link!=='string'||!/^https:\/\/t\.me\/[A-Za-z0-9_]+(?:\?start=lounge_f_|\/[A-Za-z0-9_]+\?startapp=f_)[0-9]+_[a-f0-9]{32}$/.test(link))return;
@@ -343,6 +397,7 @@ document.addEventListener('click',async ev=>{
  const d=b.dataset,a=d.act;
  if(['money_send','loan_prepare','letter'].includes(a)){visiting=null;farmForm(a,d.to||'');return}
  if(a==='visit'){await visit(d.key);return}
+ if(a.startsWith('estate_')){await estateUI(a,d);return}
  if(a==='switch_yard'){
   const yard=Number(d.yard);
   if(yard===state.yard||busy)return;
@@ -382,7 +437,7 @@ function parkFarm(){
  if(!state||!group||!tg?.initData)return;
  fetch('/api/lounge',{method:'POST',credentials:'omit',cache:'no-store',keepalive:true,
   headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},
-  body:JSON.stringify({group,action:'farm_away',tab:tabId,visible:false,yard:state.yard??1})}).catch(()=>{});
+  body:JSON.stringify({group,action:'farm_away',tab:tabId,visible:false,yard:state.yard??1,yardEpoch:state.yardEpoch??0})}).catch(()=>{});
 }
 window.addEventListener('pagehide',parkFarm);
 document.addEventListener('visibilitychange',()=>{

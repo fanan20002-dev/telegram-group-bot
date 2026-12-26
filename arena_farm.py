@@ -18,8 +18,9 @@ MILESTONES=(
     (250_000,"عميد المزارعين","وصلت لأعلى مرحلة. كمل تطوير المزرعتين وتجارتك."),
 )
 YARD_FIELDS=("animals","buildings","stock","plots","jobs","work","reset","door",
-             "online","warn","warningAt","wolf","tab")
+             "online","warn","warningAt","wolf","tab","produced")
 import farm_economy as e
+import arena_estates as estate
 
 def install(db):
     db.executescript("""
@@ -59,6 +60,7 @@ def install(db):
     CREATE TABLE IF NOT EXISTS farm_projects(cid INTEGER PRIMARY KEY,tier INTEGER NOT NULL,state TEXT NOT NULL);
     """)
     db.commit()
+    estate.install(db)
     path=next((r[2] for r in db.execute("PRAGMA database_list") if r[1]=="main"),"")
     if path.startswith("/var/data/"):
         logging.getLogger("groupbot.farm").info("Farm storage initialized on the mounted persistent disk")
@@ -167,18 +169,20 @@ def mail_action(y,act,b):
     row=db.execute("SELECT uid,name FROM farm_profiles WHERE serial=?",(code,)).fetchone()
     if not row or row[0]==y.uid:raise e.FarmError("راجع رقم عضوية المستلم.")
     other,name=row
-    if db.execute("""SELECT 1 FROM farm_mail_blocks
-      WHERE (owner=? AND other=?) OR (owner=? AND other=?)""",(y.uid,other,other,y.uid)).fetchone():
-        raise e.FarmError("المراسلة غير متاحة مع هذا اللاعب.")
-    msg=b.get("text")
+    if estate.scope_block(db,y.uid,other):raise e.FarmError("المراسلة غير متاحة مع هذا اللاعب.")
+    mail_to(y,other,name,b.get("text"))
+
+
+def mail_to(y,other,name,msg):
     if not isinstance(msg,str) or not 1<=len(msg.strip())<=240:raise e.FarmError("الرسالة من حرف إلى ٢٤٠ حرفًا.")
-    if mail_count(db,y.uid,y.t)>=MAIL_DAILY_LIMIT:
+    if mail_count(y.db,y.uid,y.t)>=MAIL_DAILY_LIMIT:
         raise e.FarmError("أرسلت ١٠ رسائل اليوم. يتجدد الحد عند منتصف الليل بتوقيت السعودية.")
-    prev=db.execute("SELECT max(at) FROM farm_mail WHERE sender=?",(y.uid,)).fetchone()[0]
+    prev=y.db.execute("SELECT max(at) FROM farm_mail WHERE sender=?",(y.uid,)).fetchone()[0]
     if prev and y.t-prev<2:raise e.FarmError("انتظر لحظة قبل إرسال رسالة أخرى.")
-    db.execute("INSERT INTO farm_mail(cid,sender,recipient,at,text) VALUES(?,?,?,?,?)",
-               (y.cid,y.uid,other,y.t," ".join(msg.split())))
+    sent=y.db.execute("INSERT INTO farm_mail(cid,sender,recipient,at,text) VALUES(?,?,?,?,?)",
+                      (y.cid,y.uid,other,y.t," ".join(msg.split())))
     y.s["notice"]="وصلت رسالتك إلى "+name+"."
+    return sent.lastrowid
 
 
 def blocked(one,older):
@@ -288,14 +292,17 @@ def cards(y,me,warning,guest=False):
         debts.append(dict(id=ident,other=person(y.db,borrower if lender==y.uid else lender),
                           mine=lender==y.uid,total=origin,left=rem,due=due,state=status,assets=e.decode(assets),
                           auto=bool(auto),extend=extend,late=due<=y.t))
-    neighbors=[dict(key=x[0],name=x[1]) for x in y.db.execute("""SELECT v.key,p.name
-        FROM farm_view_keys v JOIN farm_profiles p ON p.uid=v.uid
-        WHERE v.cid=? AND p.uid!=? ORDER BY ABS(p.serial-?),p.serial LIMIT 10""",(y.cid,y.uid,int(me["serial"])))]
+    neighbors=[dict(key=x[0],name=x[1],**({"sale":x[2],"asking":x[3]} if x[2] else {})) for x in y.db.execute("""
+        SELECT v.key,p.name,o.id,o.asking FROM farm_view_keys v JOIN farm_profiles p ON p.uid=v.uid
+        LEFT JOIN farm_estates o ON o.cid=v.cid AND o.seller=v.uid AND o.status='open' AND o.created>?
+        WHERE v.cid=? AND p.uid!=? ORDER BY ABS(p.serial-?),p.serial LIMIT 10""",
+        (y.t-estate.LIFETIME,y.cid,y.uid,int(me["serial"])))]
     logs=[dict(at=r[0],delta=r[1],text=r[2]) for r in y.db.execute("SELECT at,amount,reason FROM farm_log WHERE cid=? AND uid=? ORDER BY id DESC LIMIT 20",(y.cid,y.uid))]
     mail=[dict(id=r[0],sender=person(y.db,r[1]),to=person(y.db,r[2]),text=r[3],at=r[4],
-               mine=r[1]==y.uid,blocked=bool(r[5])) for r in y.db.execute("""
-      SELECT m.id,m.sender,m.recipient,m.text,m.at,b.owner
+               mine=r[1]==y.uid,blocked=bool(r[5]),negotiation=bool(r[6])) for r in y.db.execute("""
+      SELECT m.id,m.sender,m.recipient,m.text,m.at,b.owner,x.id
       FROM farm_mail m LEFT JOIN farm_mail_blocks b ON b.owner=? AND b.other=m.sender
+      LEFT JOIN farm_estate_mail x ON x.id=m.id
       WHERE m.sender=? OR m.recipient=? ORDER BY m.id DESC LIMIT 22""",(y.uid,y.uid,y.uid))]
     return dict(me=me,now=y.t,coins=s["coins"],phase=phase,untilNight=left,nightAlert=phase=="dusk" and s["warn"]==cycle and any(not a["inside"] for a in s["animals"]),
                 wolf=s["wolf"]==cycle,notice=s["notice"],door=s["door"],work=s["work"],reset=s["reset"],
@@ -304,7 +311,7 @@ def cards(y,me,warning,guest=False):
                 listing=[] if guest else listing,debts=[] if guest else debts,ledger=logs,mail=mail,mailLeft=max(0,MAIL_DAILY_LIMIT-mail_count(y.db,y.uid,y.t)),
                 guest=guest,project={"done":True} if guest else project_view(y),
                 prices={k:e.price(s,k) for k in e.BUILDINGS},yard=y.number,
-                yards=2 if s.get("second") else 1,yardPrice=SECOND_YARD_PRICE,progress=progression(s))
+                yards=2 if s.get("second") else 1,yardPrice=SECOND_YARD_PRICE,progress=progression(s),yardEpoch=s.get("yardEpoch",0),estate=estate.info(y,__import__(__name__)))
 
 def barn_action(y,act,b):
     s=y.s
@@ -334,7 +341,7 @@ def barn_action(y,act,b):
         e.take(s,"feed",1);e.work(s,12);a["ready"]=y.t+duration
     elif act=="collect":
         if not a["ready"] or a["ready"]>y.t:raise e.FarmError("الإنتاج لم يجهز بعد.")
-        e.put(s,goods,qty);a["ready"]=0
+        e.put(s,goods,qty);estate.produced(s,goods);a["ready"]=0
         if e.level(s,"feeder") and e.count(s,"feed"):
             e.take(s,"feed",1);a["ready"]=y.t+duration
     elif act=="sell_animal":
@@ -361,7 +368,7 @@ def work_action(y,act,b):
     elif act=="harvest":
         plot=next((p for p in s["plots"] if p["id"]==b.get("id")),None)
         if plot is None or plot["end"]>y.t:raise e.FarmError("المحصول لم يجهز.")
-        e.put(s,plot["item"],e.CROPS[plot["item"]][1]);s["plots"].remove(plot)
+        e.put(s,plot["item"],e.CROPS[plot["item"]][1]);estate.produced(s,plot["item"]);s["plots"].remove(plot)
     elif act=="build":
         key=b.get("building")
         if not isinstance(key,str) or key not in e.BUILDINGS:raise e.FarmError("المبنى غير متاح.")
@@ -383,7 +390,7 @@ def work_action(y,act,b):
         if not isinstance(key,str) or key not in ("mill","oven","dairy"):raise e.FarmError("المبنى غير متاح.")
         job=s["jobs"].get(key)
         if not job or job["end"]>y.t:raise e.FarmError("الدفعة لم تجهز.")
-        e.put(s,job["item"],job["count"]);s["jobs"].pop(key)
+        e.put(s,job["item"],job["count"]);estate.produced(s,job["item"]);s["jobs"].pop(key)
 
 def exchange(y,act,b):
     s=y.s
@@ -547,7 +554,7 @@ WORK_ACTIONS={"plant","water","harvest","build","craft","craft_take"}
 EXCHANGE={"buy","sell","list","unlist","buy_offer"}
 SOCIAL={"visit","transfer","message","block","find","mail_block"}
 DEBT={"loan_offer","loan_accept","loan_decline","loan_pay","loan_collect","loan_auto","loan_asset","loan_extend","loan_extend_ok"}
-MUTATIONS=(BARN|WORK_ACTIONS|EXCHANGE|SOCIAL|DEBT|{"contribute","buy_yard"})-{"find","visit"}
+MUTATIONS=(BARN|WORK_ACTIONS|EXCHANGE|SOCIAL|DEBT|estate.WRITE|{"contribute","buy_yard"})-{"find","visit"}
 
 @contextmanager
 def farm_transaction(db):
@@ -565,8 +572,8 @@ def farm_transaction(db):
 
 def dispatch(db,cid,user,name,action,body,*,is_bot_owner=False,guest=False):
     t=e.now()
-    if action not in MUTATIONS|SOCIAL|{"state","away"}:raise e.FarmError("الإجراء غير متاح.")
-    if guest and action not in BARN|WORK_ACTIONS|{"state","away","buy","sell","unlist","visit","message","mail_block","buy_yard"}:
+    if action not in MUTATIONS|SOCIAL|estate.READ|{"state","away"}:raise e.FarmError("الإجراء غير متاح.")
+    if guest and action not in BARN|WORK_ACTIONS|estate.ACTIONS|{"state","away","buy","sell","unlist","visit","message","mail_block","buy_yard"}:
         raise e.FarmError("الميزة لأعضاء القروب. تقدر تدير مزرعتك وتبيع وتشتري من السوق المباشر.")
     with farm_transaction(db):
         if guest:
@@ -575,7 +582,17 @@ def dispatch(db,cid,user,name,action,body,*,is_bot_owner=False,guest=False):
             db.execute("DELETE FROM farm_guest_yards WHERE cid=? AND uid=?",(cid,user.id))
         y,me=open_yard(db,cid,user,name,t,is_bot_owner=is_bot_owner)
         db.execute("INSERT OR IGNORE INTO farm_view_keys VALUES(?,?,lower(hex(randomblob(12))))",(cid,user.id))
-        y.select(body.get("yard",1))
+        requested=body.get("yard",1)
+        if requested==2 and not y.s.get("second") and body.get("yardEpoch") not in (None,y.s.get("yardEpoch",0)):
+            if action=="away":return {"parked":True}
+            if action=="state":requested=1
+        if action in MUTATIONS and "yardEpoch" in body and body["yardEpoch"]!=y.s.get("yardEpoch",0):
+            raise e.FarmError("تغيّر ترتيب المزارع. حدّث الصفحة قبل تنفيذ الإجراء.")
+        y.select(requested)
+        if action in estate.WRITE:estate.expired(db,cid,t)
+        frozen=estate.frozen(y)
+        if frozen and action in BARN|WORK_ACTIONS|EXCHANGE|{"contribute","loan_accept","loan_asset"}:
+            raise e.FarmError("هذه المزرعة معروضة للبيع. ألغِ العرض قبل تغيير مواردها.")
         remember_balance(y.s)
         timed_units(y,t)
         session=body.get("tab")
@@ -585,7 +602,7 @@ def dispatch(db,cid,user,name,action,body,*,is_bot_owner=False,guest=False):
             if session==y.s.get("tab"):y.s.update(online=0,warn=-1)
             y.write()
             return {"parked":True}
-        wolf=e.tick(y.s,t,body.get("visible") is True,locked(y))
+        wolf=e.tick(y.s,t,body.get("visible") is True and not frozen,locked(y))
         auto_debts(y)
         if action in MUTATIONS:
             op=body.get("op")
@@ -597,6 +614,7 @@ def dispatch(db,cid,user,name,action,body,*,is_bot_owner=False,guest=False):
                 elif action in EXCHANGE:exchange(y,action,body)
                 elif action in DEBT:loan_action(y,action,body)
                 elif action=="buy_yard":buy_second_yard(y)
+                elif action in estate.WRITE:estate.execute(y,action,body,__import__(__name__))
                 elif action in ("message","mail_block"):mail_action(y,action,body)
                 elif action in SOCIAL:social(y,action,body)
                 else:contribute(y,body)
@@ -609,5 +627,6 @@ def dispatch(db,cid,user,name,action,body,*,is_bot_owner=False,guest=False):
             if uid==y.uid:raise e.FarmError("اختر مزارعًا آخر.")
             result["found"]={"serial":f"{n:04d}","name":username}
         if action=="visit":result["visit"]=preview(y,body.get("key"))
+        if action=="estate_view":result["estateView"]=estate.view(y,body,__import__(__name__))
         y.write()
         return {"farmState":result}

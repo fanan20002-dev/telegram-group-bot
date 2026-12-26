@@ -9,7 +9,7 @@ Object.defineProperty(el('yards'),'innerHTML',{get(){return this.html},set(v){th
 Object.defineProperty(el('panel'),'innerHTML',{get(){return this.html},set(v){this.html=v}})
 const document={hidden:false,getElementById:el,querySelectorAll:()=>[],addEventListener(k,f){listeners[k]=f}}
 let frame;const time=Math.floor(Date.now()/1000);
-let state={now:time,me:{name:'خالد',serial:'0042'},coins:500,yard:1,yards:2,yardPrice:50000,progress:{index:0,peak:500,stages:[{target:500,title:'البداية',tip:'ازرع'},{target:1500,title:'الحصاد',tip:'وسّع'}]},playerCount:4,shareUrl:"https://t.me/test_bot?start=lounge_f_100_0123456789abcdef0123456789abcdef",phase:'day',untilNight:900,work:1200,reset:time+7200,
+let state={now:time,me:{name:'خالد',serial:'0042'},coins:500,estate:{offers:[],contracts:[],qualification:{build:50,produce:40,eligible:false,buildings:[],products:[]}},yard:1,yards:2,yardPrice:50000,progress:{index:0,peak:500,stages:[{target:500,title:'البداية',tip:'ازرع'},{target:1500,title:'الحصاد',tip:'وسّع'}]},playerCount:4,shareUrl:"https://t.me/test_bot?start=lounge_f_100_0123456789abcdef0123456789abcdef",phase:'day',untilNight:900,work:1200,reset:time+7200,
  animals:[{id:'testhen',type:'hen',ready:time-2,inside:true}],stock:{feed:4,wheat:3},buildings:{barn:1,land:1,well:1},jobs:{},
  field:4,plots:[],barn:6,stockSpace:24,door:true,project:{done:true},listing:[],debts:[],locked:[],neighbors:[],ledger:[],mail:[],prices:{}}
 const x=vm.createContext({window:{addEventListener(){},Telegram:{WebApp:{initData:'verified',initDataUnsafe:{start_param:'f_100_0123456789abcdef0123456789abcdef'},ready(){},expand(){},setHeaderColor(){}}}},
@@ -49,5 +49,8 @@ const idle=()=>new Promise(r=>setImmediate(r))
  assert.ok(el('panel').innerHTML.includes('حوّل برقم المزارع'))
  vm.runInContext("gameTab('market')",x)
  assert.ok(el('panel').innerHTML.includes('سوق القرية'))
+ vm.runInContext("gameTab('estates')",x);
+ assert.ok(el('panel').innerHTML.includes('أكمل ٥٠٪ في البناء'));
+ assert.ok(el('panel').innerHTML.includes('عقود البيع والشراء'));
  console.log('PASS farm UI: permanent number, animated scene, plot selection, harvest, wallet and market')
 })().catch(e=>{console.error(e);process.exitCode=1})
