@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>بلياردو 8‑Ball</title>
-<link rel="stylesheet" href="/pool/style.css?v=1">
+<link rel="stylesheet" href="/pool/style.css?v=table-view2">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script defer src="/pool/main.js?v=1"></script>
+<script defer src="/pool/main.js?v=table-view2"></script>
 </head>
 <body>
 <main>
-<header><div><small class="eyebrow">مركز ألعاب القروب</small><h1>🎱 البلياردو <bdi>8‑Ball</bdi></h1></div><button id="sound" class="secondary" aria-pressed="true">🔊 الصوت</button></header>
+<header><div><small class="eyebrow">مركز ألعاب القروب</small><h1>🎱 البلياردو <bdi>8‑Ball</bdi></h1></div><div class="header-tools"><button id="rulesButton" class="secondary" type="button" aria-haspopup="dialog" aria-controls="rulesPanel">📖 قوانين اللعبة</button><button id="sound" class="secondary" aria-pressed="true">🔊 الصوت</button></div></header>
 <p id="notice" role="status">نتحقق من الطاولة…</p>
 <section id="lobby" class="panel" hidden>
  <small class="eyebrow">طاولة التحدي</small><h2 id="lobbyTitle">اختر خصمك</h2><p id="lobbyInfo"></p>
@@ -28,7 +28,12 @@
   <div class="player" id="theirCard"><small>المنافس</small><strong id="theirName"></strong><p id="theirGroup"></p></div>
  </div>
  <div class="tableState"><strong id="turn" role="status"></strong><time id="clock" aria-label="وقت الدور"></time></div>
- <div id="tableFrame"><canvas id="table" width="1680" height="840" aria-label="طاولة البلياردو. المس الطاولة لتوجيه الضربة."></canvas></div>
+ <div id="tableFrame"><canvas id="table" width="1680" height="840" aria-label="طاولة البلياردو. المس للتصويب، واسحب لتحريك المنظر بعد التقريب."></canvas></div>
+ <div class="camera" aria-label="عرض الطاولة">
+  <label for="viewAngle">زاوية العرض <output id="viewAngleValue" for="viewAngle">٠°</output><input id="viewAngle" type="range" min="0" max="180" step="1" value="0"></label>
+  <label for="viewZoom">التقريب <output id="viewZoomValue" for="viewZoom">١×</output><input id="viewZoom" type="range" min="100" max="220" step="5" value="100"></label>
+  <button id="viewReset" type="button" class="secondary" aria-label="إعادة عرض الطاولة للبداية">إعادة العرض</button>
+ </div>
  <section id="controls" class="panel">
   <p id="hint"></p>
   <div class="sliders">
@@ -56,8 +61,8 @@
  <div id="messages" role="log" aria-live="polite"></div>
  <form id="chatForm"><input id="message" maxlength="300" autocomplete="off" placeholder="اكتب رسالة" aria-label="رسالة للمنافس"><button id="send">إرسال</button></form>
 </section>
-<details class="panel rules">
- <summary>📖 كيف ألعب؟ قوانين البلياردو</summary>
+<dialog id="rulesPanel" class="panel rules" aria-labelledby="rulesTitle">
+ <div class="rules-header"><h2 id="rulesTitle">📖 قوانين اللعبة</h2><button id="rulesClose" type="button" class="secondary">إغلاق</button></div>
  <ol>
  <li>حرّك اتجاه العصا بلمس الطاولة، اضبط القوة، واضغط «سدّد الضربة». عند الكسر، ضع البيضاء خلف الخط.</li>
  <li>بعد الكسر تكون الطاولة مفتوحة. أول إدخال قانوني لكرة في الجيب الذي حددته يعيّن مجموعتك: سادة (١–٧) أو مخططة (٩–١٥). المجموعة الثانية للمنافس.</li>
@@ -68,7 +73,7 @@
  <li>الفائز البشري ينال نقطتين في تصنيف القروب والألقاب. الإيقاف مؤقت، والانسحاب أثناء المباراة يمنح الفوز للخصم.</li>
  </ol>
  <p>قواعد 8‑Ball بنسخة رقمية. <a href="https://www.wpapool.com/wp-content/uploads/2026/01/2026.01.02-WPA-Rules.pdf#page=18" target="_blank" rel="noopener noreferrer">قواعد WPA المرجعية</a></p>
-</details>
+</dialog>
 </main>
 </body>
 </html>

@@ -13,6 +13,73 @@ let audio,loop,loopGain,clipNodes=new Set(),samplePromises={},finalKey='',finalS
 let sound=true;
 try{sound=localStorage.poolSound!=='off';tg?.ready();tg?.expand();tg?.setHeaderColor?.('#071416')}catch{}
 const table=$('table'),g=table.getContext('2d');
+const defaultAngle=()=>window.matchMedia?.('(max-width:620px)')?.matches?90:0;
+const camera={degrees:defaultAngle(),zoom:1,panX:0,panY:0,w:0,h:0,dpr:1};
+function cameraMatrix(w,h,degrees,zoom,panX=0,panY=0){
+ const rad=degrees*Math.PI/180,c=Math.cos(rad),s=Math.sin(rad);
+ const bw=Math.abs(c)*(W+36)+Math.abs(s)*(H+36);
+ const bh=Math.abs(s)*(W+36)+Math.abs(c)*(H+36);
+ const scale=Math.max(.01,Math.min((w-8)/bw,(h-8)/bh))*zoom;
+ const clamp=(v,lim)=>Math.max(-lim,Math.min(lim,v));
+ const px=clamp(panX,Math.max(0,(bw*scale-w)/2));
+ const py=clamp(panY,Math.max(0,(bh*scale-h)/2));
+ return {rad,c,s,scale,x:w/2+px,y:h/2+py,px,py};
+}
+function projected(m,x,y){
+ const a=(x-W/2)*m.scale,b=(y-H/2)*m.scale;
+ return [m.x+a*m.c-b*m.s,m.y+a*m.s+b*m.c];
+}
+function cameraWorld(m,x,y){
+ const dx=(x-m.x)/m.scale,dy=(y-m.y)/m.scale;
+ return [W/2+dx*m.c+dy*m.s,H/2-dx*m.s+dy*m.c];
+}
+function sizeCamera(){
+ const w=table.clientWidth||table.getBoundingClientRect().width,h=table.clientHeight||table.getBoundingClientRect().height;
+ if(!w||!h)return;
+ const dpr=Math.min(2,window.devicePixelRatio||1);
+ if(camera.w!==w||camera.h!==h||camera.dpr!==dpr){
+  if(camera.w&&camera.h){camera.panX*=w/camera.w;camera.panY*=h/camera.h}
+  camera.w=w;camera.h=h;camera.dpr=dpr;table.width=Math.round(w*dpr);table.height=Math.round(h*dpr);
+ }
+}
+function getCamera(){
+ sizeCamera();
+ const m=cameraMatrix(camera.w,camera.h,camera.degrees,camera.zoom,camera.panX,camera.panY);
+ camera.panX=m.px;camera.panY=m.py;return m;
+}
+function cameraLabels(){
+ $('viewAngle').value=String(camera.degrees);$('viewAngleValue').textContent=num(camera.degrees)+'°';
+ $('viewZoom').value=String(Math.round(camera.zoom*100));
+ $('viewZoomValue').textContent=camera.zoom.toLocaleString('ar-SA',{maximumFractionDigits:1})+'×';
+}
+function resizeView(zoom,anchorX,anchorY){
+ const old=getCamera(),x=anchorX??camera.w/2,y=anchorY??camera.h/2;
+ const world=cameraWorld(old,x,y);
+ camera.zoom=Math.min(2.2,Math.max(1,zoom));
+ const base=cameraMatrix(camera.w,camera.h,camera.degrees,camera.zoom);
+ const [nx,ny]=projected(base,...world);
+ camera.panX=x-nx;camera.panY=y-ny;getCamera();cameraLabels();
+}
+$('viewAngle').oninput=e=>{camera.degrees=Math.max(0,Math.min(180,Number(e.target.value)));getCamera();cameraLabels()};
+$('viewZoom').oninput=e=>resizeView(Number(e.target.value)/100);
+$('viewReset').onclick=()=>{Object.assign(camera,{degrees:defaultAngle(),zoom:1,panX:0,panY:0});cameraLabels()};
+cameraLabels();
+const rules=$('rulesPanel');
+function hideRules(){
+ if(rules.close&&rules.open)rules.close();else rules.removeAttribute?.('open');
+ document.body?.classList?.remove?.('rules-open');$('rulesButton').focus?.();
+}
+$('rulesButton').onclick=()=>{
+ if(rules.open)return;
+ if(rules.showModal)rules.showModal();else rules.setAttribute('open','');
+ document.body?.classList?.add?.('rules-open');$('rulesClose').focus?.();
+};
+$('rulesClose').onclick=hideRules;
+rules.addEventListener?.('cancel',e=>{e.preventDefault();hideRules()});
+rules.addEventListener?.('click',e=>{if(e.target===rules){
+ const box=rules.getBoundingClientRect();
+ if(e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom)hideRules();
+}});
 const cloth=document.createElement('canvas');cloth.width=W;cloth.height=H;
 const background=cloth.getContext('2d');
 function buildCloth(){
@@ -134,7 +201,19 @@ function animateShot(timestamp){
 }
 function draw(t){
  if(g&&state&&state.phase!=='lobby'){
-  g.setTransform(2,0,0,2,0,0);g.drawImage(cloth,0,0);
+  const m=getCamera();
+  g.setTransform(camera.dpr,0,0,camera.dpr,0,0);g.clearRect(0,0,camera.w,camera.h);
+  const outer=g.createRadialGradient(camera.w*.5,camera.h*.4,15,camera.w*.5,camera.h*.5,Math.max(camera.w,camera.h)*.68);
+  outer.addColorStop(0,'#112a24');outer.addColorStop(1,'#030a0a');
+  g.fillStyle=outer;g.fillRect(0,0,camera.w,camera.h);
+  g.save();g.translate(m.x,m.y);g.rotate(m.rad);g.scale(m.scale,m.scale);g.translate(-W/2,-H/2);
+  g.shadowColor='#000b';g.shadowBlur=18;g.shadowOffsetY=6;
+  const wood=g.createLinearGradient(0,-18,W*.22,H+18);
+  wood.addColorStop(0,'#9c6740');wood.addColorStop(.38,'#56321e');wood.addColorStop(.59,'#774c30');wood.addColorStop(1,'#30190f');
+  g.fillStyle=wood;g.beginPath();if(g.roundRect)g.roundRect(-17,-17,W+34,H+34,20);else g.rect(-17,-17,W+34,H+34);g.fill();
+  g.shadowBlur=0;g.shadowOffsetY=0;
+  g.strokeStyle='#d4a76b77';g.lineWidth=2;g.stroke();
+  g.drawImage(cloth,0,0);
   const balls=(state.phase==='rolling'&&anim)?animateShot(t):state.balls;
   if(state.breaking){g.strokeStyle='#a8ceab66';g.setLineDash([7,7]);g.beginPath();g.moveTo(210,18);g.lineTo(210,402);g.stroke();g.setLineDash([])}
   const pocket=$('pocket').value;
@@ -161,9 +240,11 @@ function draw(t){
    }
   }
   for(const [n,x,y] of balls)drawBall(n,x,y);
+  g.restore();
  }
  if(state){
-  $('clock').textContent=(state.phase==='ready'||state.phase==='paused')?num(Math.max(0,Math.ceil((deadline-t)/1000)))+' ث':'';
+  const time=(state.phase==='ready'||state.phase==='paused')?num(Math.max(0,Math.ceil((deadline-t)/1000)))+' ث':'';
+  if($('clock').textContent!==time)$('clock').textContent=time;
   if(notice&&t>until){notice='';$('notice').textContent=state.note||''}
  }
  requestAnimationFrame(draw);
@@ -299,10 +380,10 @@ $('place').onclick=()=>{posing();};
 function posing(){unlock();placing=!placing;render()}
 $('angle').oninput=e=>{angle=Number(e.target.value)*Math.PI/180};
 $('power').oninput=e=>{power=Number(e.target.value)/100;$('powerValue').textContent=num(power*100)+'٪'};
-table.onpointerdown=e=>{
+function aimAt(px,py){
  if(state?.phase!=='ready'||!state.turn)return;
- unlock();
- const rect=table.getBoundingClientRect(),x=(e.clientX-rect.left)/rect.width*W,y=(e.clientY-rect.top)/rect.height*H;
+ const [x,y]=cameraWorld(getCamera(),px,py);
+ if(x<0||x>W||y<0||y>H)return;
  if(placing){placing=false;render();void go('place',{x,y});return}
  if(!state.breaking){
   const idx=pockets.findIndex(([u,v])=>Math.hypot(x-u,y-v)<36);
@@ -310,7 +391,40 @@ table.onpointerdown=e=>{
  }
  const white=state.balls.find(b=>b[0]===0);
  if(white){angle=Math.atan2(y-white[2],x-white[1]);$('angle').value=String(angle*180/Math.PI)}
+}
+const touches=new Map();
+let moved=false,multitouch=false;
+function at(e){
+ const r=table.getBoundingClientRect();
+ return [e.clientX-r.left,e.clientY-r.top];
+}
+table.onpointerdown=e=>{
+ unlock();
+ if(!touches.size){moved=false;multitouch=false;}
+ touches.set(e.pointerId,at(e));if(touches.size>1){moved=true;multitouch=true;}
+ try{table.setPointerCapture?.(e.pointerId)}catch{}
 };
+table.onpointermove=e=>{
+ const prev=touches.get(e.pointerId);if(!prev)return;
+ const point=at(e);
+ const other=[...touches].find(([id])=>id!==e.pointerId)?.[1];
+ if(other){
+  const a=Math.hypot(prev[0]-other[0],prev[1]-other[1]),b=Math.hypot(point[0]-other[0],point[1]-other[1]);
+  if(a>3&&b>3)resizeView(camera.zoom*b/a,(point[0]+other[0])/2,(point[1]+other[1])/2);
+  touches.set(e.pointerId,point);moved=true;
+ }else{
+  const dx=point[0]-prev[0],dy=point[1]-prev[1];
+  if(camera.zoom>1&&(moved||Math.hypot(dx,dy)>3)){
+   camera.panX+=dx;camera.panY+=dy;getCamera();touches.set(e.pointerId,point);moved=true;
+  }else if(camera.zoom<=1&&Math.hypot(dx,dy)>4)moved=true;
+ }
+};
+table.onpointerup=e=>{
+ if(!touches.has(e.pointerId))return;
+ touches.delete(e.pointerId);
+ if(!touches.size&&!multitouch&&(!moved||camera.zoom<=1))aimAt(...at(e));
+};
+table.onpointercancel=e=>{touches.delete(e.pointerId);moved=true;multitouch=true};
 $('shoot').onclick=()=>{
  unlock();
  if(!state?.turn||state.phase!=='ready'||placing)return;

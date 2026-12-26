@@ -1,19 +1,19 @@
 const test=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm')
 const dom=new Map(),painted=[]
-const classList={toggle(){}}
+const classList={toggle(){},add(){},remove(){}}
 const shader={addColorStop(){}}
 const canvas=new Proxy({}, {get(obj,k){return obj[k]??((...a)=>{painted.push(k);if(k==='createRadialGradient'||k==='createLinearGradient')return shader})}})
 function node(id){
  return {id,textContent:'',value:'',dataset:{},classList,hidden:false,disabled:false,children:[],
  setAttribute(){},replaceChildren(...children){this.children=children},
- getContext(){return canvas},getBoundingClientRect(){return {left:0,top:0,width:380,height:190}}}
+ getContext(){return canvas},getBoundingClientRect(){return {left:0,top:0,width:380,height:500}}, showModal(){this.open=true},close(){this.open=false},focus(){}}
 }
 function el(id){if(!dom.has(id))dom.set(id,node(id));return dom.get(id)}
 const actionButtons=['computer','human','join','invite','cancel','pause','resume','resign','replay'].map(x=>{el(x).dataset.action=x;return el(x)})
-const document={hidden:false,getElementById:el,createElement:node,querySelectorAll:()=>actionButtons,addEventListener(){}}
+const document={body:{classList},hidden:false,getElementById:el,createElement:node,querySelectorAll:()=>actionButtons,addEventListener(){}}
 let now=1000,jobs=[],hits=[],seenChat=false;
 let fixture={room:'mock',phase:'lobby',rev:1,shotSeq:0,host:true,member:true,mode:null,count:1,myName:'خالد',otherName:'',turn:true,turnName:'خالد',ballInHand:true,breaking:true,balls:[[0,140,210],[2,510,210],[8,615,210]],left:90,note:'اختر الخصم'};
-const x=vm.createContext({window:{Telegram:{WebApp:{initData:'test',showConfirm(m,cb){cb(true)}}}},document,URLSearchParams,location:{search:'?room=mock',href:'https://example.com/pool/?room=mock'},history:{replaceState(){}},URL,AbortSignal,Uint8Array,atob,
+const x=vm.createContext({window:{matchMedia:()=>({matches:true}),Telegram:{WebApp:{initData:'test',showConfirm(m,cb){cb(true)}}}},document,URLSearchParams,location:{search:'?room=mock',href:'https://example.com/pool/?room=mock'},history:{replaceState(){}},URL,AbortSignal,Uint8Array,atob,
  requestAnimationFrame(fn){jobs.push(fn)},performance:{now:()=>now},setTimeout(){return 1},clearTimeout(){},Option:class{constructor(label,value){this.textContent=label;this.value=value}},localStorage:{},
  fetch:async(url,p)=>{
   const b=JSON.parse(p.body)
@@ -35,8 +35,25 @@ const idle=()=>new Promise(r=>setImmediate(r))
  await idle();test.equal(el('computer').hidden,false)
  el('computer').onclick();await idle();test.equal(el('game').hidden,false);test.equal(el('theirName').textContent,'الكمبيوتر')
  jobs.shift()(now);test.ok(painted.includes('arc'))
- el('table').onpointerdown({clientX:220,clientY:90});el('shoot').onclick();await idle()
- test.equal(hits.length,1);test.equal(hits[0].rev,2);test.equal(typeof hits[0].angle,'number');test.ok(hits[0].power>=.08)
+ test.equal(el('viewAngle').value,'90')
+ for(const [degrees,zoom] of [[0,1],[90,1],[135,1.6],[180,2.2]]){
+  const check=vm.runInContext(`(()=>{const m=cameraMatrix(380,500,${degrees},${zoom},18,-60);return cameraWorld(m,...projected(m,310,220))})()`,x)
+  test.ok(Math.abs(check[0]-310)<1e-7&&Math.abs(check[1]-220)<1e-7)
+ }
+ el('viewAngle').oninput({target:{value:'180'}})
+ el('viewZoom').oninput({target:{value:'180'}})
+ test.equal(el('viewAngle').value,'180');test.equal(el('viewZoom').value,'180')
+ const loc=vm.runInContext('projected(getCamera(),340,195)',x)
+ el('table').onpointerdown({clientX:loc[0],clientY:loc[1],pointerId:4})
+ el('table').onpointerup({clientX:loc[0],clientY:loc[1],pointerId:4})
+ const angleChosen=Number(el('angle').value)
+ test.ok(angleChosen<0&&angleChosen>-12)
+ el('rulesButton').onclick();test.equal(el('rulesPanel').open,true)
+ el('rulesClose').onclick();test.equal(el('rulesPanel').open,false)
+ test.equal(Number(el('angle').value),angleChosen)
+ el('viewReset').onclick();test.equal(el('viewAngle').value,'90');test.equal(el('viewZoom').value,'100')
+ el('shoot').onclick();await idle()
+ test.equal(hits.length,1);test.equal(hits[0].rev,2);test.ok(Math.abs(hits[0].angle-angleChosen*Math.PI/180)<1e-8);test.ok(hits[0].power>=.08)
  test.ok(el('hint').textContent.includes('حدّد'));test.ok(el('ball').children.some(o=>o.value==='8'))
  el('pause').onclick();await idle();test.equal(el('resume').hidden,false)
  el('resume').onclick();await idle();test.equal(el('chat').hidden,false)
@@ -44,5 +61,5 @@ const idle=()=>new Promise(r=>setImmediate(r))
  test.equal(seenChat,true);test.equal(el('messages').children[0].textContent,'أهلًا')
  el('resign').onclick();await idle()
  test.equal(el('result').hidden,false);test.match(el('resultTitle').textContent,/أحمد/);test.equal(el('replay').hidden,false)
- console.log('PASS billiards client: opponent selection, canvas and shot, pause/resume, chat, result and replay')
+ console.log('PASS billiards client: enlarged rotated view, stable aim, modal rules, shot, pause, chat and replay')
 })().catch(e=>{console.error(e);process.exitCode=1})
