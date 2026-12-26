@@ -26,3 +26,11 @@ progress.urgent{accent-color:#ff9e86}
 #board button.mismatch{background:#532d32;border-color:#ca6677;opacity:1}
 
 .join-code{margin:12px 0;padding:10px;border:1px solid #9e8458;border-radius:12px;display:flex;align-items:center;flex-wrap:wrap;gap:8px}.join-code input{background:#0c202a;border:1px solid #a89064;border-radius:8px;color:#fff;padding:8px;min-width:90px;flex:1;letter-spacing:.12em}
+
+.farm-card-tools{display:flex;flex-wrap:wrap;gap:7px;align-items:stretch;margin:0 0 12px}
+.farm-card-link{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border:1px solid #a78042;border-radius:10px;background:#223349;color:#fff1d0;font-size:.9rem;text-decoration:none;padding:5px 9px}
+.farm-card-link:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.farm-card-link[hidden]{display:none}
+
+.farm-card-heading{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:7px;margin-bottom:5px}
+.farm-card-heading h2{margin:0}

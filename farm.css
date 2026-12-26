@@ -6,3 +6,28 @@ dialog{color:var(--text);background:#142f28;border:1px solid #b79c64;border-radi
 
 .farm-entry{display:grid;justify-items:start;gap:7px;margin:10px 0 12px}
 .farm-entry a{font-weight:750;text-underline-offset:3px}
+
+.manual{font-family:"Noto Sans Arabic",system-ui,sans-serif}
+.manual h2{color:var(--gold);font-size:1.22rem}
+.manual li::marker{content:""}
+.manual .manual-chapter ol,.manual .manual-contents ol{padding:0;margin:0;list-style:none}
+.manual .manual-contents li{margin:.35em 0}
+.manual h2 bdi,.manual h3 bdi,.manual-contents bdi{display:inline-block;min-width:2.3em;color:#281a08;background:#ead096;border-radius:.32em;text-align:center;padding:0 .22em;margin-inline-end:.25em;font-weight:800}
+.manual-step{border-bottom:1px solid var(--line);padding:.5em 0;break-inside:avoid}
+.manual-step:last-child{border-bottom:0}
+.manual-step p{line-height:1.65;margin:.15em 0 .3em}
+.manual-download{display:inline-flex;align-items:center;min-height:42px;padding:5px 10px;border:1px solid #8c7149;border-radius:8px;color:var(--gold)}
+@page{size:A4;margin:15mm 16mm;@bottom-center{content:counter(page) " / " counter(pages);direction:ltr;color:#365447;font-size:10pt}}
+@media print{
+ body.manual{--gold:#1e4b3a;--line:#c6d6cd;color:#172b24;background:#fff;font:12pt "Noto Sans Arabic","DejaVu Sans",sans-serif}
+ .manual main{max-width:none;padding:0;margin:0}
+ .manual .mast{border-bottom:2px solid var(--gold);padding-bottom:7mm}
+ .manual .mast small,.manual p{color:#24362d}
+ .manual h1{font-size:32pt}
+ .manual h2{font-size:18pt}
+ .manual h3{font-size:13pt}
+ .manual .card{background:transparent;border:0;box-shadow:none;padding:0}
+ .manual .manual-chapter{break-before:page}
+ .manual .manual-download,.manual .manual-credits{display:none}
+ .manual .manual-contents a{color:#1d4a38;text-decoration:none}
+}

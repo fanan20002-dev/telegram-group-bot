@@ -549,6 +549,9 @@ async def dispatch_with_counts(uid,body,token,lounge):
         if cid is None and isinstance(data.get("farmState"),dict):
             cid=A.lounge.farm_share_group(key,token)
         arcade_usage.add_lounge(A.db(),cid,uid,body.get("action"),data)
+        if cid is not None and body.get("action")=="state" and isinstance(data,dict):
+            # Reuse the farm-only invite without opening a yard or changing its counter.
+            data["farmShare"]=A.lounge.farm_url(BOT,cid,token)
         return data
     data=await dispatch(uid,body)
     if isinstance(data,dict):

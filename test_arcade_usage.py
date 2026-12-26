@@ -65,7 +65,7 @@ class UsageTests(unittest.IsolatedAsyncioTestCase):
         cid=-1001234; uid=29; token="offline-test"
         key=lounge.link_key(cid,token)
         author=NS(id=uid,is_bot=False)
-        bot=NS(get_chat_member=AsyncMock(return_value=NS(user=author,status="member")))
+        bot=NS(username="count_test_bot",get_chat_member=AsyncMock(return_value=NS(user=author,status="member")))
         service=NS(lounge=lounge,db=lambda:self.db,enabled=lambda c:c==cid,uidname=lambda u:"مزارع",
                    CORE={"is_owner":lambda _:False},live=NS(muted=lambda *a:False,valid_page=live.valid_page))
         self.addCleanup(lounge.GAMES.clear)
@@ -75,6 +75,9 @@ class UsageTests(unittest.IsolatedAsyncioTestCase):
                 return await live.dispatch_with_counts(uid,{"action":act,"group":key,"page":"a"*32,**kwargs},token,True)
             first=await call("state")
             self.assertEqual(first["playerCounts"]["memory"],0)
+            self.assertEqual(first["playerCounts"]["farm"],0)
+            self.assertTrue(first["farmShare"].startswith("https://t.me/count_test_bot?start=lounge_f_"))
+            self.assertEqual(self.db.execute("SELECT count(*) FROM farm_yards").fetchone()[0],2)
             for _ in range(2):
                 started=await call("memory_start",user_id=5000)
                 self.assertEqual(started["memory"]["playerCount"],1)

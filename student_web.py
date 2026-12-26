@@ -51,6 +51,7 @@ ASSETS={
  "/farm/world.js":("farm_scene.js","application/javascript; charset=utf-8"),
  "/farm/main.js":("farm.js","application/javascript; charset=utf-8"),
  "/farm/guide/":("farm_guide.html","text/html; charset=utf-8"),
+ "/farm/manual.pdf":("farm_manual.pdf","application/pdf"),
  "/farm/landscape.webp":("farm_landscape.webp","image/webp"),
  "/farm/animals.webp":("farm_animals.webp","image/webp"),
  "/farm/buildings.webp":("farm_buildings.webp","image/webp"),
@@ -312,7 +313,8 @@ def handle_get(handler,path):
     try:content=(BASE/name).read_bytes()
     except OSError:
         return response(handler,503,{"error":"واجهة الطلاب غير متاحة."}) or True
-    send(handler,200,content,ctype);return True
+    extra={"Content-Disposition":"inline; filename=mzrati-guide.pdf"} if path=="/farm/manual.pdf" else None
+    send(handler,200,content,ctype,extra=extra);return True
 
 def handle_post(handler,path,token,db_path):
     if not path.startswith("/api/student/"):return False
