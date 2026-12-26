@@ -3,8 +3,8 @@ import logging
 import sqlite3
 
 log=logging.getLogger("groupbot.game_usage")
-GAMES=("farm","xo","million","pool","memory","color_control")
-ROOM_GAMES=("xo","million","pool","color_control")
+GAMES=("farm","xo","million","pool","memory","color_control","question_bank")
+ROOM_GAMES=("xo","million","pool","color_control","question_bank")
 
 
 def install(db):
@@ -61,6 +61,8 @@ def add_room(db,room,view):
             if kind=="xo":
                 players=(room.get("a"),room.get("b")) if room.get("consented") else ()
             elif kind=="million":
+                players=room.get("players",{}) if room.get("round",0)>0 else ()
+            elif kind=="question_bank":
                 players=room.get("players",{}) if room.get("round",0)>0 else ()
             elif kind=="color_control":
                 players=room.get("players",{}) if phase=="playing" else ()

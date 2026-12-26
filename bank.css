@@ -1,0 +1,39 @@
+:root{color-scheme:dark;background:#071311;color:#f9f3dc;font-family:system-ui,sans-serif;--gold:#f2cd87;--muted:#b9d3ca}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;padding:10px 10px max(16px,env(safe-area-inset-bottom))}
+main{max-width:620px;margin:auto}
+.studio,.card{border:1px solid #466b60;border-radius:20px;margin:0 0 12px;background:#0f2722}
+.studio{padding:16px;min-height:196px;display:flex;flex-direction:column;justify-content:space-between;gap:18px;background:linear-gradient(180deg,#061612d9,#06161269 65%,#0a221c),url('/bank/studio.webp') center 47%/cover,#112e26;border-color:#977c4f}
+.head,.meta,.row,#winner,#chatForm{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.head,.qhead{justify-content:space-between}.meta span{border-radius:12px;padding:5px 8px;background:#102720ee;color:#fff8dc;font-size:.9rem}
+h1,h2,p{margin:0}h1{font-size:clamp(1.7rem,7vw,2.55rem);line-height:1.2}h2{font-size:1.2rem}p{line-height:1.55}
+.tag{font-size:.85rem;color:var(--gold);font-weight:700}
+.card{padding:14px}.card .row{margin-top:10px}.qhead.row{margin:0 0 12px}
+button,input{font:inherit;border-radius:11px;padding:8px 12px;min-height:44px}
+button{color:#161c16;background:var(--gold);border:1px solid #bfab77;font-weight:750;cursor:pointer}
+button:disabled{cursor:default;opacity:.57}button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #9fe6d0;outline-offset:2px}
+.quiet{background:#102720ee;color:#fff8dc;border-color:#608175}.danger{background:#4a241e;color:#fff5ec;border-color:#a36855}
+#clock{min-width:75px;text-align:center;border:1px solid #a58b51;border-radius:13px;background:#132c24;color:var(--gold);font-size:1.6rem;padding:3px 9px;line-height:1.35;white-space:nowrap;font-variant-numeric:tabular-nums}#clock.urgent{color:#ffae79;border-color:#ffae79}
+#answers{display:grid;gap:9px;margin-top:12px;grid-template-columns:1fr 1fr}
+.answer{background:#184237;border-color:#538374;color:#fff9e6;text-align:start;min-width:0;overflow-wrap:anywhere}
+.answer.correct{background:#215c41;border-color:#a1e2ac;opacity:1}
+#winner{background:#102720ef;border:1px solid var(--gold);border-radius:16px;padding:12px}
+#avatar{border:1px solid var(--gold);display:grid;place-items:center;width:68px;height:68px;border-radius:50%;overflow:hidden;background:#234334;font-size:2rem;flex:0 0 68px}
+#avatar img{width:100%;height:100%;object-fit:cover}#winnerName{overflow-wrap:anywhere;color:var(--gold)}
+#result,#notice{color:var(--gold);margin-top:8px}#status,#winnerScore{color:var(--muted)}
+#leaders,#lines{margin:8px 0;padding-inline-start:24px}#lines{max-height:150px;overflow:auto;list-style:none;padding:0}
+#lines li{overflow-wrap:anywhere;padding:5px 0;border-bottom:1px solid #28473d}#lines b{color:var(--gold);margin-inline-end:.4em}
+#message,#link{background:#061c16;color:#fff;border:1px solid #638375;min-width:0}#message{flex:1}#link{width:100%;margin-top:8px;font-size:.85rem}
+summary{cursor:pointer;font-weight:700}footer{display:flex;flex-wrap:wrap;gap:8px}
+.a11y{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media(max-width:350px){#answers{grid-template-columns:1fr}}
+
+#flag{text-align:center;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;font-size:4.3rem;line-height:1.3}
+
+.rosterhead.row{justify-content:space-between;margin-top:0}
+#people{list-style:none;padding:0;max-height:215px;overflow:auto;margin:8px 0 0}
+#people li{display:flex;justify-content:space-between;gap:10px;padding:6px 2px;border-bottom:1px solid #365348;overflow-wrap:anywhere}
+#people li small{color:var(--gold);white-space:nowrap}
+#chatLock{color:var(--muted);padding-top:7px}
+@media(min-width:640px){main{max-width:830px;display:grid;grid-template-columns:minmax(0,1fr) 235px;gap:0 12px}.studio,footer,#notice,#chat{grid-column:1 / -1}#game{grid-area:3 / 1}#players{grid-column:2;grid-row:2 / span 3;align-self:start}#ranking{grid-column:1}}
+body::before{content:"";position:fixed;inset:0;z-index:-1;background:linear-gradient(#05100dd9,#071311 85%),url('/bank/studio.webp') center top/cover no-repeat;pointer-events:none}
