@@ -1,0 +1,34 @@
+<!doctype html>
+<html dir="rtl" lang="ar">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>الألعاب التفاعلية</title>
+<link rel="stylesheet" href="/lounge/style.css?v=1">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script defer src="/lounge/main.js?v=1"></script>
+</head>
+<body>
+<main>
+  <header><span class="eyebrow">مركز ألعاب القروب</span><h1>🕹️ الألعاب التفاعلية</h1><p>اختر لعبة وابدأ الجولة وقت ما يناسبك.</p></header>
+  <p id="status" role="status">نتحقق من عضويتك في القروب…</p>
+  <section id="lobby" hidden aria-label="اختيار الألعاب">
+    <nav aria-label="نوع اللعبة">
+      <button type="button" data-filter="all" aria-pressed="true">الكل</button>
+      <button type="button" data-filter="solo" aria-pressed="false">فردي</button>
+      <button type="button" data-filter="group" aria-pressed="false">مع القروب</button>
+    </nav>
+    <div class="cards">
+      <article data-kind="group"><h2>❌⭕ إكس أو</h2><p>افتح تحديًا في قروبك؛ تبدأ المباراة بعد موافقة لاعبين.</p><button data-game="xo" type="button">تحدَّ صديقًا</button></article>
+      <article data-kind="group"><h2>🏆 مسابقة المليون</h2><p>١٥ سؤالًا في ٥ مراحل. الدعوة تتيح لأعضاء القروب الانضمام.</p><button data-game="million" type="button">ادعُ القروب</button></article>
+      <article data-kind="solo"><h2>🃏 تحدي الذاكرة</h2><p>طابق أزواج البطاقات الستة بأقل عدد من المحاولات.</p><button data-game="memory_start" type="button">العب الآن</button></article>
+    </div>
+  </section>
+  <section id="memory" hidden aria-label="تحدي الذاكرة">
+    <h2>🃏 تحدي الذاكرة</h2><p id="stats"></p><p id="result" role="status"></p>
+    <div id="board"></div>
+    <div class="actions"><button data-game="memory_start" type="button">جولة جديدة</button><button id="back" type="button">رجوع للصالة</button></div>
+  </section>
+  <button id="retry" type="button" hidden>إعادة المحاولة</button>
+</main>
+</body>
+</html>

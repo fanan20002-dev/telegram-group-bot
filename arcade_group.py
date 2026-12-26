@@ -2,7 +2,8 @@
 import asyncio,random,time,uuid,json,logging,io,re
 from telegram import InlineKeyboardButton,InlineKeyboardMarkup
 from telegram.error import BadRequest
-from PIL import Image,ImageDraw,ImageFont
+from PIL import Image,ImageDraw
+from student_art import fit
 from arcade_group_banks import BANKS as NEW_BANKS,norm,render_color
 log=logging.getLogger("groupbot.arcade.group")
 A=None;CORE=None
@@ -36,29 +37,26 @@ def install(a,g):
     g["db"].execute("""CREATE TABLE IF NOT EXISTS tg_arcade_v5_group_decks(
         chat_id INTEGER NOT NULL,kind TEXT NOT NULL,remaining TEXT NOT NULL,cycle INTEGER NOT NULL DEFAULT 1,
         PRIMARY KEY(chat_id,kind))""");g["db"].commit()
-def menu():
-    return kb([[btn("💰 مسابقة المليون","ax:arena:million"),btn("❌ إكس أو","ax:arena:xo")],[btn("🏆 مليونيرات القروب","ax:milboard:all")]]+[[btn(t,f"ax:gcat:{k}")] for k,(t,_) in CATEGORIES.items()]+[
+def menu(bot=None,cid=None):
+    entry = [[InlineKeyboardButton("🕹️ الألعاب التفاعلية",url=A.lounge.menu_url(bot,cid,CORE["TOKEN"]))]] if bot and cid and A.enabled(cid) else []
+    return kb(entry+[[btn("💰 مسابقة المليون","ax:arena:million"),btn("❌ إكس أو","ax:arena:xo")],[btn("🏆 مليونيرات القروب","ax:milboard:all")]]+[[btn(t,f"ax:gcat:{k}")] for k,(t,_) in CATEGORIES.items()]+[
         [btn("🏆 نخبة أبطال الألعاب","ax:t:elite")],
         [btn("🏅 تدرج الألقاب","ax:t:ladder"),btn("⭐ نقاطي ولقبي","ax:t:mine")],
         [btn("📅 المتصدرون أسبوعيًا","gm:top:week"),btn("🗓️ شهريًا","gm:top:month")],
         [btn("⚙️ إعدادات الألعاب","gm:settings")],[btn("⬅️ مركز خدمات الأعضاء","public:back")]])
 def banner():
-    """Original gaming crest on a dark navy card with gold trim, no third-party art."""
-    im=Image.new("RGB",(1000,560),"#10213a");d=ImageDraw.Draw(im)
-    for y in range(560):
-        k=y/560;d.line((0,y,1000,y),fill=(int(17+14*k),int(34+17*k),int(59+19*k)))
+    """Black pre-game cover with a gold frame, independent of the Telegram theme."""
+    im=Image.new("RGB",(1000,560),"#090909");d=ImageDraw.Draw(im)
     d.rounded_rectangle((28,28,972,532),radius=42,outline="#d2af68",width=5)
-    d.ellipse((353,52,647,346),fill="#19304b",outline="#dfbe78",width=8)
+    d.ellipse((353,52,647,346),fill="#191919",outline="#dfbe78",width=8)
     # Controller with directional pad and buttons.
-    d.rounded_rectangle((385,135,615,262),radius=45,fill="#edf1f4",outline="#bd974f",width=5)
-    d.rounded_rectangle((414,168,475,187),radius=6,fill="#24364a")
-    d.rounded_rectangle((435,147,454,208),radius=6,fill="#24364a")
+    d.rounded_rectangle((385,135,615,262),radius=45,fill="#eee9de",outline="#bd974f",width=5)
+    d.rounded_rectangle((414,168,475,187),radius=6,fill="#232323")
+    d.rounded_rectangle((435,147,454,208),radius=6,fill="#232323")
     for (x,y,c) in [(560,163,"#cc9950"),(584,187,"#5c96b8"),(560,211,"#cc9950"),(536,187,"#5c96b8")]:d.ellipse((x-10,y-10,x+10,y+10),fill=c)
-    d.rounded_rectangle((486,220,514,228),radius=4,fill="#24364a")
-    try:f=ImageFont.truetype("DejaVuSans-Bold.ttf",59);small=ImageFont.truetype("DejaVuSans.ttf",27)
-    except OSError:f=ImageFont.load_default(size=59);small=ImageFont.load_default(size=27)
-    d.text((500,404),"GAME CENTER",font=f,anchor="mm",fill="#f3d796")
-    d.text((500,465),"PLAY  •  COMPETE  •  EARN TITLES",font=small,anchor="mm",fill="#e7edf5")
+    d.rounded_rectangle((486,220,514,228),radius=4,fill="#232323")
+    fit(d,"الألعاب التفاعلية",(70,360,930,450),80,"#f3d796")
+    fit(d,"اختر لعبتك وابدأ التحدي",(90,450,910,507),40,"#f2f2f2")
     bio=io.BytesIO();im.save(bio,"JPEG",quality=86);bio.seek(0);bio.name="game_center.jpg";return bio
 async def start_banner(cid,bot):
     # Keep callbacks on a text message. A banner is sent once per group per 10 minutes
@@ -66,17 +64,17 @@ async def start_banner(cid,bot):
     key=(cid,"banner");now=time.monotonic()
     if now-LAST.get(key,-1e9)>600:
         LAST[key]=now
-        try:await bot.send_photo(chat_id=cid,photo=banner(),caption="🎮 مركز الألعاب والتحديات")
+        try:await bot.send_photo(chat_id=cid,photo=banner(),caption="🕹️ الألعاب التفاعلية")
         except Exception:log.debug("Game center banner unavailable")
 async def show_menu(up,ctx,edit=False):
     q=up.callback_query;cid=up.effective_chat.id
     await start_banner(cid,ctx.bot)
     if q:
         await q.answer()
-        try:await q.edit_message_text(MENU,reply_markup=menu())
+        try:await q.edit_message_text(MENU,reply_markup=menu(ctx.bot,cid))
         except BadRequest as exc:
-            if "not modified" not in str(exc).lower():await ctx.bot.send_message(chat_id=cid,text=MENU,reply_markup=menu())
-    else:await up.effective_message.reply_text(MENU,reply_markup=menu(),do_quote=False)
+            if "not modified" not in str(exc).lower():await ctx.bot.send_message(chat_id=cid,text=MENU,reply_markup=menu(ctx.bot,cid))
+    else:await up.effective_message.reply_text(MENU,reply_markup=menu(ctx.bot,cid),do_quote=False)
 async def category(up,ctx,parts):
     q=up.callback_query
     if not await A.valid(ctx.bot,up.effective_chat,up.effective_user):return await q.answer("الألعاب غير متاحة.",show_alert=True)

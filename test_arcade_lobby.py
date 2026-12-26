@@ -1,0 +1,114 @@
+import asyncio
+import sqlite3
+import unittest
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock, patch
+
+import arcade_lobby as lounge
+import arcade_v3 as arcade
+import arcade_live as live
+import arcade_group as group
+import student_web
+
+
+class LoungeTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.addCleanup(lounge.GAMES.clear)
+        lounge.install(self.db)
+        self.token = "telegram-test-token"
+        self.cid = -1001234
+        self.group = lounge.link_key(self.cid, self.token)
+        self.enabled = True
+        self.user = NS(id=27, is_bot=False)
+        self.chat = NS(id=self.cid, type="supergroup")
+        self.bot = NS(username="test_bot", get_chat_member=AsyncMock(return_value=NS(user=self.user,status="member")),
+                      get_chat=AsyncMock(return_value=self.chat))
+        self.allow = AsyncMock(return_value=True)
+        self.xo = AsyncMock()
+        self.million = AsyncMock()
+        self.A = NS(enabled=lambda cid: cid == self.cid and self.enabled, db=lambda: self.db,
+                    valid=self.allow, multi_start=self.xo, MATCHES={}, live=NS(muted=lambda *a:False),
+                    million=NS(SESSIONS={}, start=self.million))
+
+    async def act(self, action="state", **body):
+        return await lounge.dispatch(self.A, self.bot, self.user.id,
+                                     {"group":self.group, "action":action,**body},self.token,live.Denied)
+
+    async def test_only_members_of_enabled_group(self):
+        self.assertEqual(await self.act(), {"memory":None})
+        with self.assertRaises(live.Denied):
+            await self.act(group=lounge.link_key(-1007777,self.token))
+        self.bot.get_chat_member.return_value.status = "left"
+        with self.assertRaises(live.Denied):
+            await self.act("memory_start")
+        self.bot.get_chat_member.return_value.status = "member"
+        self.enabled = False
+        for action in ("state","memory_start","xo","million"):
+            with self.assertRaises(live.Denied):
+                await self.act(action)
+        self.xo.assert_not_awaited()
+        self.million.assert_not_awaited()
+
+    async def test_launch_revalidates_and_does_not_start_a_game(self):
+        send = AsyncMock()
+        up = NS(effective_user=self.user,effective_message=NS(reply_text=send))
+        ctx = NS(bot=self.bot)
+        await lounge.launch(self.A,up,ctx,self.group,self.token,"https://example.com")
+        markup=send.await_args.kwargs["reply_markup"]
+        self.assertEqual(markup.inline_keyboard[0][0].web_app.url,
+                         "https://example.com/lounge/?group="+self.group)
+        self.xo.assert_not_awaited()
+        self.enabled = False
+        await lounge.launch(self.A,up,ctx,self.group,self.token,"https://example.com")
+        self.assertNotIn("reply_markup",send.await_args.kwargs)
+
+    async def test_state_does_not_post_and_explicit_buttons_reuse_game_handlers(self):
+        await self.act("state")
+        self.xo.assert_not_awaited()
+        self.million.assert_not_awaited()
+        async def start(up,ctx,kind):
+            self.assertEqual((up.effective_chat.id,up.effective_user.id,kind),(self.cid,27,"xo"))
+            self.A.MATCHES[self.cid] = {"a":27,"id":"xo-room"}
+        self.xo.side_effect=start
+        self.assertEqual(await self.act("xo"), {"arena":"xo-room"})
+        self.A.million.SESSIONS[self.cid] = {"starter":27,"id":"million-room"}
+        self.assertEqual(await self.act("million"), {"arena":"million-room"})
+
+    async def test_central_stop_during_membership_await(self):
+        async def fetching(*args,**kwargs):
+            await asyncio.sleep(0)
+            self.enabled = False
+            return NS(user=self.user,status="member")
+        self.bot.get_chat_member.side_effect=fetching
+        with self.assertRaises(live.Denied):
+            await self.act("xo")
+        self.xo.assert_not_awaited()
+
+    async def test_memory_private_score_and_stop(self):
+        with patch.object(lounge.random, "shuffle"):
+            g=(await self.act("memory_start"))["memory"]
+        self.assertFalse(any(g["cells"]))
+        for i in range(6):
+            g=(await self.act("memory_flip",cell=i,revision=g["revision"]))["memory"]
+            repeated=(await self.act("memory_flip",cell=i,revision=g["revision"]-1))["memory"]
+            self.assertEqual(repeated,g)
+            g=(await self.act("memory_flip",cell=i+6,revision=g["revision"]))["memory"]
+        self.assertTrue(g["complete"])
+        self.assertEqual(g["best"],6)
+        self.assertIsNone(lounge.best(self.db,self.cid,28))
+        self.assertIsNone(lounge.best(self.db,self.cid-1,27))
+        lounge.drop(self.cid)
+        self.assertEqual(await self.act(),{"memory":None})
+        self.assertEqual(lounge.best(self.db,self.cid,27),6)
+
+    async def test_invalid_key_and_existing_entry_paths(self):
+        self.assertIsNone(lounge.group_id(self.group,"wrong-token"))
+        token=self.token
+        self.assertEqual(lounge.group_id(self.group,token),self.cid)
+        self.assertIn("/lounge/",student_web.ASSETS)
+        with patch.object(group,"A",NS(lounge=lounge,enabled=lambda _:True)), patch.object(group,"CORE",{"TOKEN":token}):
+            rows=group.menu(self.bot,self.cid).inline_keyboard
+        self.assertEqual(rows[0][0].url,f"https://t.me/test_bot?start=lounge_{self.group}")
+        self.assertEqual({item.callback_data for item in rows[1]}, {"ax:arena:xo","ax:arena:million"})

@@ -4141,6 +4141,9 @@ async def get_verified_active_watched_groups(bot, limit=None):
 async def start(update, context):
     remember_delegated_user(update.effective_user)
     if update.effective_chat.type == ChatType.PRIVATE:
+        if context.args and context.args[0].startswith("lounge_"):
+            base = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/") or "https://telegram-group-bot-kfba.onrender.com"
+            return await arcade_v3.lounge.launch(arcade_v3, update, context, context.args[0][7:], TOKEN, base)
         if context.args and context.args[0].startswith("arena_"):
             return await arcade_v3.live.launch(update, context, context.args[0][6:])
         if context.args and context.args[0] == "apps":
@@ -19711,6 +19714,8 @@ class HealthHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         from urllib.parse import urlparse
         path=urlparse(self.path).path
+        if path == "/api/lounge":
+            return arcade_v3.live.handle(self,TOKEN,member_services.student_services.student_web,lounge=True)
         if path == "/api/arena":
             return arcade_v3.live.handle(self,TOKEN,member_services.student_services.student_web)
         if member_services.student_services.notes_web.handle_post(self,path,TOKEN,DB_PATH):return
@@ -20535,7 +20540,7 @@ async def post_init(app):
     """Start background workers and publish readiness only after Telegram/SQLite checks."""
     global HEALTH_RUNTIME_READY
     HEALTH_RUNTIME_READY = False
-    arcade_v3.live.bind(arcade_v3)
+    arcade_v3.live.bind(arcade_v3, app.bot)
     arcade_v3.extra.bind_bot(app.bot)
     try:
         await app.bot.get_me()

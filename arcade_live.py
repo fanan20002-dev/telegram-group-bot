@@ -10,13 +10,15 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 log = logging.getLogger("groupbot.arena")
 ROOMS = {}
 LOOP = None
+BOT = None
 A = None
 REMATCH_WINDOW = 180
 REMATCH_REPLY = 30
 
 
-def bind(arcade):
-    global LOOP, A
+def bind(arcade, bot=None):
+    global LOOP, A, BOT
+    BOT = bot
     LOOP = asyncio.get_running_loop()
     A = arcade
 
@@ -290,7 +292,7 @@ async def dispatch(uid, body):
     return await A.million.play(s,user,action,body.get("stamp"))
 
 
-def handle(handler, token, web):
+def handle(handler, token, web, *, lounge=False):
     """HTTP workers submit to the same event loop as game timers and scoring."""
     uid = web.verify_init_data(handler.headers.get("X-Telegram-Init-Data",""),token)
     if not uid:
@@ -307,7 +309,8 @@ def handle(handler, token, web):
         return web.response(handler,400,{"error":"طلب غير صالح."})
     if not LOOP or not LOOP.is_running():
         return web.response(handler,503,{"error":"انتظر بدء الخدمة."})
-    job = asyncio.run_coroutine_threadsafe(dispatch(uid,body), LOOP)
+    request = A.lounge.dispatch(A, BOT, uid, body, token, Denied) if lounge else dispatch(uid,body)
+    job = asyncio.run_coroutine_threadsafe(request, LOOP)
     try:
         result = job.result(timeout=12)
     except Expired as error:

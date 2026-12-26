@@ -1,0 +1,158 @@
+"""Group-bound game lounge; existing invitations and owner controls remain authoritative."""
+import hashlib
+import hmac
+import random
+import re
+import time
+from types import SimpleNamespace
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+
+CARDS = ("🌙", "⭐", "🌴", "🎯", "🎲", "💎")
+GAMES = {}
+TTL = 900
+
+
+def link_key(cid, token):
+    tag = hmac.new(token.encode(), f"arcade-lobby:v1:{cid}".encode(), hashlib.sha256)
+    return f"{abs(cid)}_{tag.hexdigest()[:32]}"
+
+
+def group_id(key, token):
+    if not token or not isinstance(key, str) or not re.fullmatch(r"[1-9][0-9]{0,15}_[0-9a-f]{32}", key):
+        return None
+    cid = -int(key.split("_", 1)[0])
+    return cid if hmac.compare_digest(key, link_key(cid, token)) else None
+
+
+def menu_url(bot, cid, token):
+    return f"https://t.me/{bot.username}?start=lounge_{link_key(cid, token)}"
+
+
+def install(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS tg_arcade_memory_best(
+        chat_id INTEGER NOT NULL,user_id INTEGER NOT NULL,moves INTEGER NOT NULL,
+        PRIMARY KEY(chat_id,user_id))""")
+    db.commit()
+
+
+def drop(cid):
+    for key in tuple(GAMES):
+        if key[0] == cid:
+            del GAMES[key]
+
+
+async def launch(A, up, ctx, key, token, base):
+    cid = group_id(key, token)
+    msg = up.effective_message
+    user = up.effective_user
+    if cid is not None and user and not user.is_bot and A.enabled(cid):
+        try:
+            chat = await ctx.bot.get_chat(cid)
+            if await A.valid(ctx.bot, chat, user):
+                markup = InlineKeyboardMarkup([[InlineKeyboardButton("🕹️ الألعاب التفاعلية", web_app=WebAppInfo(url=f"{base}/lounge/?group={key}"))]])
+                if hasattr(msg, "reply_photo"):
+                    try:
+                        return await msg.reply_photo(photo=A.group.banner(), caption="🕹️ الألعاب التفاعلية", reply_markup=markup)
+                    except Exception:
+                        pass
+                return await msg.reply_text("🕹️ الألعاب التفاعلية لقروبك.", reply_markup=markup)
+        except Exception:
+            pass
+    await msg.reply_text("صالة الألعاب متاحة لأعضاء القروب المفعّل فقط. افتح /games من داخل قروبك.")
+
+
+def play(db, cid, uid, action, body):
+    key = (cid, uid)
+    now = time.monotonic()
+    if action == "memory_start":
+        current = GAMES.get(key)
+        if current and now - current["at"] < 1:
+            return view(current, now, best(db, cid, uid))
+        for k, game in tuple(GAMES.items()):
+            if now - game["at"] >= TTL:
+                del GAMES[k]
+        if len(GAMES) >= 5000 and key not in GAMES:
+            GAMES.pop(next(iter(GAMES)))
+        deck = list(CARDS * 2)
+        random.shuffle(deck)
+        GAMES[key] = dict(deck=deck, won=set(), open=[], moves=0, cover=0, at=now, revision=0)
+    g = GAMES.get(key)
+    if not g or now - g["at"] >= TTL:
+        GAMES.pop(key, None)
+        return {"memory": None}
+    if g["cover"] and now >= g["cover"]:
+        g["open"].clear()
+        g["cover"] = 0
+    if action == "memory_flip":
+        index = body.get("cell")
+        if type(index) is not int or not 0 <= index < len(g["deck"]):
+            return view(g, now, best(db, cid, uid))
+        if body.get("revision") != g["revision"] or g["cover"] or index in g["won"] or index in g["open"]:
+            return view(g, now, best(db, cid, uid))
+        g["at"] = now
+        g["revision"] += 1
+        g["open"].append(index)
+        if len(g["open"]) == 2:
+            a, b = g["open"]
+            g["moves"] += 1
+            if g["deck"][a] == g["deck"][b]:
+                g["won"].update(g["open"])
+                g["open"].clear()
+                if len(g["won"]) == len(g["deck"]):
+                    db.execute("""INSERT INTO tg_arcade_memory_best VALUES (?,?,?)
+                        ON CONFLICT(chat_id,user_id) DO UPDATE SET moves=min(moves,excluded.moves)""",
+                               (cid, uid, g["moves"]))
+                    db.commit()
+            else:
+                g["cover"] = now + .85
+    return view(g, now, best(db, cid, uid))
+
+
+def best(db, cid, uid):
+    row = db.execute("SELECT moves FROM tg_arcade_memory_best WHERE chat_id=? AND user_id=?", (cid, uid)).fetchone()
+    return row[0] if row else None
+
+
+def view(g, now, record):
+    return {"memory": dict(cells=[card if i in g["won"] or i in g["open"] else "" for i, card in enumerate(g["deck"])],
+                           solved=sorted(g["won"]), moves=g["moves"], best=record, revision=g["revision"],
+                           wait=max(0, round((g["cover"] - now)*1000)), complete=len(g["won"]) == len(g["deck"]))}
+
+
+async def dispatch(A, bot, uid, body, token, denied):
+    cid = group_id(body.get("group"), token)
+    action = body.get("action")
+    if cid is None or not A.enabled(cid) or action not in ("state", "memory_start", "memory_flip", "xo", "million"):
+        raise denied("صالة الألعاب غير متاحة. افتحها من قروب مفعّل.")
+    # Check real group membership on every operation; never authorize on a URL alone.
+    try:
+        member = await bot.get_chat_member(chat_id=cid, user_id=uid)
+        user = member.user
+        allowed = member.status in ("creator", "administrator", "member") or (
+            member.status == "restricted" and member.is_member and member.can_send_messages)
+    except Exception:
+        raise denied("تعذّر تأكيد عضويتك في القروب.")
+    if not allowed or user.is_bot or user.id != uid or not A.enabled(cid) or A.live.muted(cid, uid):
+        raise denied("الألعاب متوقفة أو غير متاحة لك في هذا القروب.")
+    if action in ("xo", "million"):
+        # Reuse existing session checks, consent, invitations and scoring.
+        async def feedback(text, **kwargs):
+            raise denied(text)
+        chat = SimpleNamespace(id=cid, type="supergroup")
+        up = SimpleNamespace(effective_chat=chat, effective_user=user, callback_query=None,
+                             effective_message=SimpleNamespace(reply_text=feedback))
+        if action == "xo":
+            await A.multi_start(up, SimpleNamespace(bot=bot), action)
+            room = A.MATCHES.get(cid)
+            if not room or room.get("a") != uid:
+                raise denied("لم تُفتح الدعوة.")
+        else:
+            await A.million.start(up, SimpleNamespace(bot=bot))
+            room = A.million.SESSIONS.get(cid)
+            if not room or room.get("starter") != uid:
+                raise denied("لم تُفتح الدعوة.")
+        if not A.enabled(cid):
+            raise denied("أوقف المالك الألعاب في القروب.")
+        return {"arena": room["id"]}
+    return play(A.db(), cid, uid, action, body)

@@ -11,6 +11,7 @@ import arcade_group as group
 import arcade_moderation as moderation
 import arcade_million as million
 import arcade_live as live
+import arcade_lobby as lounge
 import arcade_logo_bank as logos
 BANKS["logos"]=logos.build(bank_question)
 for _i,_cat in enumerate(("companies","clubs","cars","symbols","people","fiction")):
@@ -84,6 +85,7 @@ def install(g):
     db().commit()
     extra.install(__import__(__name__),g)
     group.install(__import__(__name__),g)
+    lounge.install(db())
     moderation.install(g)
     million.install(__import__(__name__),g)
 
@@ -94,6 +96,7 @@ def set_state(cid,uid,enabled=None,blocked=None):
         if match:
             cancel_timer(cid)
             live.close(match,"أوقفت الإدارة الألعاب.")
+        lounge.drop(cid)
         extra.disabled(cid)
         group.drop(cid)
         million.drop(cid)
