@@ -143,3 +143,12 @@ header small{color:var(--accent);font-weight:650}
 
 .million .presenter{border-color:#8b7754;background:linear-gradient(140deg,#192a3cec,#0b162ef5)}
 .million .presenter h2{color:#ffda8d}
+
+.million-wallet{position:sticky;top:4px;z-index:4;display:flex;justify-content:space-between;align-items:center;
+ gap:10px;background:#102639f5;border:1px solid #b39c65;border-radius:15px;padding:8px 12px;margin:10px 0;
+ box-shadow:0 3px 14px #09152160}
+.million-wallet small{display:block;line-height:1.2}
+.million-wallet strong{font-size:clamp(18px,5vw,24px);display:block;color:#ffe2a0;font-variant-numeric:tabular-nums}
+.million-wallet strong small{display:inline;font-size:.7em;color:inherit}
+.wallet-change{font-weight:750;white-space:nowrap}.wallet-change.up{color:#8df1b4}.wallet-change.down{color:#ffa497}
+.million .steps i:nth-child(3n+4){margin-right:0}.million .steps i:nth-child(5n+6){margin-right:4px}

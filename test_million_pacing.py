@@ -34,6 +34,7 @@ class MillionPacingTests(unittest.IsolatedAsyncioTestCase):
             self.assertAlmostEqual(million.view(room,1)["left"],million.view(room,2)["left"],delta=.03)
             arm.assert_called_with(room,30,million.resolve)
         self.assertIn("30 ثانية",million.RULES)
+        self.assertIn("٢٥ سؤالًا",million.RULES)
         self.assertNotIn("15 ثانية",million.RULES)
 
     async def test_unavailable_speaker_still_opens_with_full_time(self):

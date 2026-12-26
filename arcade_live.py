@@ -56,7 +56,7 @@ def close(s, reason):
     s["sent"].clear()
     s["ended"] = reason
     # Only a scored, two-player result may offer a rematch.
-    ttl = 75
+    ttl = 185 if s["kind"]=="million" and s.get("replay_until") else 75
     if s["kind"] == "xo" and s["phase"] == "finishing" and s.get("consented") and s.get("b"):
         s["rematch_until"] = time.monotonic() + REMATCH_WINDOW
         ttl = REMATCH_WINDOW + 15

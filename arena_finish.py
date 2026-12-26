@@ -47,6 +47,8 @@ def _engine():
     lib.espeak_Initialize.restype = c.c_int
     lib.espeak_SetVoiceByName.argtypes = [c.c_char_p]
     lib.espeak_SetVoiceByName.restype = c.c_int
+    lib.espeak_SetParameter.argtypes = [c.c_int,c.c_int,c.c_int]
+    lib.espeak_SetParameter.restype = c.c_int
     lib.espeak_SetSynthCallback.argtypes = [_CALLBACK]
     lib.espeak_SetSynthCallback.restype = None
     lib.espeak_Synth.argtypes = [c.c_void_p, c.c_size_t, c.c_uint, c.c_int, c.c_uint, c.c_uint, c.c_void_p, c.c_void_p]
@@ -65,6 +67,7 @@ def _speech(speech,compact=False):
         return None
     try:
         lib, rate = _engine()
+        lib.espeak_SetParameter(1,150 if compact else 175,0)
         source = c.create_string_buffer(speech.encode("utf-8"))
         _PCM.clear()
         error = lib.espeak_Synth(source, len(source), 0, 1, 0, 1, None, None)

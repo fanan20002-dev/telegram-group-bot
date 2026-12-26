@@ -1,7 +1,7 @@
 'use strict'
 const $ = id => document.getElementById(id)
 const tg = window.Telegram?.WebApp
-const room = new URLSearchParams(location.search).get('room')
+let room = new URLSearchParams(location.search).get('room')
 const esc = value => String(value??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const num = n => n.toLocaleString('ar-SA')
 let sound=true, audio, lastTick, previous, deadline=0, pollTimer, viewKey='', chatKey='', busy=false, running=true
@@ -268,11 +268,17 @@ function xo(s){
  html+='<div class="board">'+s.cells.map((v,i)=>'<button aria-label="الخانة '+(i+1)+' '+v+'" data-cell="'+i+'" class="cell '+(s.line.includes(i)?'win':'')+'" '+(end||v||s.turn!==s.me?'disabled':'')+'>'+(v?mark(v):'')+'</button>').join('')+'</div>'
  return html+(end?'':'<button id="resign" class="secondary" data-act="resign">انسحاب من المباراة</button>')
 }
+function walletHUD(s){
+ if(s.status==='audience')return ''
+ const label=s.phase==='finished'||s.status==='cashed'?'رصيدك النهائي':'رصيدك الحالي'
+ const change=s.delta?'<span class="wallet-change '+(s.delta>0?'up':'down')+'">'+(s.delta>0?'+':'−')+num(Math.abs(s.delta))+'</span>':''
+ return '<div class="million-wallet" aria-label="'+label+'"><div><small>'+label+' · افتراضي</small><strong>'+num(s.prize||0)+' <small>ريال</small></strong></div>'+change+'</div>'
+}
 function million(s){
  const stop=s.host?button('stop','إيقاف المسابقة','secondary action'):''
  if(s.phase==='lobby'){
   const joined=s.status==='active'
-  return '<div class="panel"><div class="beams"><small>الجائزة الكبرى · ريال افتراضي</small><b class="prize">١٬٠٠٠٬٠٠٠</b></div>'+
+  return walletHUD(s)+'<div class="panel"><div class="beams"><small>الجائزة الكبرى · ريال افتراضي</small><b class="prize">١٬٠٠٠٬٠٠٠</b></div>'+
    '<div class="row status"><span>المتسابقون · '+num(s.count)+'</span>'+clock+'</div>'+
    '<div class="rules">'+esc(s.rules.split('\n').slice(2).join('\n'))+'</div><div class="stack">'+
    (joined?'<strong>تم تسجيل موافقتك</strong>'+button('decline','انسحاب من التسجيل','secondary'):button('join','أوافق على القسم والشروط'))+
@@ -280,19 +286,28 @@ function million(s){
  }
  if(s.phase==='reading'||s.phase==='publishing'){
   const reading=s.phase==='reading'
-  return '<div class="panel presenter"><small>السؤال '+num(s.stage)+' من ١٥</small><h2>'+
+  return walletHUD(s)+'<div class="panel presenter"><small>السؤال '+num(s.stage)+' من '+num(s.rounds||25)+'</small><h2>'+
    (reading?'🎙️ المقدّم يقرأ السؤال':'جارٍ تجهيز السؤال…')+'</h2>'+
    '<p>يظهر السؤال والخيارات بعد القراءة، ثم يبدأ وقت الإجابة للجميع.</p></div>'+stop
  }
  const end=s.phase==='finished',aud=s.status==='audience',done=s.choice!=null
- let html=end?'<div class="result"><h2>'+(s.status==='winner'?'🏆 فزت بالمليون!':'انتهت المسابقة')+'</h2>'+esc(s.result)+
-  (aud?'':'<p>'+num(s.solved)+' إجابة صحيحة · '+num(s.points)+' نقطة</p>')+'<small>الجوائز افتراضية فقط</small></div>':''
+ const leave=button('exit','خروج','secondary')
+ if(end)return walletHUD(s)+'<div class="result"><h2>'+(s.status==='winner'?'🏆 فزت بالمليون!':s.status==='cashed'?'💰 حفظت رصيدك':'انتهت المسابقة')+'</h2>'+esc(s.result)+
+  (aud?'':'<p>'+num(s.solved)+' إجابة صحيحة · '+num(s.points)+' نقطة</p>')+'<small>الجوائز افتراضية فقط</small><div class="stack">'+
+  (s.canReplay?button('million_replay','🔄 إعادة اللعبة'):'')+leave+'</div></div>'
+ if(s.status==='cashed')return walletHUD(s)+'<div class="result"><h2>💰 حفظت رصيدك الافتراضي</h2><div class="stack">'+leave+'</div></div>'
+ if(s.phase==='decision'){
+  return walletHUD(s)+'<div class="panel presenter"><div class="row"><h2>'+ (s.cashout?'وصلت إلى خيار حفظ الرصيد':'بانتظار قرار اللاعبين')+'</h2>'+clock+'</div>'+
+   (s.cashout?'<p>تحفظ رصيدك الافتراضي الآن أو تكمل نحو المليون. إذا انتهت المهلة يُحفظ رصيدك.</p><div class="stack">'+
+    button('cashout','💰 احفظ رصيدي وانسحب')+button('keep_playing','أكمل اللعب','secondary')+'</div>':'')+'</div>'+stop
+ }
+ let html=walletHUD(s)
  if(!s.options)return html
  const locked=end||s.phase!=='open'||done||s.status==='eliminated'
- html+='<div class="row"><strong>'+esc(s.title)+' · '+num(s.stage)+' / ١٥</strong>'+(end?'':clock)+'</div>'+
-  '<div class="steps">'+Array.from({length:15},(_,i)=>'<i class="'+(i+1===s.stage?'current':i<s.stage?'past':'')+'"></i>').join('')+'</div>'+
+ html+='<div class="row"><strong>'+esc(s.title)+' · '+num(s.stage)+' / '+num(s.rounds||25)+'</strong>'+(end?'':clock)+'</div>'+
+  '<div class="steps">'+Array.from({length:s.rounds||25},(_,i)=>'<i class="'+(i+1===s.stage?'current':i<s.stage?'past':'')+'"></i>').join('')+'</div>'+
   '<div class="question"><small>هدف المرحلة · '+num(s.goal)+' ريال افتراضي</small><h2>'+esc(s.prompt)+'</h2>'+
-  '<small>'+(aud?'تصويت الجمهور':s.status==='eliminated'?'خرجت من المنافسة':num(s.points)+' نقطة · الرصيد '+num(s.prize))+'</small></div>'
+  '<small>'+(aud?'تصويت الجمهور':s.status==='eliminated'?'خرجت من المنافسة':num(s.points)+' نقطة')+'</small></div>'
  html+='<div class="answers">'+s.options.map((v,i)=>{
   const style=s.reveal?.answer===i?'correct':s.choice===i?(s.reveal?'wrong':'selected'):''
   const removed=s.keep&&!s.keep.includes(i)&&!s.reveal
@@ -325,7 +340,7 @@ function showChat(items){
 }
 let quizCelebrated=false
 function celebrateQuiz(s){
- if(quizCelebrated||s.kind!=='million'||s.phase!=='finished'||!s.hasWinner||document.hidden)return
+ if(quizCelebrated||s.kind!=='million'||!(s.phase==='finished'&&s.hasWinner||s.status==='cashed')||document.hidden)return
  quizCelebrated=true
  effect('applause')
  const shower=document.createElement('div')
@@ -404,6 +419,14 @@ async function request(action='state',extra={}){
    notice(data.error);return
   }
   ok=true
+  if(data.go&&data.state){
+   room=data.go
+   try{const url=new URL(location.href);url.searchParams.set('room',room);history.replaceState(null,'',url)}catch{}
+   previous=null;viewKey='';quizCelebrated=false;quizClockStamp=undefined;stopQuestionVoice(true)
+   running=true
+   if(!document.hidden)render(data.state)
+   return
+  }
   Voice.settled(action,true)
   if(action==='chat'&&$('message').value===extra.text)$('message').value=''
   if(!document.hidden)render(data)
@@ -422,6 +445,7 @@ async function request(action='state',extra={}){
     for(const btn of panel.querySelectorAll('button'))btn.disabled=false
    }
   }
+  if(action==='million_replay'){const retry=$('stage').querySelector('[data-act=million_replay]');if(retry)retry.disabled=false}
   busy=false
   const next=queued.shift()
   if(next&&running)request(...next)
@@ -434,6 +458,10 @@ $('stage').onclick=e=>{
  if(!b||b.disabled)return
  unlock()
  const action=b.dataset.act
+ if(action==='million_replay'){
+  running=true;b.disabled=true
+  return void request(action)
+ }
  if(action==='hear_result'){
   if(!sound)return notice('شغّل المؤثرات أولًا لسماع النتيجة.')
   return void playFinish(previous,true)
