@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 import arcade_million as million
 import student_web
+import million_result_voice
 
 
 class MillionPacingTests(unittest.IsolatedAsyncioTestCase):
@@ -14,15 +15,15 @@ class MillionPacingTests(unittest.IsolatedAsyncioTestCase):
         arm=Mock()
         with patch.multiple(million, running=lambda s:True, active_players=lambda s:{1:{}},
                             draw=lambda *a:(1,NS(prompt="سؤال",answer="أ",wrong=("ب","ج","د"))),
-                            arm=arm,db=lambda:Mock()), patch.object(million.arena_finish,"quiz_prompt",return_value=("zw==",3)):
+                            arm=arm,db=lambda:Mock()), patch.object(million.arena_quiz_voice,"load",return_value=("zw==",3)):
             await million.show(room)
             self.assertEqual(room["phase"],"reading")
             self.assertNotIn("prompt",million.view(room,2))
             spoken=await million.play(room,NS(id=2),"quiz_prompt_audio",room["stamp"])
-            self.assertEqual(spoken["wav"],"zw==")
+            self.assertEqual(spoken["audio"],"zw==")
             self.assertGreater(spoken["startsIn"],0)
             stale=await million.play(room,NS(id=2),"quiz_prompt_audio","old-stamp")
-            self.assertIsNone(stale["wav"])
+            self.assertIsNone(stale["audio"])
             await million.play(room,NS(id=2),"0",room["stamp"])
             self.assertEqual(room["audience"],{})
             arm.assert_called_once_with(room,million.READ_LEAD+3+.25,million.open_question)
@@ -42,10 +43,29 @@ class MillionPacingTests(unittest.IsolatedAsyncioTestCase):
         arm=Mock()
         with patch.multiple(million,running=lambda s:True,active_players=lambda s:{1:{}},
                             draw=lambda *a:(1,NS(prompt="سؤال",answer="أ",wrong=("ب","ج","د"))),
-                            arm=arm,db=lambda:Mock()),patch.object(million.arena_finish,"quiz_prompt",return_value=None):
+                            arm=arm,db=lambda:Mock()),patch.object(million.arena_quiz_voice,"load",return_value=None):
             await million.show(room)
         self.assertEqual(room["phase"],"open")
         arm.assert_called_once_with(room,30,million.resolve)
+
+    async def test_personal_result_is_only_available_to_the_scored_player(self):
+        room={"stamp":"r","phase":"between","answer_results":{1:(True,25000),3:(False,-25000)},
+              "players":{1:{"name":"خالد"},3:{"name":"أحمد"}}}
+        with patch.object(million_result_voice,"audio",return_value=None):
+            won=await million.play(room,NS(id=1),"quiz_result_audio","r")
+            self.assertEqual(won["speech"],"ممتاز يا خالد. ربحت خمسة وعشرين ألف ريال.")
+            lost=await million.play(room,NS(id=3),"quiz_result_audio","r")
+            self.assertEqual(lost["speech"],"للأسف يا أحمد. خسرت خمسة وعشرين ألف ريال.")
+            self.assertIsNone((await million.play(room,NS(id=2),"quiz_result_audio","r"))["audio"])
+            self.assertIsNone((await million.play(room,NS(id=1),"quiz_result_audio","stale"))["audio"])
+
+    def test_reveal_window_covers_five_second_applause(self):
+        room={}
+        with patch.object(million,"arm") as arm:
+            million.schedule_next(room)
+        self.assertEqual(room["phase"],"between")
+        self.assertGreaterEqual(million.REVEAL_SECONDS,6)
+        arm.assert_called_once_with(room,million.REVEAL_SECONDS,million.advance)
 
     def test_topic_rotation_depletion_and_per_group_history(self):
         conn=sqlite3.connect(":memory:")
@@ -71,7 +91,7 @@ class MillionPacingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(conn.execute("SELECT cycle FROM tg_million_decks WHERE chat_id=-102 AND level=0").fetchone(),(1,))
 
     def test_original_score_is_shipped_and_cacheable(self):
-        handler=NS(path="/arena/quiz-score-v1.mp3",send_response=Mock(),send_header=Mock(),end_headers=Mock(),wfile=NS(write=Mock()))
+        handler=NS(path="/arena/quiz-score-v2.mp3",send_response=Mock(),send_header=Mock(),end_headers=Mock(),wfile=NS(write=Mock()))
         self.assertTrue(student_web.handle_get(handler,handler.path))
         handler.send_response.assert_called_once_with(200)
         headers=dict(c.args for c in handler.send_header.call_args_list)

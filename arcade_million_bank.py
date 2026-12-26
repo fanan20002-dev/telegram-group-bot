@@ -1,8 +1,27 @@
 """Deterministic original five-level bank for the group Million challenge."""
 import random, hashlib
-from arcade_banks import CAPITALS,FACTS,q
+from arcade_banks import CAPITALS as SOURCE_CAPITALS,FACTS,q
 from arcade_group_banks import BANKS as GROUP_BANKS,norm
 from arcade_group_banks import Q
+
+# Display forms for the Million bank only. City-state names explicitly refer
+# to the city, and عُمان (the country) is not confused with عمّان (the city).
+COUNTRY_NAMES={"عمان":"عُمان","الإمارات":"الإمارات العربية المتحدة"}
+CAPITAL_NAMES={
+    "الكويت":"مدينة الكويت","بنما":"مدينة بنما","مكسيكو":"مدينة مكسيكو",
+    "غابورون":"غابوروني","نيودلهي":"نيودلهي","أنتاناناريفو":"أنتاناناريفو",
+    "الجزائر":"مدينة الجزائر","تونس":"مدينة تونس",
+}
+CAPITALS=[(COUNTRY_NAMES.get(country,country),CAPITAL_NAMES.get(capital,capital))
+          for country,capital in SOURCE_CAPITALS]
+
+
+def capital_candidates(index):
+    # Keep near countries together when we have enough distractors; retain
+    # official variants rather than inventing look-alike spellings.
+    starts=(0,20,52,78,93,95,len(CAPITALS))
+    lo,hi=next((a,b) for a,b in zip(starts,starts[1:]) if a<=index<b)
+    return CAPITALS[lo:hi] if hi-lo>=4 else CAPITALS
 
 # Short stable facts, no reliance on current officeholders or search.
 CULTURE=[
@@ -149,9 +168,10 @@ def build(topics=None):
     fact(0,FACTS);fact(0,CULTURE[:32]);fact(1,CULTURE[32:45]);fact(2,CULTURE[45:])
     for idx,(country,cap) in enumerate(CAPITALS):
         l=0 if idx<20 else 1 if idx<55 else 2 if idx<80 else 3
-        put(l,f"ما عاصمة {country}؟",cap,rng.sample(list(dict.fromkeys(b for a,b in CAPITALS if norm(b)!=norm(cap))),3),"geography")
+        nearby=capital_candidates(idx)
+        put(l,f"ما عاصمة {country}؟",cap,rng.sample(list(dict.fromkeys(b for a,b in nearby if norm(b)!=norm(cap))),3),"geography")
         if idx>=20:
-            put(min(l+1,4),f"أي دولة عاصمتها {cap}؟",country,rng.sample([a for a,b in CAPITALS if norm(a)!=norm(country)],3),"geography")
+            put(min(l+1,4),f"أي دولة عاصمتها {cap}؟",country,rng.sample([a for a,b in nearby if norm(a)!=norm(country)],3),"geography")
     # Existing factual biographical questions, distributed by complexity rather than current events.
     people=list(GROUP_BANKS["whoami"]);rng.shuffle(people)
     for i,item in enumerate(people):

@@ -71,7 +71,7 @@ class WalletSession(unittest.IsolatedAsyncioTestCase):
         self.u=[N(id=i,full_name=f"لاعب {i}") for i in (1,2,3)]
         for ctx in (patch.object(million,"SESSIONS",{}),patch.object(million,"TIMERS",{}),
                     patch.object(live,"ROOMS",{}),patch.object(million,"A",self.arc),patch.object(million,"CORE",{}),
-                    patch.object(arena_finish,"quiz_prompt",return_value=("AA==",.7))):
+                    patch.object(million.arena_quiz_voice,"load",return_value=("AA==",.7))):
             ctx.start();self.addCleanup(ctx.stop)
         million.install(self.arc,{"db":self.db,"now":lambda:"today","GAME_LABELS":{},"game_day":lambda:N(isoformat=lambda:"today")})
         self.s=dict(cid=self.chat.id,chat=self.chat,bot=self.bot,id="original",stamp="old",starter=1,

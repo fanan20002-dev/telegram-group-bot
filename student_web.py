@@ -35,6 +35,7 @@ SUB_FIELDS=("name","lecture","discussion")
 MASKS={"follow":28,"live":3,"homework":3}
 ASSETS={
  "/arena/quiz-score-v1.mp3":("quiz_score_v1.mp3","audio/mpeg"),
+ "/arena/quiz-score-v2.mp3":("quiz_score_v2.mp3","audio/mpeg"),
  "/arena/quiz-hero-v1.svg":("quiz_hero_v1.svg","image/svg+xml"),
  "/colors/":("color_control.html","text/html; charset=utf-8"),
  "/colors/style.css":("color_control.css","text/css; charset=utf-8"),
@@ -252,7 +253,7 @@ def send_private_png(token,uid,photo):
 def send(handler,status,content,ctype,extra=None):
     handler.send_response(status)
     handler.send_header("Content-Type",ctype);handler.send_header("Content-Length",str(len(content)))
-    handler.send_header("Cache-Control", "public, max-age=31536000, immutable" if getattr(handler,"path","").split("?",1)[0] in ("/arena/quiz-score-v1.mp3","/arena/quiz-hero-v1.svg") and status==200 else "no-store, private, max-age=0")
+    handler.send_header("Cache-Control", "public, max-age=31536000, immutable" if getattr(handler,"path","").split("?",1)[0] in ("/arena/quiz-score-v1.mp3","/arena/quiz-score-v2.mp3","/arena/quiz-hero-v1.svg") and status==200 else "no-store, private, max-age=0")
     handler.send_header("X-Content-Type-Options","nosniff");handler.send_header("Referrer-Policy","no-referrer")
     if ctype.startswith("text/html"):
         ws = ""

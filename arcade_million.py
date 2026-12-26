@@ -1,6 +1,7 @@
 """Original group Million Challenge; virtual prizes, verified consent, durable records."""
 import arcade_live as live
-import arena_finish
+import arena_quiz_voice
+import million_result_voice
 import million_balance as wallet
 import asyncio, io, json, logging, math, random, time, uuid
 from PIL import Image, ImageDraw, ImageFont, features
@@ -13,6 +14,7 @@ SESSIONS={};TIMERS={};ART={};BOARDS={};REFRESH={}
 PRIZES=wallet.PRIZES
 QUESTION_SECONDS=30
 READ_LEAD=1.5
+REVEAL_SECONDS=7
 STAGES=("البداية","التحدي","الاحتراف","النخبة","المليون")
 COLORS=("#40bba5","#62a6ff","#bd94ff","#eca95a","#efc76a")
 RULES=f"""💰 مسابقة المليون
@@ -38,6 +40,7 @@ def install(a,g):
     global CORE,A
     A=a;CORE=g
     g["GAME_LABELS"]["million"]="💰 مسابقة المليون"
+    if g.get("__name__")=="__main__":million_result_voice.warm()
     db().executescript("""
     CREATE TABLE IF NOT EXISTS tg_million_decks(
       chat_id INTEGER NOT NULL,level INTEGER NOT NULL,remaining TEXT NOT NULL,cycle INTEGER NOT NULL DEFAULT 1,
@@ -201,6 +204,7 @@ async def start(up,ctx):
         arm(s,60,begin)
     except Exception:drop(cid);raise
 async def begin(s):
+    million_result_voice.warm()
     if not running(s) or s["phase"]!="lobby":return
     s["phase"]="starting";cancel_timer(s)
     if not s["players"]:return await finish(s,"لم ينضم أي متسابق.",cancelled=True)
@@ -221,7 +225,7 @@ async def show(s):
     stamp=s["stamp"]
     s["deadline"]=time.monotonic()+2.5
     try:
-        clip=await asyncio.wait_for(asyncio.to_thread(arena_finish.quiz_prompt,item.prompt),timeout=2.4)
+        clip=await asyncio.wait_for(asyncio.to_thread(arena_quiz_voice.load,key),timeout=2.4)
     except (TimeoutError,ValueError):
         clip=None
     if not running(s) or stamp!=s["stamp"] or s["phase"]!="publishing":
@@ -259,9 +263,11 @@ async def resolve(s):
     if not running(s) or s["phase"]!="open":return
     s["phase"]="resolving";cancel_timer(s);r=s["round"];first=s["first"]
     notices=[]
+    s["answer_results"]={}
     for uid,p in active_players(s).items():
         correct=s["answers"].get(uid)==s["correct"]
         wallet.apply_answer(p,correct)
+        s["answer_results"][uid]=(correct,p["delta"])
         if correct:
             pts=5 if uid==first else 1;p["points"]+=pts
             if uid==first:p["speedwins"]+=1
@@ -281,7 +287,7 @@ async def resolve(s):
 
 
 def schedule_next(s):
-    s["phase"]="between";s["deadline"]=time.monotonic()+3;arm(s,3,advance)
+    s["phase"]="between";s["deadline"]=time.monotonic()+REVEAL_SECONDS;arm(s,REVEAL_SECONDS,advance)
 
 
 async def after_decisions(s):
@@ -303,6 +309,7 @@ async def advance(s):
     if not running(s) or s["phase"]!="between":return
     s["round"]+=1
     s.pop("reveal",None)
+    s.pop("answer_results",None)
     await show(s)
 
 
@@ -421,7 +428,10 @@ def view(s,uid,note=""):
             data.update(half=p["half"],audience=p["audience"])
             if p.get("help_stamp")==s["stamp"]:
                 data.update(keep=p.get("keep"),votes=p.get("votes"))
-        if "reveal" in s:data["reveal"]=s["reveal"].copy()
+        if "reveal" in s:
+            data["reveal"]=s["reveal"].copy()
+            if uid in s.get("answer_results",{}):
+                data["answerOutcome"]="correct" if s["answer_results"][uid][0] else "wrong"
     return data
 
 
@@ -431,8 +441,15 @@ async def play(s,user,act,stamp):
     if act=="quiz_prompt_audio":
         if (running(s) and stamp==s["stamp"] and s["phase"]=="reading"
                 and s.get("reading_audio") and s["deadline"]>time.monotonic()):
-            return {"wav":s["reading_audio"],"startsIn":s["read_start"]-time.monotonic()}
-        return {"wav":None}
+            return {"audio":s["reading_audio"],"startsIn":s["read_start"]-time.monotonic()}
+        return {"audio":None}
+    if act=="quiz_result_audio":
+        result=s.get("answer_results",{}).get(uid)
+        if stamp!=s["stamp"] or s.get("phase") not in ("between","decision","finished") or not result:
+            return {"audio":None}
+        speech=million_result_voice.phrase(s["players"][uid]["name"],*result)
+        audio=await asyncio.to_thread(million_result_voice.audio,speech)
+        return {"audio":audio,"speech":speech if not audio else ""}
     if act=="state" or "ended" in s:return view(s,uid)
     if not running(s) or s["stamp"]!=stamp:return view(s,uid,"تغيّرت المرحلة.")
     if act=="stop" and uid==s["starter"]:

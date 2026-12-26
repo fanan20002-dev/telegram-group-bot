@@ -22,8 +22,8 @@ class Audio{
 const context={window:{AudioContext:Audio,addEventListener(){},Telegram:{WebApp:{initData:'test'}}},document,location:{search:''},URLSearchParams,AbortSignal,Uint8Array,atob,
  performance:{now:()=>t},Voice:{device:"test"},localStorage:{},setInterval(){},clearTimeout,setTimeout:(fn,ms)=>setTimeout(fn,Math.min(ms,10)),celebrateEffects:[],
  fetch:async (url,opts)=>{
- if(url==='/api/arena'){assert.equal(JSON.parse(opts.body).action,'quiz_prompt_audio');events.push('voice_fetch');return {ok:true,json:async()=>({wav:'AA==',startsIn:.6})}}
- assert.equal(url,'/arena/quiz-score-v1.mp3');events.push('fetch');return {ok:true,arrayBuffer:async()=>new ArrayBuffer(1)}
+ if(url==='/api/arena'){const action=JSON.parse(opts.body).action;if(action==='quiz_result_audio'){events.push('result_fetch');return {ok:true,json:async()=>({audio:'AA=='})}}assert.equal(action,'quiz_prompt_audio');events.push('voice_fetch');return {ok:true,json:async()=>({audio:'AA==',startsIn:.6})}}
+ assert.equal(url,'/arena/quiz-score-v2.mp3?v=lahzat-alhasm1');events.push('fetch');return {ok:true,arrayBuffer:async()=>new ArrayBuffer(1)}
 }};
 vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(__dirname,'arena.js'),'utf8'),context)
 const run=(code)=>vm.runInContext(code,context)
@@ -58,13 +58,21 @@ const idle=()=>new Promise(r=>setImmediate(r))
  t=32000;run('tick();tick()')
  t=56000;run('tick();tick()')
  t=61000;run('tick();tick()')
- assert.deepEqual(context.celebrateEffects.splice(0),['quiz_tick','tick','quiz_time'])
+ assert.deepEqual(context.celebrateEffects.splice(0),['quiz_tick','quiz_urgent','quiz_time'])
 
  run("celebrateQuiz({kind:'million',phase:'open',hasWinner:true});celebrateQuiz({kind:'million',phase:'finished',hasWinner:false});celebrateQuiz({kind:'xo',phase:'finished',hasWinner:true})")
  assert.equal(overlays.length,0)
  run("celebrateQuiz({kind:'million',phase:'finished',hasWinner:true});celebrateQuiz({kind:'million',phase:'finished',hasWinner:true})")
  assert.equal(overlays.length,1);assert.equal(overlays[0].children.length,14)
  assert.deepEqual(context.celebrateEffects,['applause'])
+ context.celebrateEffects.length=0
+ assert.equal(run("previous={kind:'million',stamp:'r',phase:'open'}; quizResultEffect({kind:'million',stamp:'r',answerOutcome:'correct'},previous)"),true)
+ await idle();await idle()
+ assert.deepEqual(context.celebrateEffects,['quiz_applause'])
+ assert.ok(events.includes('result_fetch'))
+ assert.equal(run("previous.answerOutcome='correct';quizResultEffect({kind:'million',stamp:'r',answerOutcome:'correct'},previous)"),false)
+ assert.equal(run("previous={kind:'million',stamp:'s',phase:'open'}; quizResultEffect({kind:'million',stamp:'s',answerOutcome:'wrong'},previous)"),true)
+ assert.deepEqual(context.celebrateEffects,['quiz_applause','wrong'])
  const playing=run("million({phase:'open',status:'active',host:false,rounds:25,stage:4,prize:25000,delta:-25000,title:'البداية',prompt:'سؤال',options:['أ','ب','ج','د'],goal:125000,points:1})")
  assert.match(playing,/رصيدك الحالي/)
  assert.match(playing,/٢٥[٬,]٠٠٠/)
