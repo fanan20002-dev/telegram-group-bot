@@ -11,6 +11,15 @@ import arcade_group as group
 import student_web
 
 
+class SQLiteProxy:
+    """Match the bot's thread-local database API (normal method forwarding only)."""
+    def __init__(self, connection):
+        self.connection = connection
+
+    def __getattr__(self, name):
+        return getattr(self.connection, name)
+
+
 class LoungeTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.db = sqlite3.connect(":memory:")
@@ -98,6 +107,7 @@ class LoungeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(live.Denied):await self.act("join_code",code="2345ABCD")
 
     async def test_farm_reuses_verified_group_gate_and_persists_when_disabled(self):
+        self.A.db = lambda: SQLiteProxy(self.db)
         self.assertEqual(await self.act("farm_open"),{"farm":True})
         farm=(await self.act("farm_state"))["farmState"]
         self.assertEqual(farm["coins"],500)
@@ -110,6 +120,18 @@ class LoungeTests(unittest.IsolatedAsyncioTestCase):
         lounge.FARM_MEMBERS.clear()
         self.bot.get_chat_member.return_value.status="left"
         with self.assertRaises(live.Denied):await self.act("farm_state")
+
+    async def test_failed_farm_action_rolls_back_only_its_own_changes(self):
+        self.A.db = lambda: SQLiteProxy(self.db)
+        self.db.execute("CREATE TABLE unrelated (saved INTEGER)")
+        self.db.execute("INSERT INTO unrelated VALUES (1)")
+        with self.assertRaises(live.Denied):
+            await self.act("farm_plant", crop="wheat", op="invalid")
+        self.assertTrue(self.db.in_transaction)
+        self.assertEqual(self.db.execute("SELECT saved FROM unrelated").fetchall(), [(1,)])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM farm_yards").fetchone()[0], 0)
+        self.db.rollback()
+        self.assertEqual(self.db.execute("SELECT saved FROM unrelated").fetchall(), [])
 
     async def test_central_stop_during_membership_await(self):
         async def fetching(*args,**kwargs):

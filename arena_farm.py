@@ -1,5 +1,6 @@
 """Persistent group farm; the Telegram lounge authorizes all actors before entry."""
 import logging
+from contextlib import contextmanager
 import farm_economy as e
 
 def install(db):
@@ -390,10 +391,24 @@ SOCIAL={"visit","transfer","message","block","find"}
 DEBT={"loan_offer","loan_accept","loan_decline","loan_pay","loan_collect","loan_auto","loan_asset","loan_extend","loan_extend_ok"}
 MUTATIONS=(BARN|WORK_ACTIONS|EXCHANGE|SOCIAL|DEBT|{"contribute"})-{"find","visit"}
 
+@contextmanager
+def farm_transaction(db):
+    # The live bot passes a thread-local proxy: it forwards SQLite methods but
+    # not Python's context-manager protocol. A savepoint also isolates the farm
+    # from other pending writes on the event-loop connection.
+    db.execute("SAVEPOINT farm_action")
+    try:
+        yield
+        db.execute("RELEASE SAVEPOINT farm_action")
+    except BaseException:
+        db.execute("ROLLBACK TO SAVEPOINT farm_action")
+        db.execute("RELEASE SAVEPOINT farm_action")
+        raise
+
 def dispatch(db,cid,user,name,action,body):
     t=e.now()
     if action not in MUTATIONS|SOCIAL|{"state","away"}:raise e.FarmError("الإجراء غير متاح.")
-    with db:
+    with farm_transaction(db):
         y,me=open_yard(db,cid,user,name,t)
         timed_units(y,t)
         session=body.get("tab")
