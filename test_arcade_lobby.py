@@ -75,6 +75,58 @@ class LoungeTests(unittest.IsolatedAsyncioTestCase):
         await lounge.launch(self.A,up,ctx,self.group,self.token,"https://example.com")
         self.assertNotIn("reply_markup",send.await_args.kwargs)
 
+    async def test_shared_farm_opens_repeatable_personal_yard_for_an_outside_verified_user(self):
+        original=(await self.act("farm_state"))["farmState"]
+        link=original["shareUrl"]
+        shared="f_"+lounge.link_key(self.cid,self.token,"farm-share")
+        self.assertEqual(link,"https://t.me/test_bot?start=lounge_"+shared)
+        with patch.dict("os.environ",{"FARM_MINI_APP_SHORT_NAME":"myfarm"}):
+            self.assertEqual(lounge.farm_url(self.bot,self.cid,self.token),
+                             "https://t.me/test_bot/myfarm?startapp="+shared)
+        send=AsyncMock()
+        receiver=NS(id=83,is_bot=False)
+        up=NS(effective_user=receiver,effective_message=NS(reply_text=send))
+        ctx=NS(bot=self.bot)
+        self.bot.get_chat_member.return_value=NS(user=receiver,status="left")
+        await lounge.launch(self.A,up,ctx,shared,self.token,"https://example.com")
+        entry=send.await_args.kwargs["reply_markup"].inline_keyboard[0][0]
+        self.assertEqual(entry.web_app.url,"https://example.com/farm/?group="+shared)
+        async def play(action="farm_state",key=shared,**fields):
+            data=await lounge.dispatch(self.A,self.bot,83,
+                {"group":key,"action":action,"uid":self.user.id,
+                 "to":original["me"]["serial"],**fields},self.token,live.Denied)
+            return data.get("farmState",data)
+        mine=await play()
+        self.assertNotEqual(mine["me"]["serial"],original["me"]["serial"])
+        self.assertTrue(mine["guest"])
+        self.assertEqual(mine["neighbors"],[])
+        self.assertEqual(mine["mail"],[])
+        self.assertEqual(mine["listing"],[])
+        for forbidden in ("farm_visit","farm_transfer","farm_message","farm_contribute","farm_buy_offer","xo","state"):
+            with self.assertRaises(live.Denied):await play(forbidden)
+        for bad in (self.group,"f_"+self.group,shared+"z"):
+            with self.assertRaises(live.Denied):await play(key=bad)
+        planted=await play("farm_plant",crop="wheat",op="guest-plant-test")
+        self.assertEqual(len(planted["plots"]),1)
+        self.assertEqual((await play())["me"],mine["me"])
+        self.assertEqual((await play())["shareUrl"],link)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM farm_yards").fetchone()[0],2)
+        # A member cannot read or contact a private guest as a neighbor.
+        regular=(await self.act("farm_state"))["farmState"]
+        self.assertEqual(regular["neighbors"],[])
+        with self.assertRaises(live.Denied):await self.act("farm_visit",to=mine["me"]["serial"])
+        self.bot.get_chat_member.return_value.status="kicked"
+        with self.assertRaises(live.Denied):await play()
+        await lounge.launch(self.A,up,ctx,shared,self.token,"https://example.com")
+        self.assertNotIn("reply_markup",send.await_args.kwargs)
+        # If they later join, the same farm and number are reused.
+        self.bot.get_chat_member.return_value.status="member"
+        joined=await play(key=self.group)
+        self.assertFalse(joined["guest"])
+        self.assertEqual(joined["me"],mine["me"])
+        self.assertEqual(joined["plots"],planted["plots"])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM farm_yards").fetchone()[0],2)
+
     async def test_state_does_not_post_and_explicit_buttons_reuse_game_handlers(self):
         await self.act("state")
         self.xo.assert_not_awaited()

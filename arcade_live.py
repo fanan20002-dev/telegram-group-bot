@@ -6,6 +6,7 @@ import re
 import secrets
 import time
 import arena_voice
+import arcade_usage
 import arena_finish as ending
 import arena_colors as color
 from collections import deque
@@ -539,6 +540,25 @@ async def dispatch_round(uid, body):
     return await A.million.play(s,user,action,body.get("stamp"))
 
 
+async def dispatch_with_counts(uid,body,token,lounge):
+    if lounge:
+        data=await A.lounge.dispatch(A,BOT,uid,body,token,Denied)
+        # Dispatch has already checked Telegram identity, group and access.
+        key=body.get("group")
+        cid=A.lounge.group_id(key,token)
+        if cid is None and isinstance(data.get("farmState"),dict):
+            cid=A.lounge.farm_share_group(key,token)
+        arcade_usage.add_lounge(A.db(),cid,uid,body.get("action"),data)
+        return data
+    data=await dispatch(uid,body)
+    if isinstance(data,dict):
+        if data.get("go") and isinstance(data.get("state"),dict):
+            arcade_usage.add_room(A.db(),ROOMS.get(data["go"]),data["state"])
+        elif data.get("phase"):
+            arcade_usage.add_room(A.db(),ROOMS.get(body.get("room")),data)
+    return data
+
+
 def handle(handler, token, web, *, lounge=False):
     """HTTP workers submit to the same event loop as game timers and scoring."""
     uid = web.verify_init_data(handler.headers.get("X-Telegram-Init-Data",""),token)
@@ -556,7 +576,7 @@ def handle(handler, token, web, *, lounge=False):
         return web.response(handler,400,{"error":"طلب غير صالح."})
     if not LOOP or not LOOP.is_running():
         return web.response(handler,503,{"error":"انتظر بدء الخدمة."})
-    request = A.lounge.dispatch(A, BOT, uid, body, token, Denied) if lounge else dispatch(uid,body)
+    request = dispatch_with_counts(uid,body,token,lounge)
     job = asyncio.run_coroutine_threadsafe(request, LOOP)
     try:
         result = job.result(timeout=12)

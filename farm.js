@@ -1,6 +1,8 @@
 'use strict';
 const tg=window.Telegram?.WebApp,$=id=>document.getElementById(id);
-const group=new URLSearchParams(location.search).get('group');
+const directStart=tg?.initDataUnsafe?.start_param;
+const group=new URLSearchParams(location.search).get('group')||
+ (typeof directStart==='string'&&/^f_[1-9]\d{0,15}_[a-f0-9]{32}$/.test(directStart)?directStart:null);
 const tabId=window.crypto?.randomUUID?.()??(Date.now().toString(36)+Math.random().toString(36).slice(2));
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=x=>Number(x||0).toLocaleString('ar-SA');
@@ -103,7 +105,7 @@ function renderWorld(){
    (p?button('harvest','احصد',{id:p.id})+(s.buildings.well&&!p.watered&&p.end>now()?button('water','اسقِها',{id:p.id},true):''):
     button('plant','ازرع قمحًا',{crop:'wheat',slot:i})+button('plant','ازرع طماطم',{crop:'tomato',slot:i},true))+'</div></div>';
  }).join('')+'</article>'+
- '<article class="card"><h2>مشروع القرية</h2>'+(project.done?'<p>اكتملت مشاريع القرية.</p>':'<p>'+esc(project.name)+'</p>'+Object.entries(project.need).map(([k,v])=>'<div class="line"><span>'+esc(product(k))+' '+num(project.current[k])+' / '+num(v)+'</span>'+button('contribute','ساهم',{item:k})+'</div>').join(''))+'</article>';
+ (s.guest?'':'<article class="card"><h2>مشروع القرية</h2>'+(project.done?'<p>اكتملت مشاريع القرية.</p>':'<p>'+esc(project.name)+'</p>'+Object.entries(project.need).map(([k,v])=>'<div class="line"><span>'+esc(product(k))+' '+num(project.current[k])+' / '+num(v)+'</span>'+button('contribute','ساهم',{item:k})+'</div>').join(''))+'</article>');
 }
 function renderAnimals(){
  const s=state;
@@ -129,14 +131,14 @@ function renderBuild(){
 function renderMarket(){
  const s=state;
  return '<article class="card"><h2>سوق القرية</h2><p class="note">المساحة الفاضية في المخزن: '+num(s.stockSpace)+'</p>'+
- Object.entries(products).map(([k,[label,buy,sell]])=>'<div class="line"><div><strong>'+esc(label)+'</strong> <small>عندك '+num(s.stock[k])+'</small></div><div class="buttons">'+button('buy','شراء '+num(buy)+' ❋',{item:k})+(s.stock[k]?button('sell','بيع '+num(sell)+' ❋',{item:k},true)+button('list','اعرض للاعبين',{item:k},true):'')+'</div></div>').join('')+'</article>'+
- '<article class="card"><h2>سوق اللاعبين</h2>'+(s.listing.length?s.listing.map(p=>'<div class="line"><span>'+num(p.qty)+' '+esc(product(p.item))+' · '+person(p.seller)+' · '+money(p.total)+'</span>'+button(p.mine?'unlist':'buy_offer',p.mine?'استرجع العرض':'اشترِ العرض',{offer:p.id},p.mine)+'</div>').join(''):'<p class="note">لا توجد عروض حاليًا.</p>')+'</article>';
+ Object.entries(products).map(([k,[label,buy,sell]])=>'<div class="line"><div><strong>'+esc(label)+'</strong> <small>عندك '+num(s.stock[k])+'</small></div><div class="buttons">'+button('buy','شراء '+num(buy)+' ❋',{item:k})+(s.stock[k]?button('sell','بيع '+num(sell)+' ❋',{item:k},true)+(!s.guest?button('list','اعرض للاعبين',{item:k},true):''):'')+'</div></div>').join('')+'</article>'+
+ (s.guest?'':'<article class="card"><h2>سوق اللاعبين</h2>'+(s.listing.length?s.listing.map(p=>'<div class="line"><span>'+num(p.qty)+' '+esc(product(p.item))+' · '+person(p.seller)+' · '+money(p.total)+'</span>'+button(p.mine?'unlist':'buy_offer',p.mine?'استرجع العرض':'اشترِ العرض',{offer:p.id},p.mine)+'</div>').join(''):'<p class="note">لا توجد عروض حاليًا.</p>')+'</article>');
 }
 function renderWallet(){
  const s=state;
- return '<article class="card"><h2>محفظتي · '+money(s.coins)+'</h2><p class="note">حد التحويل: ثلاث عمليات أو ١٬٥٠٠ عملة خلال ٢٤ ساعة، داخل القروب فقط.</p><div class="buttons">'+button('money_send','حوّل برقم المزارع')+button('loan_prepare','اعرض دينًا بلا فوائد',{},true)+'</div></article>'+
+ return (s.guest?'<article class="card"><h2>محفظتي · '+money(s.coins)+'</h2><p>التحويل والدين متاحان لأعضاء القروب.</p></article>':'<article class="card"><h2>محفظتي · '+money(s.coins)+'</h2><p class="note">حد التحويل: ثلاث عمليات أو ١٬٥٠٠ عملة خلال ٢٤ ساعة، داخل القروب فقط.</p><div class="buttons">'+button('money_send','حوّل برقم المزارع')+button('loan_prepare','اعرض دينًا بلا فوائد',{},true)+'</div></article>'+
  '<article class="card"><h2>الدين والسداد</h2><p class="note">لا ينتقل المبلغ قبل الموافقة والضمان. بعد الموعد يمكن السداد أو الخصم وفق العقد أو تمديد يتفق عليه الطرفان.</p>'+
- (s.debts.length?s.debts.map(d=>'<div class="line"><span>'+person(d.other)+' · '+money(d.left)+' باقي · '+esc(tstamp(d.due))+' '+(d.late&&d.state==='active'?'<b class="warn">متأخر</b>':'')+'</span><div class="buttons">'+debtButtons(d)+'</div></div>').join(''):'<p class="note">لا توجد عقود.</p>')+'</article>'+
+ (s.debts.length?s.debts.map(d=>'<div class="line"><span>'+person(d.other)+' · '+money(d.left)+' باقي · '+esc(tstamp(d.due))+' '+(d.late&&d.state==='active'?'<b class="warn">متأخر</b>':'')+'</span><div class="buttons">'+debtButtons(d)+'</div></div>').join(''):'<p class="note">لا توجد عقود.</p>')+'</article>')+
  '<article class="card"><h2>سجل المحفظة</h2>'+s.ledger.map(l=>'<div class="line"><span>'+esc(l.text)+'<br><small>'+esc(tstamp(l.at))+'</small></span><strong class="'+(l.delta<0?'warn':'good')+'">'+(l.delta>0?'+':'')+num(l.delta)+' ❋</strong></div>').join('')+'</article>';
 }
 function debtButtons(d){
@@ -157,12 +159,22 @@ function renderNeighbors(){
 }
 function render(){
  if(!state)return;
+ const usageBadge=$('gamePlayerCount'),usageCount=state.playerCount;
+ if(usageBadge&&Number.isInteger(usageCount)&&usageCount>=0){
+   usageBadge.hidden=false;
+   usageBadge.textContent='عدد اللاعبين: '+usageCount.toLocaleString('ar-SA');
+ }
+ if($('shareFarm'))$('shareFarm').hidden=!state.shareUrl;
+ if($('guestFarmNotice'))$('guestFarmNotice').hidden=!state.guest;
  $('app').hidden=false;$('who').textContent=state.me.name;$('serial').textContent=codeFmt(state.me.serial);$('money').textContent=num(state.coins)+' عملة';
  $('day').textContent=state.phase==='night'?'☾ ليل':state.phase==='dusk'?'🌇 غروب':'☀ نهار';
  $('nightLeft').textContent=state.phase==='night'?'الحظيرة '+(state.door?'مغلقة':'مفتوحة'):'حتى الليل '+num(Math.ceil(state.untilNight/60))+' د';
  $('danger').hidden=!state.nightAlert;
+ if(state.guest&&active==='neighbors')active='world';
  $('worldPanel').hidden=active!=='world';$('panel').hidden=active==='world';
- for(const tab of document.querySelectorAll('#tabs [data-tab]'))tab.setAttribute('aria-selected',String(tab.dataset.tab===active));
+ for(const tab of document.querySelectorAll('#tabs [data-tab]')){
+   tab.hidden=!!state.guest&&tab.dataset.tab==='neighbors';tab.setAttribute('aria-selected',String(tab.dataset.tab===active));
+ }
  if(active==='world')renderWorld();
  else $('panel').innerHTML=({animals:renderAnimals,build:renderBuild,market:renderMarket,wallet:renderWallet,neighbors:renderNeighbors}[active]||renderAnimals)();
  refreshTimers();
@@ -281,6 +293,23 @@ function debtForm(a,d){
   confirm('تأكيد إجراء المحفظة',lead+'<p>'+esc(word)+'</p>',a,{loan});
  }
 }
+function shareFarm(){
+ const link=state?.shareUrl;
+ if(typeof link!=='string'||!/^https:\/\/t\.me\/[A-Za-z0-9_]+(?:\?start=lounge_f_|\/[A-Za-z0-9_]+\?startapp=f_)[0-9]+_[a-f0-9]{32}$/.test(link))return;
+ const share='https://t.me/share/url?url='+encodeURIComponent(link)+'&text='+encodeURIComponent('🌾 العب مزرعتي: افتح مزرعتك بحسابك داخل القروب.');
+ form('مشاركة مزرعتي','<p>أرسل الرابط لزميلك. يفتح مزرعته بحسابه، وما يعطيه صلاحية على مزرعتك أو يضيفه للقروب. الضيف يزرع ويتاجر مع السوق المباشر فقط.</p><label>رابط اللعبة<input id="farmInviteUrl" readonly dir="ltr" value="'+esc(link)+'"></label><p><a href="'+esc(share)+'" target="_blank" rel="noopener noreferrer">شارك في تيليجرام</a></p>',async()=>{
+   const input=$('farmInviteUrl');
+   try{
+     await navigator.clipboard.writeText(link);
+     $('modalStatus').textContent='تم نسخ الرابط.';
+   }catch{
+     input.focus();input.select();input.setSelectionRange?.(0,link.length);
+     $('modalStatus').textContent='اضغط مطولًا على الرابط المحدد وانسخه.';
+   }
+ },'نسخ الرابط');
+}
+if($('shareFarm'))$('shareFarm').onclick=shareFarm;
+
 document.addEventListener('click',async ev=>{
  const b=ev.target.closest('[data-act]');if(!b||!state)return;
  unlock();

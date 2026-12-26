@@ -3,6 +3,7 @@ import arena_farm as farm
 import farm_economy
 import hashlib
 import hmac
+import os
 import random
 import re
 import time
@@ -18,20 +19,41 @@ TTL = 900
 ROUND_SECONDS = 60
 
 
-def link_key(cid, token):
-    tag = hmac.new(token.encode(), f"arcade-lobby:v1:{cid}".encode(), hashlib.sha256)
+def link_key(cid, token, purpose="arcade-lobby"):
+    tag = hmac.new(token.encode(), f"{purpose}:v1:{cid}".encode(), hashlib.sha256)
     return f"{abs(cid)}_{tag.hexdigest()[:32]}"
 
 
-def group_id(key, token):
+def group_id(key, token, purpose="arcade-lobby"):
     if not token or not isinstance(key, str) or not re.fullmatch(r"[1-9][0-9]{0,15}_[0-9a-f]{32}", key):
         return None
     cid = -int(key.split("_", 1)[0])
-    return cid if hmac.compare_digest(key, link_key(cid, token)) else None
+    return cid if hmac.compare_digest(key, link_key(cid, token, purpose)) else None
+
+
+def farm_share_group(value,token):
+    if isinstance(value,str) and value.startswith("f_"):
+        return group_id(value[2:],token,"farm-share")
+
+
+def farm_membership(member):
+    return member.status in ("creator","administrator","member") or (
+        member.status=="restricted" and member.is_member and member.can_send_messages)
 
 
 def menu_url(bot, cid, token):
     return f"https://t.me/{bot.username}?start=lounge_{link_key(cid, token)}"
+
+
+def farm_url(bot,cid,token):
+    username=getattr(bot,"username",None)
+    if not isinstance(username,str) or not re.fullmatch(r"[A-Za-z0-9_]{4,64}",username):return None
+    # This identifies the group, never a player or a farm. Each opener is verified.
+    key=link_key(cid,token,"farm-share")
+    short=os.environ.get("FARM_MINI_APP_SHORT_NAME","")
+    if re.fullmatch(r"[A-Za-z0-9_]{3,64}",short):
+        return f"https://t.me/{username}/{short}?startapp=f_{key}"
+    return f"https://t.me/{username}?start=lounge_f_{key}"
 
 
 def install(db):
@@ -51,13 +73,18 @@ def drop(cid):
 
 
 async def launch(A, up, ctx, key, token, base):
-    cid = group_id(key, token)
-    msg = up.effective_message
-    user = up.effective_user
+    farm_only=isinstance(key,str) and key.startswith("f_")
+    cid=farm_share_group(key,token) if farm_only else group_id(key,token)
+    msg=up.effective_message
+    user=up.effective_user
     if cid is not None and user and not user.is_bot and A.enabled(cid):
         try:
-            chat = await ctx.bot.get_chat(cid)
-            if await A.valid(ctx.bot, chat, user):
+            if farm_only:
+                member=await ctx.bot.get_chat_member(chat_id=cid,user_id=user.id)
+                if member.user.id==user.id and not member.user.is_bot and (farm_membership(member) or member.status=="left") and A.enabled(cid) and not A.live.muted(cid,user.id):
+                    markup=InlineKeyboardMarkup([[InlineKeyboardButton("🌾 افتح مزرعتي",web_app=WebAppInfo(url=f"{base}/farm/?group={key}"))]])
+                    return await msg.reply_text("الرابط يفتح مزرعتك أنت بحسابك، ولا يضيفك للقروب.",reply_markup=markup)
+            elif await A.valid(ctx.bot,await ctx.bot.get_chat(cid),user) and A.enabled(cid):
                 markup = InlineKeyboardMarkup([[InlineKeyboardButton("▶️ افتح الألعاب", web_app=WebAppInfo(url=f"{base}/lounge/?group={key}"))]])
                 if hasattr(msg, "reply_photo"):
                     try:
@@ -67,6 +94,8 @@ async def launch(A, up, ctx, key, token, base):
                 return await msg.reply_text("اختر اللعبة بعد فتح الصالة.", reply_markup=markup)
         except Exception:
             pass
+    if farm_only:
+        return await msg.reply_text("رابط مزرعتي غير متاح الآن. قد يكون الرابط غير صالح أو الألعاب متوقفة.")
     await msg.reply_text("صالة الألعاب متاحة لأعضاء القروب المفعّل فقط. افتح /games من داخل قروبك.")
 
 
@@ -150,9 +179,11 @@ def view(g, now, record):
 
 
 async def dispatch(A, bot, uid, body, token, denied):
-    cid = group_id(body.get("group"), token)
     action=body.get("action")
     farming=isinstance(action,str) and action.startswith("farm_")
+    shared=farm_share_group(body.get("group"),token) if farming else None
+    cid=shared if shared is not None else group_id(body.get("group"),token)
+    guest=False
     if cid is None or not A.enabled(cid) or not (farming or action in ("state","memory_start","memory_flip","memory_close","join_code","xo","million","color_control","pool")):
         raise denied("صالة الألعاب غير متاحة. افتحها من قروب مفعّل.")
     # A signed group URL alone never authorizes a player. Cache only a recent
@@ -165,20 +196,23 @@ async def dispatch(A, bot, uid, body, token, denied):
         try:
             member=await bot.get_chat_member(chat_id=cid,user_id=uid)
             user=member.user
-            allowed=member.status in ("creator","administrator","member") or (
-                member.status=="restricted" and member.is_member and member.can_send_messages)
+            allowed=farm_membership(member)
+            guest=shared is not None and member.status=="left"
         except Exception:
             raise denied("تعذّر تأكيد عضويتك في القروب.")
         if farming and allowed and user and user.id==uid and not user.is_bot:
             if len(FARM_MEMBERS)>=2400:FARM_MEMBERS.pop(next(iter(FARM_MEMBERS)))
             FARM_MEMBERS[(cid,uid)]=(time.monotonic()+18,user)
-    if not allowed or user.is_bot or user.id != uid or not A.enabled(cid) or A.live.muted(cid, uid):
+    if not (allowed or guest) or not user or user.is_bot or user.id != uid or not A.enabled(cid) or A.live.muted(cid, uid):
         raise denied("الألعاب متوقفة أو غير متاحة لك في هذا القروب.")
     if farming:
         if action=="farm_open":return {"farm":True}
         try:
-            return farm.dispatch(A.db(),cid,user,A.uidname(user),action[5:],body,
-                                 is_bot_owner=A.CORE["is_owner"](user.id))
+            result=farm.dispatch(A.db(),cid,user,A.uidname(user),action[5:],body,
+                                 is_bot_owner=A.CORE["is_owner"](user.id),guest=guest)
+            if isinstance(result.get("farmState"),dict):
+                result["farmState"]["shareUrl"]=farm_url(bot,cid,token)
+            return result
         except farm_economy.FarmError as exc:raise denied(str(exc)) from exc
     if action in ("memory_start","memory_flip","memory_close") and not A.live.valid_page(body.get("page")):
         raise denied("أعد فتح صالة الألعاب من القروب.")

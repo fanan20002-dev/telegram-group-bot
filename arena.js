@@ -469,6 +469,11 @@ function celebrateQuiz(s,answerJustScored=false){
 }
 let quizReadyStamp,quizReadyAttempt=0
 function render(s){
+ const usageBadge=$('gamePlayerCount'),usageCount=s.playerCount;
+ if(usageBadge&&Number.isInteger(usageCount)&&usageCount>=0){
+   usageBadge.hidden=false;
+   usageBadge.textContent='عدد اللاعبين: '+usageCount.toLocaleString('ar-SA');
+ }
  const {left,chat,note,voice,...state}=s
  const key=JSON.stringify(state)
  deadline=performance.now()+left*1000

@@ -24,6 +24,8 @@ def install(db):
       level INTEGER NOT NULL,remaining INTEGER NOT NULL,due INTEGER NOT NULL,state TEXT NOT NULL,
       assets TEXT NOT NULL DEFAULT '[]',auto INTEGER NOT NULL DEFAULT 0,extend INTEGER,at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS farm_debts_players ON farm_debts(cid,lender,borrower,id);
+    CREATE TABLE IF NOT EXISTS farm_guest_yards(cid INTEGER NOT NULL,uid INTEGER NOT NULL,
+      PRIMARY KEY(cid,uid));
     CREATE TABLE IF NOT EXISTS farm_projects(cid INTEGER PRIMARY KEY,tier INTEGER NOT NULL,state TEXT NOT NULL);
     """)
     db.commit()
@@ -66,7 +68,8 @@ def serial(v):
 
 def target(y,v):
     c=y.db.execute("""SELECT p.uid,p.serial,p.name FROM farm_profiles p JOIN farm_yards f ON f.uid=p.uid
-       WHERE f.cid=? AND p.serial=?""",(y.cid,serial(v))).fetchone()
+       WHERE f.cid=? AND p.serial=?
+       AND NOT EXISTS(SELECT 1 FROM farm_guest_yards g WHERE g.cid=f.cid AND g.uid=f.uid)""",(y.cid,serial(v))).fetchone()
     if c is None:raise e.FarmError("لا توجد مزرعة بهذا الرقم في القروب.")
     return c
 
@@ -131,10 +134,10 @@ def auto_debts(y):
         lender=Yard(y.db,y.cid,row[1],y.t)
         if lender.s:repay(y,lender,row,min(row[4],e.MAX_COINS-lender.s["coins"]),"سداد آلي لدين متأخر حسب العقد")
 
-def cards(y,me,warning):
+def cards(y,me,warning,guest=False):
     phase,left,cycle=warning;s=y.s
     listing=[]
-    for oid,who,k,n,amt in y.db.execute("SELECT id,seller,item,qty,total FROM farm_offers WHERE cid=? ORDER BY id DESC LIMIT 36",(y.cid,)):
+    for oid,who,k,n,amt in y.db.execute("SELECT id,seller,item,qty,total FROM farm_offers o WHERE cid=? AND NOT EXISTS(SELECT 1 FROM farm_guest_yards g WHERE g.cid=o.cid AND g.uid=o.seller) ORDER BY id DESC LIMIT 36",(y.cid,)):
         listing.append(dict(id=oid,seller=person(y.db,who),item=k,qty=n,total=amt,mine=who==y.uid))
     debts=[]
     for row in y.db.execute("""SELECT id,lender,borrower,level,remaining,due,state,assets,auto,extend,at
@@ -145,15 +148,16 @@ def cards(y,me,warning):
                           mine=lender==y.uid,total=origin,left=rem,due=due,state=status,assets=e.decode(assets),
                           auto=bool(auto),extend=extend,late=due<=y.t))
     neighbors=[dict(serial=f"{x[0]:04d}",name=x[1]) for x in y.db.execute("""SELECT p.serial,p.name FROM farm_profiles p JOIN farm_yards f ON f.uid=p.uid
-        WHERE f.cid=? AND p.uid!=? ORDER BY ABS(p.serial-?),p.serial LIMIT 10""",(y.cid,y.uid,int(me["serial"])))]
+        WHERE f.cid=? AND p.uid!=? AND NOT EXISTS(SELECT 1 FROM farm_guest_yards g WHERE g.cid=f.cid AND g.uid=f.uid) ORDER BY ABS(p.serial-?),p.serial LIMIT 10""",(y.cid,y.uid,int(me["serial"])))]
     logs=[dict(at=r[0],delta=r[1],text=r[2]) for r in y.db.execute("SELECT at,amount,reason FROM farm_log WHERE cid=? AND uid=? ORDER BY id DESC LIMIT 20",(y.cid,y.uid))]
     mail=[dict(sender=person(y.db,r[0]),to=person(y.db,r[1]),text=r[2],at=r[3],mine=r[0]==y.uid) for r in y.db.execute(
      "SELECT sender,recipient,text,at FROM farm_mail WHERE cid=? AND (sender=? OR recipient=?) ORDER BY id DESC LIMIT 22",(y.cid,y.uid,y.uid))]
     return dict(me=me,now=y.t,coins=s["coins"],phase=phase,untilNight=left,nightAlert=phase=="dusk" and s["warn"]==cycle and any(not a["inside"] for a in s["animals"]),
                 wolf=s["wolf"]==cycle,notice=s["notice"],door=s["door"],work=s["work"],reset=s["reset"],
                 animals=s["animals"],stock=s["stock"],buildings=s["buildings"],jobs=s["jobs"],plots=s["plots"],
-                barn=e.barn(s),field=e.plots(s),stockSpace=e.space(s),locked=sorted(locked(y)),neighbors=neighbors,
-                listing=listing,debts=debts,ledger=logs,mail=mail,project=project_view(y),
+                barn=e.barn(s),field=e.plots(s),stockSpace=e.space(s),locked=sorted(locked(y)),neighbors=[] if guest else neighbors,
+                listing=[] if guest else listing,debts=[] if guest else debts,ledger=logs,mail=[] if guest else mail,
+                guest=guest,project={"done":True} if guest else project_view(y),
                 prices={k:e.price(s,k) for k in e.BUILDINGS})
 
 def barn_action(y,act,b):
@@ -253,6 +257,8 @@ def exchange(y,act,b):
     row=y.db.execute("SELECT seller,item,qty,total FROM farm_offers WHERE cid=? AND id=?",(y.cid,ident)).fetchone()
     if not row:raise e.FarmError("العرض غير متاح.")
     who,key,qty,total=row
+    if act=="buy_offer" and y.db.execute("SELECT 1 FROM farm_guest_yards WHERE cid=? AND uid=?",(y.cid,who)).fetchone():
+        raise e.FarmError("العرض غير متاح.")
     if act=="unlist":
         if y.uid!=who:raise e.FarmError("ما تقدر تلغي عرض لاعب آخر.")
         e.put(s,key,qty)
@@ -419,10 +425,16 @@ def farm_transaction(db):
         db.execute("RELEASE SAVEPOINT farm_action")
         raise
 
-def dispatch(db,cid,user,name,action,body,*,is_bot_owner=False):
+def dispatch(db,cid,user,name,action,body,*,is_bot_owner=False,guest=False):
     t=e.now()
     if action not in MUTATIONS|SOCIAL|{"state","away"}:raise e.FarmError("الإجراء غير متاح.")
+    if guest and action not in BARN|WORK_ACTIONS|{"state","away","buy","sell","unlist"}:
+        raise e.FarmError("الميزة لأعضاء القروب. تقدر تدير مزرعتك وتبيع وتشتري من السوق المباشر.")
     with farm_transaction(db):
+        if guest:
+            db.execute("INSERT OR IGNORE INTO farm_guest_yards VALUES(?,?)",(cid,user.id))
+        elif action!="away":
+            db.execute("DELETE FROM farm_guest_yards WHERE cid=? AND uid=?",(cid,user.id))
         y,me=open_yard(db,cid,user,name,t,is_bot_owner=is_bot_owner)
         timed_units(y,t)
         session=body.get("tab")
@@ -448,7 +460,7 @@ def dispatch(db,cid,user,name,action,body,*,is_bot_owner=False):
                 db.execute("INSERT INTO farm_ops VALUES(?,?,?,?,?)",(cid,y.uid,op,action,t))
                 db.execute("DELETE FROM farm_ops WHERE cid=? AND uid=? AND at<?",(cid,y.uid,t-7*86400))
                 auto_debts(y)
-        result=cards(y,me,wolf)
+        result=cards(y,me,wolf,guest)
         if action=="find":
             uid,n,username=target(y,body.get("to"))
             if uid==y.uid:raise e.FarmError("اختر مزارعًا آخر.")

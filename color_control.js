@@ -53,6 +53,11 @@ function clock(){
 }
 setInterval(clock,140);
 function render(s,action){
+ const usageBadge=$('gamePlayerCount'),usageCount=s.playerCount;
+ if(usageBadge&&Number.isInteger(usageCount)&&usageCount>=0){
+   usageBadge.hidden=false;
+   usageBadge.textContent='عدد اللاعبين: '+usageCount.toLocaleString('ar-SA');
+ }
  const prev=state;
  state=s;deadline=performance.now()+s.left*1000;window.ArcadeInvite?.show(s.invite);
  $('stage').hidden=false;

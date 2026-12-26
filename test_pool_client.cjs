@@ -12,12 +12,12 @@ function el(id){if(!dom.has(id))dom.set(id,node(id));return dom.get(id)}
 const actionButtons=['computer','human','join','invite','cancel','pause','resume','resign','replay'].map(x=>{el(x).dataset.action=x;return el(x)})
 const document={body:{classList},hidden:false,getElementById:el,createElement:node,querySelectorAll:()=>actionButtons,addEventListener(){}}
 let now=1000,jobs=[],hits=[],seenChat=false;
-let fixture={room:'mock',phase:'lobby',rev:1,shotSeq:0,host:true,member:true,mode:null,count:1,myName:'خالد',otherName:'',turn:true,turnName:'خالد',ballInHand:true,breaking:true,balls:[[0,140,210],[2,510,210],[8,615,210]],left:90,note:'اختر الخصم'};
+let fixture={room:'mock',phase:'lobby',playerCount:0,rev:1,shotSeq:0,host:true,member:true,mode:null,count:1,myName:'خالد',otherName:'',turn:true,turnName:'خالد',ballInHand:true,breaking:true,balls:[[0,140,210],[2,510,210],[8,615,210]],left:90,note:'اختر الخصم'};
 const x=vm.createContext({window:{addEventListener(){},matchMedia:()=>({matches:true}),Telegram:{WebApp:{initData:'test',showConfirm(m,cb){cb(true)}}}},document,URLSearchParams,location:{search:'?room=mock',href:'https://example.com/pool/?room=mock'},history:{replaceState(){}},URL,AbortSignal,Uint8Array,atob,
  requestAnimationFrame(fn){jobs.push(fn)},performance:{now:()=>now},setTimeout(){return 1},clearTimeout(){},Option:class{constructor(label,value){this.textContent=label;this.value=value}},localStorage:{},
  fetch:async(url,p)=>{
   const b=JSON.parse(p.body)
-  if(b.action==='computer')fixture={...fixture,phase:'ready',mode:'computer',otherName:'الكمبيوتر',count:2,left:90,rev:2}
+  if(b.action==='computer')fixture={...fixture,phase:'ready',mode:'computer',otherName:'الكمبيوتر',count:2,playerCount:1,left:90,rev:2}
   if(b.action==='shoot'){
    hits.push(b)
    fixture={...fixture,breaking:false,shotSeq:1,phase:'ready',rev:3,group:'solids',ballInHand:false,balls:[[0,270,190],[8,615,210]],note:'سقطت كرة'}
@@ -33,7 +33,7 @@ vm.runInContext(fs.readFileSync('pool.js','utf8'),x)
 const idle=()=>new Promise(r=>setImmediate(r))
 ;(async()=>{
  await idle();test.equal(el('computer').hidden,false)
- el('computer').onclick();await idle();test.equal(el('game').hidden,false);test.equal(el('theirName').textContent,'الكمبيوتر')
+ el('computer').onclick();await idle();test.equal(el('game').hidden,false);test.equal(el('theirName').textContent,'الكمبيوتر');test.equal(el('gamePlayerCount').textContent,'عدد اللاعبين: ١')
  jobs.shift()(now);test.ok(painted.includes('arc'))
  test.equal(el('viewAngle').value,'90')
  for(const [degrees,zoom] of [[0,1],[90,1],[135,1.6],[180,2.2]]){

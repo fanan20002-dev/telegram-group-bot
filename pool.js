@@ -306,6 +306,11 @@ function renderChat(items){
 function render(){
  const s=state;
  if(!s)return;
+ const usageBadge=$('gamePlayerCount'),usageCount=s.playerCount;
+ if(usageBadge&&Number.isInteger(usageCount)&&usageCount>=0){
+   usageBadge.hidden=false;
+   usageBadge.textContent='عدد اللاعبين: '+usageCount.toLocaleString('ar-SA');
+ }
  window.ArcadeInvite?.show(s.invite);
  if(!notice)$('notice').textContent=s.note||'';
  const lobby=s.phase==='lobby',end=s.phase==='finished',ready=s.phase==='ready';

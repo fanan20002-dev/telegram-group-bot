@@ -3,15 +3,20 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>مزرعتي</title>
-<link rel="stylesheet" href="/farm/style.css?v=1">
+<link rel="stylesheet" href="/farm/style.css?v=play-count3">
 <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
-<script src="/farm/world.js?v=real1" defer></script><script src="/farm/main.js?v=2" defer></script>
+<script src="/farm/world.js?v=real1" defer></script><script src="/farm/main.js?v=play-count4" defer></script>
 </head>
 <body><main>
 <header class="mast">
- <div><small>مركز ألعاب القروب</small><h1>مزرعتي <span aria-hidden="true">❋</span></h1></div>
+ <div><small>مركز ألعاب القروب</small><h1>مزرعتي <span aria-hidden="true">❋</span></h1><p id="gamePlayerCount" class="eyebrow" hidden></p></div>
  <button id="sound" class="ghost" aria-pressed="true">🔊 أصوات المزرعة</button>
 </header>
+<section class="farm-entry" aria-label="قوانين ومشاركة اللعبة">
+ <a href="/farm/guide/" target="_blank" rel="noopener">📖 قوانين اللعبة</a>
+ <button type="button" id="shareFarm" class="ghost" hidden>🔗 مشاركة رابط المزرعة</button>
+</section>
+<p id="guestFarmNotice" class="note" hidden>دخلت برابط مشاركة. هذه مزرعتك الخاصة؛ سوق اللاعبين والجيران لأعضاء القروب.</p>
 <div id="status" role="status">نتحقق من عضويتك…</div>
 <section id="app" hidden>
  <div class="identity"><div><small>المزارع</small><strong id="who">—</strong><bdi class="serial" id="serial">—</bdi></div>
@@ -32,7 +37,7 @@
  </section>
  <section id="panel" hidden aria-live="off"></section>
 </section>
-<footer><a href="/farm/guide/" target="_blank" rel="noopener">📖 دليل اللاعب وقوانين المزرعة</a><small>العملات افتراضية، ما لها قيمة نقدية.</small></footer>
+<footer><small>العملات افتراضية، ما لها قيمة نقدية.</small></footer>
 </main>
 <dialog id="modal" aria-labelledby="modalTitle">
  <header><h2 id="modalTitle">المزرعة</h2><button id="closeModal" class="ghost" type="button">إغلاق</button></header>
