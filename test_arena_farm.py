@@ -70,13 +70,36 @@ class FarmTests(unittest.TestCase):
         self.assertEqual(self.go(1)["stock"]["wood"],3)
 
     def test_read_only_visit_and_private_mail(self):
-        snap=self.go(1,"visit",to=self.n2)["visit"]
-        self.assertEqual(set(snap),{"name","serial","animals","plots","buildings"})
+        neighbor=self.go(1)["neighbors"][0]
+        self.assertEqual(set(neighbor),{"key","name"})
+        snap=self.go(1,"visit",key=neighbor["key"])["visit"]
+        self.assertEqual(set(snap),{"name","animals","plots","buildings"})
+        with self.assertRaises(e.FarmError):self.go(1,"visit",cid=-100555,key=neighbor["key"])
+        with self.assertRaises(e.FarmError):self.go(1,"message",to=neighbor["key"],text="لا")
         self.go(1,"message",to=self.n2,text="السلام عليكم")
-        self.assertEqual(self.go(2)["mail"][0]["text"],"السلام عليكم")
+        inbox=self.go(2)["mail"][0]
+        self.assertEqual(inbox["text"],"السلام عليكم")
+        self.assertNotIn("serial",inbox["sender"])
         self.assertFalse(self.go(3)["mail"])
-        self.go(2,"block",to=self.n1)
+        with self.assertRaises(e.FarmError):self.go(3,"mail_block",mail=inbox["id"])
+        self.go(2,"mail_block",mail=inbox["id"])
         with self.assertRaises(e.FarmError):self.go(1,"message",to=self.n2,text="هذه محجوبة")
+
+    def test_ten_messages_per_account_across_recipients_reset_at_saudi_midnight(self):
+        self.go(3,cid=-100888)
+        n3=self.go(3,cid=-100888)["me"]["serial"]
+        midnight=f.day_start(self.t)+86400
+        self.t=midnight-120
+        for i in range(10):
+            self.t+=3
+            result=self.go(1,"message",cid=self.c if i%2 else -1007777,to=self.n2 if i%2 else n3,text="رسالة")
+            self.assertEqual(result["mailLeft"],9-i)
+        with self.assertRaisesRegex(e.FarmError,"١٠ رسائل"):
+            self.go(1,"message",to=n3,text="تتجاوز الحد")
+        third=self.go(3,cid=-100888)["mail"][0]
+        self.assertEqual(third["text"],"رسالة")
+        self.t=midnight
+        self.assertEqual(self.go(1,"message",to=n3,text="يوم جديد")["mailLeft"],9)
 
     def test_materials_from_mill_and_harvest_survive_closing(self):
         self.go(1,"build",building="house")
