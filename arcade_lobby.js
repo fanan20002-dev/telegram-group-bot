@@ -83,6 +83,15 @@ function paintPlayerCount(id,count){
   badge.hidden=false;
   badge.textContent='عدد اللاعبين: '+num(count);
 }
+function paintFarmShare(url){
+  const link=$('shareFarmFromLobby');
+  if(!link)return;
+  if(typeof url!=='string'||!/^https:\/\/t\.me\/[A-Za-z0-9_]+(?:\?start=lounge_f_|\/[A-Za-z0-9_]+\?startapp=f_)[0-9]+_[a-f0-9]{32}$/.test(url)){
+    link.hidden=true;link.removeAttribute('href');return;
+  }
+  link.href='https://t.me/share/url?url='+encodeURIComponent(url)+'&text='+encodeURIComponent('🌾 افتح مزرعتك بحسابك في تيليجرام.');
+  link.hidden=false;
+}
 function notice(s) { $('status').textContent = s; }
 function render() {
   $('lobby').hidden = denied || screen !== 'lobby';
@@ -124,6 +133,7 @@ async function request(action='state', data={}) {
       return;
     }
     denied = false; $('retry').hidden = true;
+    if(action==='state')paintFarmShare(value.farmShare);
     if(value.playerCounts){
       for(const kind of ['farm','xo','million','pool','memory','color_control'])
         paintPlayerCount('count-'+kind,value.playerCounts[kind]);
