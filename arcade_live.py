@@ -43,7 +43,7 @@ def invitation_markup(s, kind):
     if kind == "color_control":
         return InlineKeyboardMarkup([[InlineKeyboardButton("انضم إلى سيطرة الألوان",callback_data=f"ax:colorjoin:{s['id']}")]])
     url = f"https://t.me/{s['bot'].username}?start=arena_{s['id']}"
-    text = {"xo":"الانتقال إلى إكس أو","color_control":"انضم إلى سيطرة الألوان"}.get(kind,"دخول مسابقة المليون")
+    text = {"xo":"الانتقال إلى إكس أو","color_control":"انضم إلى سيطرة الألوان","pool":"دخول طاولة البلياردو"}.get(kind,"دخول مسابقة المليون")
     return InlineKeyboardMarkup([[InlineKeyboardButton(text, url=url)]])
 
 
@@ -56,7 +56,7 @@ def close(s, reason):
     s["sent"].clear()
     s["ended"] = reason
     # Only a scored, two-player result may offer a rematch.
-    ttl = 185 if s["kind"]=="million" and s.get("replay_until") else 75
+    ttl = 185 if s["kind"] in ("million","pool") and s.get("replay_until") else 75
     if s["kind"] == "xo" and s["phase"] == "finishing" and s.get("consented") and s.get("b"):
         s["rematch_until"] = time.monotonic() + REMATCH_WINDOW
         ttl = REMATCH_WINDOW + 15
@@ -71,6 +71,8 @@ def close(s, reason):
 def allowed_seat(s, uid):
     if s["kind"] == "color_control":
         return color.allowed(s,uid)
+    if s["kind"] == "pool":
+        return A.pool.allowed(s,uid)
     if s["kind"] != "xo":
         return True
     return uid == s["a"] or uid == s.get("b") or (not s.get("b") and "ended" not in s)
@@ -85,8 +87,8 @@ async def launch(up, ctx, key):
         return await up.effective_message.reply_text("الغرفة غير متاحة لك أو انتهت. افتح مركز الألعاب في القروب.")
     s["members"][uid] = (time.monotonic() + (6 if s["kind"]=="color_control" else 20), up.effective_user)
     base = arena_voice.ORIGIN
-    title = {"xo":"إكس أو","color_control":"سيطرة الألوان"}.get(s["kind"],"مسابقة المليون")
-    prefix = "colors" if s["kind"]=="color_control" else "arena"
+    title = {"xo":"إكس أو","color_control":"سيطرة الألوان","pool":"البلياردو 8‑Ball"}.get(s["kind"],"مسابقة المليون")
+    prefix = {"color_control":"colors","pool":"pool"}.get(s["kind"],"arena")
     button = InlineKeyboardButton("فتح " + title, web_app=WebAppInfo(url=f"{base}/{prefix}/?room={key}"))
     await up.effective_message.reply_text("🎮 " + title + " · افتح الصفحة للمشاركة في الجولة.",
                                           reply_markup=InlineKeyboardMarkup([[button]]))
@@ -316,6 +318,8 @@ async def dispatch(uid, body):
         if action=="share":
             return await color.share(A,s,user,Denied)
         return color.play(A,s,user,action,body,Denied)
+    if s["kind"]=="pool":
+        return await A.pool.play(A,s,user,action,body)
     if action == "finish_audio":
         if (s["kind"] != "xo" or "ended" not in s or not s.get("consented")
                 or not s.get("announcement") or body.get("stamp") != s["id"]

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>بلياردو 8‑Ball</title>
+<link rel="stylesheet" href="/pool/style.css?v=1">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script defer src="/pool/main.js?v=1"></script>
+</head>
+<body>
+<main>
+<header><div><small class="eyebrow">مركز ألعاب القروب</small><h1>🎱 البلياردو <bdi>8‑Ball</bdi></h1></div><button id="sound" class="secondary" aria-pressed="true">🔊 الصوت</button></header>
+<p id="notice" role="status">نتحقق من الطاولة…</p>
+<section id="lobby" class="panel" hidden>
+ <small class="eyebrow">طاولة التحدي</small><h2 id="lobbyTitle">اختر خصمك</h2><p id="lobbyInfo"></p>
+ <div class="actions">
+ <button id="human" data-action="human">👥 ضد لاعب</button>
+ <button id="computer" data-action="computer">💻 ضد الكمبيوتر</button>
+ <button id="join" data-action="join" hidden>انضم للطاولة</button>
+ <button id="invite" data-action="invite" class="secondary" hidden>أرسل دعوة للقروب</button>
+ <button id="cancel" data-action="cancel" class="secondary">إلغاء الطاولة</button>
+ </div>
+</section>
+<section id="game" hidden>
+ <div class="scoreboard">
+  <div class="player" id="myCard"><small>أنت</small><strong id="myName"></strong><p id="myGroup"></p></div>
+  <div class="player" id="theirCard"><small>المنافس</small><strong id="theirName"></strong><p id="theirGroup"></p></div>
+ </div>
+ <div class="tableState"><strong id="turn" role="status"></strong><time id="clock" aria-label="وقت الدور"></time></div>
+ <div id="tableFrame"><canvas id="table" width="1680" height="840" aria-label="طاولة البلياردو. المس الطاولة لتوجيه الضربة."></canvas></div>
+ <section id="controls" class="panel">
+  <p id="hint"></p>
+  <div class="sliders">
+   <label for="angle">اتجاه العصا <input id="angle" type="range" min="-180" max="180" step="0.5" value="0"></label>
+   <label for="power">القوة <output id="powerValue" for="power">٩٥٪</output><input id="power" type="range" min="8" max="100" value="95"></label>
+  </div>
+  <div id="calls" class="sliders">
+   <label>الكرة المحددة<select id="ball"><option value="">بدون تحديد · أمان</option></select></label>
+   <label>الجيب المحدد<select id="pocket"><option value="">اختر الجيب</option><option value="0">أعلى يسار</option><option value="1">أعلى وسط</option><option value="2">أعلى يمين</option><option value="3">أسفل يسار</option><option value="4">أسفل وسط</option><option value="5">أسفل يمين</option></select></label>
+  </div>
+  <div class="actions"><button id="shoot">سدّد الضربة</button><button id="place" class="secondary" aria-pressed="false" hidden>حرّك البيضاء</button></div>
+ </section>
+ <div id="matchActions" class="actions compact">
+  <button id="pause" data-action="pause" class="secondary">إيقاف مؤقت</button>
+  <button id="resume" data-action="resume" hidden>استئناف اللعب</button>
+  <button id="resign" data-action="resign" class="danger">انسحاب</button>
+ </div>
+</section>
+<section id="result" class="panel result" hidden>
+ <small class="eyebrow">نتيجة المباراة</small><h2 id="resultTitle"></h2><p id="resultText"></p>
+ <div class="actions"><button id="replay" data-action="replay">🔄 إعادة اللعب</button><button id="exit" class="secondary">خروج</button></div>
+</section>
+<section id="chat" class="panel" hidden>
+ <h2>محادثة اللاعبين</h2><small>خاصة بينكما وتُمسح بعد المباراة.</small>
+ <div id="messages" role="log" aria-live="polite"></div>
+ <form id="chatForm"><input id="message" maxlength="300" autocomplete="off" placeholder="اكتب رسالة" aria-label="رسالة للمنافس"><button id="send">إرسال</button></form>
+</section>
+<details class="panel rules">
+ <summary>📖 كيف ألعب؟ قوانين البلياردو</summary>
+ <ol>
+ <li>حرّك اتجاه العصا بلمس الطاولة، اضبط القوة، واضغط «سدّد الضربة». عند الكسر، ضع البيضاء خلف الخط.</li>
+ <li>بعد الكسر تكون الطاولة مفتوحة. أول إدخال قانوني لكرة في الجيب الذي حددته يعيّن مجموعتك: سادة (١–٧) أو مخططة (٩–١٥). المجموعة الثانية للمنافس.</li>
+ <li>حدّد الكرة والجيب قبل الضربة. إذا دخلت كرتك في الجيب المحدد من دون خطأ، يبقى الدور لك. إذا لم تحدد هدفًا فهي ضربة أمان ويتبدّل الدور بعد ضربة قانونية.</li>
+ <li>عليك لمس كرة من مجموعتك أولًا، ثم إدخال كرة أو وصول إحدى الكرات إلى الحافة. دخول البيضاء أو مخالفة ذلك يعطي المنافس حق وضع البيضاء، وخلف الخط إذا حدث الخطأ في الكسر.</li>
+ <li>في الكسر الصحيح، تُدخل كرة أو توصل أربع كرات إلى الحواف. إذا كان الكسر غير قانوني يعاد الترتيب للمنافس؛ وإذا دخلت ٨ في الكسر تُعاد إلى الطاولة.</li>
+ <li>بعد إدخال كل كرات مجموعتك، حدّد الجيب للكرة السوداء ٨. إدخالها بالطريقة الصحيحة يفوز بالمباراة. إدخالها مبكرًا، أو في جيب آخر، أو مع خطأ يجعل المنافس يفوز.</li>
+ <li>الفائز البشري ينال نقطتين في تصنيف القروب والألقاب. الإيقاف مؤقت، والانسحاب أثناء المباراة يمنح الفوز للخصم.</li>
+ </ol>
+ <p>قواعد 8‑Ball بنسخة رقمية. <a href="https://www.wpapool.com/wp-content/uploads/2026/01/2026.01.02-WPA-Rules.pdf#page=18" target="_blank" rel="noopener noreferrer">قواعد WPA المرجعية</a></p>
+</details>
+</main>
+</body>
+</html>
