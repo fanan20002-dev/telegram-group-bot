@@ -170,7 +170,16 @@ def allowed(up):
     return bool(up.effective_chat and up.effective_user and not up.effective_user.is_bot and (up.effective_chat.type == ChatType.PRIVATE or (groupchat(up.effective_chat) and active(up.effective_chat.id))))
 def btn(text,data):return InlineKeyboardButton(text,callback_data=data)
 def kb(rows):return InlineKeyboardMarkup(rows)
+def hub_button():
+    from telegram import WebAppInfo
+    from urllib.parse import urljoin
+    url=urljoin(student_services.mini_button("hub").web_app.url,"/apps/")
+    return InlineKeyboardButton("📱 افتح تطبيق يومي",web_app=WebAppInfo(url=url))
+
 def public_rows():
+    return [[btn("📱 مركز التطبيقات التفاعلي","svc:hub")]]+service_rows()
+
+def service_rows():
     return [[btn("🕰️ الساعة الرقمية","svc:open:clock"),btn("📅 التقويم الهجري والميلادي","svc:open:calendar")],
             [btn("☀️ أذكار الصباح","svc:open:morning"),btn("🌙 أذكار المساء","svc:open:evening")],
             [btn("🕋 مواقيت الصلاة","svc:p:menu"),btn("📒 دفتر ملاحظاتي","svc:student:notes")],
@@ -295,20 +304,22 @@ async def open_view(up,ctx,kind):
 async def ack(q,*args,**kw):
     try:await q.answer(*args,**kw)
     except Exception:pass
+async def show_hub(up,ctx):
+    if student_services.private(up):
+        rows=[[hub_button()]]
+        text="يومي • افتح التطبيق لاستخدام الساعة والتقويم والأذكار والصلاة وأدوات الدراسة."
+    else:
+        rows=[[InlineKeyboardButton("📱 فتح الخاص",url=f"https://t.me/{ctx.bot.username}?start=apps")]]+service_rows()
+        text="افتح الخاص ثم أرسل /apps لتشغيل تطبيق يومي، أو اختر خدمة هنا."
+    return await up.effective_message.reply_text(text,reply_markup=kb(rows))
+
 async def command(up,ctx):
     cmd=up.effective_message.text.split()[0].split("@")[0].lstrip("/").lower()
     if cmd == "apps":
         if groupchat(up.effective_chat):
             CORE["register_group"](up.effective_chat,up.effective_user)
         if not allowed(up):return
-        rows=public_rows()
-        if student_services.private(up):
-            mini=student_services.mini_button
-            rows[2][1]=mini("📒 دفتر ملاحظاتي","notes")
-            rows[3]=[mini("🎓 حاسبة المعدل","gpa"),mini("📋 جدول المتابعة","study")]
-        return await up.effective_message.reply_text(
-            "📱 مركز التطبيقات\nاختر خدمة من القائمة. الملاحظات والمعدل وجدول المتابعة تفتح في الخاص.",
-            reply_markup=kb(rows))
+        return await show_hub(up,ctx)
     if cmd in ("study","gpa","prayer","notes"):return await student_services.command(up,ctx,cmd)
     if not groupchat(up.effective_chat):
         if up.effective_message:await up.effective_message.reply_text("الخدمة متاحة داخل القروبات.")
@@ -350,6 +361,9 @@ async def callback(up,ctx):
     if (q.data or "").startswith("svc:q:"):return await ack(q,"هذه الخدمة لم تعد متاحة.",show_alert=True)
     if (q.data or "").startswith(("svc:student:","svc:s:","svc:g:","svc:p:")):return await student_services.callback(up,ctx)
     if not allowed(up):return await ack(q,"الخدمة غير متاحة حاليًا.",show_alert=True)
+    if q.data=="svc:hub":
+        await ack(q)
+        return await show_hub(up,ctx)
     parts=(q.data or "").split(":")
     if len(parts)==3 and parts[1]=="open" and parts[2] in KINDS:
         await ack(q);return await open_view(up,ctx,parts[2])
