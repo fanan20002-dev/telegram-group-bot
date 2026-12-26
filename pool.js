@@ -392,6 +392,7 @@ function render(){
  if(!notice)$('notice').textContent=s.note||'';
  const lobby=s.phase==='lobby',end=s.phase==='finished',ready=s.phase==='ready';
  $('lobby').hidden=!lobby;$('game').hidden=lobby||end;$('result').hidden=!end;
+ document.body?.classList?.toggle('match-active',!lobby&&!end);
  if(lobby){
   $('lobbyTitle').textContent=s.host?'اختر خصمك':'تحدي البلياردو في القروب';
   $('lobbyInfo').textContent=s.mode==='human'?'بانتظار لاعب من القروب.':'اللعب ضد لاعب أو الكمبيوتر؛ أول من ينهي ٨ قانونيًا يفوز.';

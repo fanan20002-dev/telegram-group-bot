@@ -45,3 +45,18 @@ button,input,select{font:inherit}button{border:1px solid transparent;border-radi
 .player{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:6px}
 .player small,.player strong,.player p{grid-column:1}
 .pot-count{grid-area:1/2/4/3;align-self:center;white-space:nowrap;padding:.22em .44em;border-radius:8px;background:#193a30;color:#ffdda0;font-weight:750;font-variant-numeric:tabular-nums;font-size:.83rem}
+
+@media(max-width:620px){
+ body.match-active main{padding-top:5px}
+ body.match-active header{padding:3px 0;gap:5px}
+ body.match-active header div:first-child{min-width:0}
+ body.match-active header .eyebrow:not(#gamePlayerCount){display:none}
+ body.match-active header h1{font-size:1.12rem;margin:0;line-height:1.25}
+ body.match-active #gamePlayerCount{font-size:.69rem;margin:1px 0}
+ body.match-active .header-tools{gap:4px;flex-wrap:nowrap}
+ body.match-active .header-tools button{padding:4px 5px;font-size:.69rem;min-height:33px;white-space:nowrap}
+ body.match-active #notice:empty{display:none}
+ body.match-active #notice{margin:3px 0;font-size:.75rem;min-height:0}
+ body.match-active .scoreboard .player small{font-size:.68rem}
+ body.match-active .tableState{padding:4px 7px;margin-bottom:5px}
+}
