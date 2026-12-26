@@ -51,6 +51,11 @@ def run():
             return c.post("/api/student/"+action,json=body,headers={"X-Telegram-Init-Data":init_data(uid) if raw is None else raw})
         r=c.get("/student/?tab=study");assert r.status_code==200 and "جدول متابعة الأعمال" in r.text and "محمد" not in r.text
         assert r.headers["cache-control"].startswith("no-store") and "https://telegram.org" in r.headers["content-security-policy"]
+        quiz=c.get("/bank/?room=test")
+        assert quiz.status_code==200
+        assert "media-src 'self' blob: data:;" in quiz.headers["content-security-policy"]
+        assert "media-src" not in r.headers["content-security-policy"]
+        assert c.get("/arena/quiz-score-v2.mp3").headers["content-type"]=="audio/mpeg"
         assert c.get("/student/app.js").status_code==200 and c.get("/student/app.css").status_code==200
         assert c.get("/student/../../bot.py").status_code==404
         assert req("load",raw="").status_code==401
