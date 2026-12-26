@@ -61,12 +61,12 @@ def watching(s,uid):
 def watch_room(key):
     if not isinstance(key,str) or len(key)!=24:
         return None
-    return next((s for s in SESSIONS.values() if s["mode"] is not None
+    return next((s for s in SESSIONS.values() if s["mode"] is not None and s.get("entryOpen",True)
                  and secrets.compare_digest(s["watchKey"],key)),None)
 
 
 def admit_watch(s,user,guest):
-    if user.id in s.get("departed",()) or user.is_bot:
+    if user.id in s.get("departed",()) or user.is_bot or (not s.get("entryOpen",True) and user.id not in s["players"] and not watching(s,user.id)):
         return False
     entries=s["watchers"]
     now=time.monotonic()
@@ -101,14 +101,14 @@ async def watch_member(s,uid):
 
 def allowed(s, uid):
     return uid in s["players"] or ("ended" not in s and (watching(s,uid) or
-           uid > 0 and s["phase"] == "lobby" and uid not in s.get("departed", ())))
+           uid > 0 and s["phase"] == "lobby" and s.get("entryOpen",True) and uid not in s.get("departed", ())))
 
 def build(A, bot, cid, user, previous=None):
     s = dict(id=secrets.token_hex(9), cid=cid, bot=bot, chat=SimpleNamespace(id=cid,type="supergroup"),
              host=user.id, players={user.id:A.uidname(user)}, seats={user.id:0},
              mode=None, size=2, rev=1, shotSeq=0, phase="lobby", turn=user.id, boardNo=1,
              totals=[0,0], whiteTeam=0, balls={}, pending=None, owner=None, debts=(0,0), result=None,
-             shared=False, mid=None, watchKey=secrets.token_hex(12), watchers={}, note="اختر فردي، زوجي، أو تمرين ضد الكمبيوتر.", replay_from=previous)
+             shared=False, mid=None, entryOpen=True, watchKey=secrets.token_hex(12), watchers={}, note="اختر فردي، زوجي، أو تمرين ضد الكمبيوتر.", replay_from=previous)
     SESSIONS[cid]=s
     live.invitation(s,GAME)
     arm(A,s,ROOM_WAIT,lobby_expired)
@@ -185,9 +185,10 @@ def room_view(s,uid,seen=None):
         canReplay=bool(s["result"] and uid in s["players"] and uid>0 and not s["watchers"].get(uid,{}).get("guest")))
     viewer=watching(s,uid) and uid not in s["players"]
     view["spectator"]=viewer
+    view["entryOpen"]=s.get("entryOpen",True)
     view["spectatorCount"]=sum(w not in s["players"] and time.monotonic()-entry["seen"]<30
                                for w,entry in s["watchers"].items())
-    if uid in s["players"] and uid>0 and s["mode"] and "ended" not in s:
+    if uid in s["players"] and uid>0 and s["mode"] and s.get("entryOpen",True) and "ended" not in s:
         view["shareUrl"]=f"https://t.me/{s['bot'].username}?start=arena_v{s['watchKey']}"
     if (viewer or uid in s["players"]) and state not in ("lobby","finished") and (s["mode"]!="computer" or viewer or view["spectatorCount"]):
         view["chat"]=[dict(mine=sender==uid,name=s["players"].get(sender,s.get("chatNames",{}).get(sender,"متفرّج")),
@@ -271,9 +272,6 @@ async def shoot(A,s,uid,offset,angle,power):
     side=s["seats"][uid]
     if not (number(offset,-1,1) and number(angle,-2*math.pi,2*math.pi) and number(power,phys.MIN_POWER,1)):
         raise live.Denied("حدّد مكان المضرب واتجاه الضربة وقوتها.")
-    inward=(-math.sin(angle),math.cos(angle),math.sin(angle),-math.cos(angle))[side]
-    if inward<.005:
-        raise live.Denied("وجّه المضرب إلى داخل اللوح.")
     if not phys.valid_placement(s["balls"],side,offset):
         raise live.Denied("حرّك المضرب إلى مكان فاضٍ على الخط.")
     before={n:list(xy) for n,xy in s["balls"].items()}
@@ -419,6 +417,12 @@ async def play(A,s,user,action,body):
         return await replay(A,s,user)
     if not is_live(A,s):
         raise live.Denied("انتهت المباراة.")
+    if action=="set_entry":
+        if uid!=s["host"] or uid not in s["players"] or type(body.get("open")) is not bool:
+            raise live.Denied("فتح وقفل الدخول من صلاحيات صاحب المباراة فقط.")
+        # Room metadata is independent from the revision used by turn timers.
+        s["entryOpen"]=body["open"]
+        return room_view(s,uid,body.get("seen"))
     if action=="chat":
         spectator=watching(s,uid) and uid not in s["players"]
         if ((not spectator and uid not in s["players"]) or s["phase"] in ("lobby","finished")
@@ -436,7 +440,7 @@ async def play(A,s,user,action,body):
         if action in ("human","doubles","computer","cancel","invite") and uid!=s["host"]:
             raise live.Denied("صاحب الدعوة هو من يختار طريقة اللعب.")
         if action=="join":
-            if s["mode"] not in ("human","doubles") or not add_player(s,uid,A.uidname(user)):
+            if not s.get("entryOpen",True) or s["mode"] not in ("human","doubles") or not add_player(s,uid,A.uidname(user)):
                 if watching(s,uid):
                     return room_view(s,uid,body.get("seen"))
                 raise live.Denied("لا يوجد مقعد متاح في هذا اللوح.")

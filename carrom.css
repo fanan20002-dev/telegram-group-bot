@@ -5,3 +5,14 @@
 .roster{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;margin:4px 0}.roster span{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:2px 5px;font-size:.70rem;line-height:1.25}.roster:empty{display:none}@media(max-height:690px){canvas{width:min(100%,45vh);width:min(100%,45svh)}}
 
 @media(max-height:690px){body.playing main{padding-top:5px;padding-inline:7px}body.playing header small{display:none}body.playing header{gap:4px;margin:0}body.playing header h1{font-size:1.15rem;line-height:1.1}body.playing .tools button{min-height:29px;padding:3px 6px;font-size:.72rem}body.playing #notice{font-size:.70rem;margin:2px 0;line-height:1.1}body.playing .stats{margin:3px 0;font-size:.76rem}body.playing .scores>div{font-size:.70rem;padding:3px 4px}body.playing .queen{font-size:.69rem;margin:2px 0}body.playing .controls{padding:5px 8px}body.playing .watch{margin:2px 0}body.playing .watch button{min-height:27px}body.playing canvas{width:min(100%,42vh);width:min(100%,42svh)}}
+
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{touch-action:manipulation}
+#message{font-size:16px;line-height:1.3}
+canvas{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.board-toolbar{display:flex;align-items:center;justify-content:space-between;gap:3px;margin:3px 0;flex-wrap:wrap}
+.board-toolbar .queen{margin:0;font-size:.68rem}
+.view-buttons{display:flex;gap:3px;align-items:center;flex-wrap:wrap}
+.view-buttons button{min-height:31px;min-width:30px;padding:3px 5px;font-size:.71rem;white-space:nowrap}
+.view-buttons #viewFlip{direction:ltr}
+@media(max-height:690px){body.playing canvas{width:min(100%,39vh);width:min(100%,39svh)}}

@@ -60,8 +60,6 @@ class CarromRooms(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("chat",carrom.room_view(self.s,3))
         with self.assertRaises(live.Denied):
             await self.play(2,"shoot",offset=0,angle=-math.pi/2,power=.9)
-        with self.assertRaises(live.Denied):
-            await self.play(1,"shoot",offset=0,angle=math.pi/2,power=.9)
         roll=await self.play(1,"shoot",offset=0,angle=-math.pi/2,power=.94)
         self.assertEqual(roll["phase"],"rolling")
         self.assertIn("motion",roll)
@@ -146,3 +144,39 @@ class CarromRooms(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(view["phase"],"ready")
         with self.assertRaises(live.Denied):
             await self.play(5,"replay")
+
+
+    async def test_backward_shot_accepted_on_same_baseline(self):
+        await self.singles()
+        self.s["balls"][1]=[320,603]
+        s=await self.play(1,"shoot",offset=0,angle=math.pi/2,power=.5)
+        self.assertEqual(s["phase"],"rolling")
+        self.assertNotEqual(s["motion"]["frames"][0],s["motion"]["frames"][-1])
+
+    async def test_host_entry_lock_retains_turn_timer_and_existing_viewers(self):
+        await self.singles()
+        self.assertTrue(carrom.admit_watch(self.s,self.users[5],True))
+        rev, deadline=self.s["rev"],self.s["deadline"]
+        with self.assertRaises(live.Denied):
+            await self.play(2,"set_entry",open=False)
+        locked=await self.play(1,"set_entry",open=False)
+        self.assertFalse(locked["entryOpen"])
+        self.assertEqual((self.s["rev"],self.s["deadline"]),(rev,deadline))
+        self.assertNotIn("shareUrl",locked)
+        self.assertIsNone(carrom.watch_room(self.s["watchKey"]))
+        self.assertFalse(carrom.admit_watch(self.s,self.users[6],True))
+        self.assertTrue((await self.play(5,"state"))["spectator"])
+        opened=await self.play(1,"set_entry",open=True)
+        self.assertTrue(opened["entryOpen"])
+        self.assertIn("shareUrl",opened)
+        self.assertIs(carrom.watch_room(self.s["watchKey"]),self.s)
+
+    async def test_lobby_entry_lock_prevents_new_seats(self):
+        await self.play(1,"human")
+        await self.play(1,"set_entry",open=False)
+        self.assertFalse(carrom.allowed(self.s,2))
+        self.assertFalse(live.invite_open(self.s))
+        with self.assertRaises(live.Denied):
+            await self.play(2,"join")
+        await self.play(1,"set_entry",open=True)
+        self.assertTrue((await self.play(2,"join"))["member"])

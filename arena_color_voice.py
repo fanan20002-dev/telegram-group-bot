@@ -8,8 +8,8 @@ import arena_voice as voice
 
 
 class Mesh:
-    def __init__(self, players):
-        self.pairs = {pair: voice.Link() for pair in combinations(players, 2)}
+    def __init__(self, players, link_factory=voice.Link):
+        self.pairs = {pair: link_factory() for pair in combinations(players, 2)}
 
     def live(self):
         return all(link.live() for link in self.pairs.values())
@@ -29,7 +29,7 @@ class Mesh:
         return peers
 
 
-def update(room, uid, action, body):
+def update(room, uid, action, body, *, mesh_factory=Mesh, positions=None):
     now = time.monotonic()
     device = body.get("device")
     if not isinstance(device,str) or not voice.DEVICE.fullmatch(device):
@@ -64,7 +64,7 @@ def update(room, uid, action, body):
             call["devices"][uid] = device
             if len(call["devices"]) == len(players):
                 call["timer"].cancel()
-                call.update(phase="talk",link=Mesh(players))
+                call.update(phase="talk",link=mesh_factory(players))
                 call["timer"]=asyncio.get_running_loop().call_later(2,voice._watch,room,call)
         elif action=="voice_end" and approved:
             voice.end(room)
@@ -81,4 +81,4 @@ def update(room, uid, action, body):
     if call["phase"]=="ring":
         return dict(phase="ring", id=call["id"],outgoing=uid in call["devices"],
                     left=max(0,round(call["until"]-now,1)), approved=len(call["devices"]), count=len(players))
-    return dict(phase="talk", id=call["id"], peers=call["link"].peers(uid,call["keys"],room["players"],now))
+    return dict(phase="talk", id=call["id"], peers=call["link"].peers(uid,call["keys"],room["players"] if positions is None else positions,now))

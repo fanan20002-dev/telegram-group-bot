@@ -62,7 +62,7 @@ def invite_open(s):
     if kind=="xo":return s["phase"]=="invite"
     if s["phase"]!="lobby":return False
     if kind=="pool":return s.get("mode")=="human"
-    if kind=="carrom":return s.get("mode") in ("human","doubles")
+    if kind=="carrom":return s.get("entryOpen",True) and s.get("mode") in ("human","doubles")
     if kind=="million":return s.get("mode")=="duel"
     return kind=="color_control" and not s.get("solo")
 
@@ -552,7 +552,8 @@ async def dispatch_round(uid, body):
     if s["kind"]=="color_control" and not color.opened(s,uid):
         raise Denied("ابدأ من زر الانضمام في القروب نفسه.")
     user = await member(s, uid, fresh=(s["kind"]=="color_control" and action in ("join","share","voice_invite","voice_accept"))
-                        or (s["kind"]=="question_bank" and action=="join" and s["phase"]!="lobby"))
+                        or (s["kind"]=="question_bank" and action=="join" and s["phase"]!="lobby")
+                        or (s["kind"]=="carrom" and action in ("voice_invite","voice_accept")))
     # Recheck after the Telegram await; another player may have filled a seat.
     if ROOMS.get(key) is not s and key in ROOMS and "rematch_until" in s:
         return await dispatch(uid, dict(body, action="state"))
@@ -581,7 +582,16 @@ async def dispatch_round(uid, body):
     if s["kind"]=="pool":
         return await A.pool.play(A,s,user,action,body)
     if s["kind"]=="carrom":
-        return await A.carrom.play(A,s,user,action,body)
+        import arena_carrom_voice as carrom_voice
+        if action.startswith("voice_"):
+            voice=carrom_voice.update(A,s,uid,action,body)
+            view=A.carrom.room_view(s,uid,body.get("seen"))
+        else:
+            view=await A.carrom.play(A,s,user,action,body)
+            voice=carrom_voice.update(A,s,uid,"state",body) if not view.get("go") else None
+        if voice is not None:
+            view["voice"]=voice
+        return view
     if s["kind"]=="question_bank":
         return await bank.play(A,s,user,action,body,Denied)
     if action == "finish_audio":
