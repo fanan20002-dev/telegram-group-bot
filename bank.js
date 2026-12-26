@@ -36,7 +36,7 @@ async function request(action='state',extra={}){
    return;
   }
   applied=seq;
-  const newPhase=state?.stamp!==data.stamp||state?.phase!==data.phase;
+  const newPhase=state?.stamp!==data.stamp||state?.phase!==data.phase||state?.joined!==data.joined;
   const expired=state?.phase==='open'&&data.phase==='result'&&!data.winner&&lastTick!==0;
   state=data;
   const travel=Math.min(500,(performance.now()-began)/2);
@@ -49,7 +49,7 @@ async function request(action='state',extra={}){
    setTimeout(()=>tg?.close(),1250);
    return;
   }
-  if(newPhase){lastTick=null;soundPhase();if(expired)tone('end');}
+  if(newPhase){lastTick=null;lastSoundKey='';soundPhase();if(expired)tone('end');}
  }catch{if(running)$('notice').textContent='انقطع الاتصال. جارٍ إعادة المحاولة…';}
  finally{
   pending--;
@@ -303,10 +303,11 @@ function render(){
  $('leftQuestions').textContent='المتبقي: '+fmt.format(Math.max(0,s.total-s.round));
  $('count').textContent='👥 '+fmt.format(s.count)+' متسابق';
  $('points').textContent='رصيدك: '+fmt.format(s.points)+' إجابة صحيحة';
- $('gate').hidden=inGame || (s.phase==='finished'&&!!s.winner);
- $('status').textContent=s.notice||(waiting?(s.joined?'أرسل رابط المسابقة وانتظر المتسابقين.':'انضم قبل أن يبدأ المنظّم المسابقة.'):
+ $('gate').hidden=inGame&&s.joined&&!s.share || (s.phase==='finished'&&!!s.winner);
+ $('status').textContent=s.notice||(waiting?(s.joined?'أرسل رابط المسابقة وانتظر المتسابقين.':'انضم إلى المسابقة.'):
+  inGame?(s.joined?'رابط الدعوة متاح لأعضاء القروب أثناء المسابقة.':'المسابقة جارية. انضم، وتبدأ مشاركتك من السؤال التالي.'):
   s.phase==='finished'?'انتهت المسابقة بدون إجابات صحيحة.':'انتهت المسابقة.');
- $('join').hidden=!waiting||s.joined;$('start').hidden=!waiting||!s.host;
+ $('join').hidden=!s.canJoin;$('start').hidden=!waiting||!s.host;
  $('share').hidden=$('copy').hidden=!s.share;
  if(!s.share)$('link').hidden=true;
  const code=s.share;
@@ -319,6 +320,8 @@ function render(){
  $('clock').hidden=!['reading','open'].includes(s.phase);
  if(s.phase==='reading'){$('clock').textContent='٣٠ ث';$('clock').classList.remove('urgent');}
  $('question').textContent=s.prompt||(audience&&['reading','open'].includes(s.phase)?'السؤال والخيارات للمتسابقين المتعادلين فقط.':'');
+ $('lateNotice').hidden=!s.waitingRound;
+ $('lateNotice').textContent=s.waitingRound?(s.round>=s.total?'انضممت للمشاهدة؛ انتهت أسئلة التسجيل.':'انضممت! تبدأ إجاباتك من السؤال التالي.'):'';
  $('flag').hidden=!s.flag;$('flag').textContent=s.flag||'';
  const bkey=s.stamp+'|'+JSON.stringify(s.options);
  if(bkey!==buttonsKey){
@@ -330,7 +333,7 @@ function render(){
   }));
  }
  Array.from($('answers').children).forEach((b,i)=>{
-  b.disabled=s.phase!=='open'||s.canAnswer===false||s.attempted;
+  b.disabled=s.phase!=='open'||!s.canAnswer||s.attempted;
   b.classList.toggle('correct',s.phase==='result'&&i===s.correct);
  });
  $('result').textContent=s.phase==='result'?(s.winner?'👏 '+s.winner+' · أول إجابة صحيحة':isTie?'لا إجابة صحيحة في هذا السؤال الفاصل.':'لم تُسجّل إجابة صحيحة.'):'';

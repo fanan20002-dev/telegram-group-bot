@@ -56,13 +56,20 @@ def add_room(db,room,view):
     kind=room["kind"]
     if kind not in ROOM_GAMES:return
     try:
-        if not room.get("usage_counted"):
+        if kind=="question_bank":
+            count=room.get("round",0)
+            known=room.setdefault("usage_players",set())
+            eligible={u for u,p in room.get("players",{}).items()
+                      if p.get("first_round",1)<=count and u not in room.get("departed",())}
+            new=eligible-known
+            if new:
+                record(db,room["cid"],kind,new)
+                known.update(new)
+        elif not room.get("usage_counted"):
             phase=room.get("phase")
             if kind=="xo":
                 players=(room.get("a"),room.get("b")) if room.get("consented") else ()
             elif kind=="million":
-                players=room.get("players",{}) if room.get("round",0)>0 else ()
-            elif kind=="question_bank":
                 players=room.get("players",{}) if room.get("round",0)>0 else ()
             elif kind=="color_control":
                 players=room.get("players",{}) if phase=="playing" else ()

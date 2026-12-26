@@ -187,8 +187,10 @@ async def launch(up, ctx, key):
         except Exception:
             return await up.effective_message.reply_text(unavailable)
         s.setdefault("bank_guests",{})[uid]=(time.monotonic()+30,user)
-    if s["kind"]=="question_bank" and s["phase"]!="lobby" and uid not in s["players"]:
-        return await up.effective_message.reply_text(unavailable)
+    if s["kind"]=="question_bank":
+        if is_member:s.get("bank_guests",{}).pop(uid,None)
+        if uid not in s["players"] and not bank.can_join(s,uid):
+            return await up.effective_message.reply_text(unavailable)
     if is_member:s["members"][uid] = (time.monotonic() + (6 if s["kind"]=="color_control" else 20), user)
     base = arena_voice.ORIGIN
     title = {"xo":"إكس أو","color_control":"سيطرة الألوان","pool":"البلياردو 8‑Ball","question_bank":bank.LABEL}.get(s["kind"],"مسابقة المليون")
@@ -523,7 +525,8 @@ async def dispatch_round(uid, body):
         raise Denied("الألعاب متوقفة حاليًا في هذا القروب.")
     if s["kind"]=="color_control" and not color.opened(s,uid):
         raise Denied("ابدأ من زر الانضمام في القروب نفسه.")
-    user = await member(s, uid, fresh=s["kind"]=="color_control" and action in ("join","share","voice_invite","voice_accept"))
+    user = await member(s, uid, fresh=(s["kind"]=="color_control" and action in ("join","share","voice_invite","voice_accept"))
+                        or (s["kind"]=="question_bank" and action=="join" and s["phase"]!="lobby"))
     # Recheck after the Telegram await; another player may have filled a seat.
     if ROOMS.get(key) is not s and key in ROOMS and "rematch_until" in s:
         return await dispatch(uid, dict(body, action="state"))

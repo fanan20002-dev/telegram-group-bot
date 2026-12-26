@@ -68,9 +68,15 @@ def create(A, bot, chat, user):
     return s["id"]
 
 
+def can_join(s,uid):
+    if "ended" in s or uid in s["departed"]:return False
+    return s["phase"]=="lobby" or s["phase"] in CHAT_PHASES and uid not in s.get("bank_guests",{})
+
+
 def add_player(A,s,user):
     if user.id not in s["players"]:
-        s["players"][user.id]=dict(name=A.uidname(user),correct=0,speed=0.0)
+        first_round=s["round"]+1 if s["phase"]!="lobby" else 1
+        s["players"][user.id]=dict(name=A.uidname(user),correct=0,speed=0.0,first_round=first_round)
         s["roster_version"]+=1
 
 
@@ -197,7 +203,9 @@ def ranked(s):
 
 
 def eligible_players(s):
-    return [u for u in (s.get("finalists") or s["players"]) if u not in s["departed"]]
+    if s.get("finalists"):
+        return [u for u in s["finalists"] if u not in s["departed"]]
+    return [u for u,p in s["players"].items() if u not in s["departed"] and p.get("first_round",1)<=s["round"]]
 
 
 def spoken_name(name, fallback):
@@ -214,7 +222,7 @@ async def after_result(s):
             return finish(s,tie_draw=True)
         return await question(s)
     if s["round"]<ROUNDS:return await question(s)
-    top=[u for u in ranked(s) if u not in s["departed"]]
+    top=[u for u in ranked(s) if u not in s["departed"] and s["players"][u].get("first_round",1)<=s["round"]]
     if len(top)<2 or s["players"][top[0]]["correct"]!=s["players"][top[1]]["correct"]:
         return finish(s)
     # If several players share first place, only the two quickest qualify.
@@ -281,7 +289,7 @@ def photo_data(data):
 
 def finish(s,winner=None,tie_draw=False):
     if not alive(s):return
-    top=[u for u in ranked(s) if u not in s["departed"]]
+    top=[u for u in ranked(s) if u not in s["departed"] and s["players"][u].get("first_round",1)<=s["round"]]
     if winner is None and not tie_draw and top and s["players"][top[0]]["correct"]>0:winner=top[0]
     if tie_draw:s["notice"]="انتهت المسابقة بالتعادل؛ لم تُسجّل إجابة صحيحة في الأسئلة الفاصلة."
     s.update(phase="finished",win=winner,stamp=secrets.token_urlsafe(12),speech=None,sound_job=None,
@@ -300,13 +308,15 @@ def view(s,uid,client_roster=None):
     ranked_ids=ranked(s) if s["phase"]!="reading" and s["phase"]!="open" else []
     result=s["phase"]=="result"
     finalists=s.get("finalists",())
-    show_question=not finalists or uid in finalists
+    show_question=p is not None and (not finalists or uid in finalists)
+    waiting=bool(p and not finalists and s["phase"] in CHAT_PHASES and p.get("first_round",1)>s["round"] and s["round"]>0)
     chat_live=s["phase"] in CHAT_PHASES and p is not None
     chat=[dict(name=s["players"].get(sender,{}).get("name","لاعب"),mine=sender==uid,text=text) for sender,text in list(s["messages"])[-14:]] if chat_live else []
     people=[dict(name=p["name"],score=p["correct"],host=u==s["host"],left=u in s["departed"]) for u,p in s["players"].items()] if client_roster!=s["roster_version"] else None
     return dict(phase=s["phase"], stamp=s.get("stamp",s["id"]), match=s["id"],
         round=s["round"], total=ROUNDS, tieRound=s.get("tie_round",0),
-        finalists=[s["players"][u]["name"] for u in finalists], canAnswer=uid in eligible_players(s), left=max(0,s["deadline"]-time.monotonic()),
+        finalists=[s["players"][u]["name"] for u in finalists], canAnswer=uid in eligible_players(s),
+        canJoin=p is None and can_join(s,uid), waitingRound=waiting, left=max(0,s["deadline"]-time.monotonic()),
         count=sum(u not in s["departed"] for u in s["players"]),
         host=uid==s["host"], rosterVersion=s["roster_version"], people=people, chatLive=chat_live, chatOpen=chat_live and s["chat_open"], joined=p is not None, stoppedByHost=s.get("host_stopped",False), points=p["correct"] if p else 0,
         attempted=uid in s.get("attempted",()), notice=s.get("notice"),
@@ -315,14 +325,15 @@ def view(s,uid,client_roster=None):
         correct=s.get("correct") if show_question and result else None, applauseIn=(s["applause_at"]-time.monotonic()) if s.get("applause_at") else None, winner=winner["name"] if winner else None,
         winnerScore=winner["correct"] if winner else None,
         leaders=[dict(name=s["players"][u]["name"],points=s["players"][u]["correct"]) for u in ranked_ids[:8] if s["players"][u]["correct"]],
-        share=f"https://t.me/{s['bot'].username}?start=arena_{s['id']}" if s["phase"]=="lobby" and p else None)
+        share=f"https://t.me/{s['bot'].username}?start=arena_{s['id']}" if p and can_join(s,uid) else None)
 
 
 async def play(A,s,user,action,body,denied):
     uid=user.id; p=s["players"].get(uid); stamp=body.get("stamp")
     phase=s["phase"]
-    if not p and phase!="lobby":raise denied("أُغلقت الدعوة عند بدء المسابقة.")
-    if action=="join" and phase=="lobby":
+    if not p and not can_join(s,uid):
+        raise denied("الانضمام أثناء المسابقة متاح لأعضاء القروب فقط.")
+    if action=="join" and not p and can_join(s,uid):
         if not body.get("page"):raise denied("أعد فتح اللعبة.")
         add_player(A,s,user)
         s["pages"][uid]=body["page"]
