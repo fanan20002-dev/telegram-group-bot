@@ -1,6 +1,6 @@
 const $=id=>document.getElementById(id),tg=window.Telegram?.WebApp
 tg?.ready();tg?.expand()
-const labels=['الساعة','التقويم','أذكار الصباح','أذكار المساء','مواقيت الصلاة','ملاحظاتي','حاسبة المعدل','جدول المتابعة']
+const labels=['الساعة','التقويم','أذكار الصباح','أذكار المساء','مواقيت الصلاة','ملاحظاتي','حاسبة المعدل','جدول المتابعة','الطقس','مهام اليوم','حاسبة العمر','تحويل التاريخ','تحويل العملات','تحويل الوحدات','المناسبات والإجازات والرواتب','ختم القرآن']
 const fmt=(d,opts,lang='ar-SA-u-ca-gregory')=>d.toLocaleDateString(lang,{timeZone:'Asia/Riyadh',...opts})
 const dateText=d=>fmt(d,{dateStyle:'full'})+' • '+fmt(d,{dateStyle:'long'},'ar-SA-u-ca-islamic-umalqura')
 let full=true,city='riyadh',index=[0,0],selected,screen=-1,version=0
@@ -11,12 +11,13 @@ function tick(){
 }
 tick();setInterval(tick,1000)
 function display(html){
+ $("view").inert=false
  $('view').innerHTML=html
  $('view').getAnimations().forEach(a=>{a.cancel();a.play()})
 }
 function home(){
  screen=-1;version++;tg?.BackButton?.hide();$('home').hidden=true
- display('<h2>تطبيقاتي</h2><div class="grid">'+labels.map((l,i)=>'<button><i>'+['🕒','📅','🌤️','🌙','🕌','📝','🎓','📚'][i]+'</i>'+l+'</button>').join('')+'</div>')
+ display('<h2>تطبيقاتي</h2><div class="grid">'+labels.map((l,i)=>'<button><i>'+['🕒','📅','🌤️','🌙','🕌','📝','🎓','📚','🌦️','✅','🎂','🗓️','💱','📏','⏳','📖'][i]+'</i>'+l+'</button>').join('')+'</div>')
  document.querySelectorAll('.grid button').forEach((b,i)=>b.onclick=()=>openApp(i))
 }
 $('home').onclick=home;tg?.BackButton?.onClick(home);$('hero').onclick=()=>openApp(0)
@@ -33,6 +34,7 @@ function calendar(){
  $('now').onclick=()=>openApp(1)
 }
 async function openApp(i){
+ if(i>=8){screen=i;version++;tg?.BackButton?.show();$("home").hidden=false;daily(i);return}
  if(i>=5){location.assign(['/notes/','/student/?tab=gpa','/student/?tab=study'][i-5]+location.hash);return}
  const ticket=++version;screen=i;$('home').hidden=false;tg?.BackButton?.show()
  if(i===0){
@@ -66,3 +68,193 @@ async function openApp(i){
  }catch(e){if(ticket===version){display('<button id="retry">تعذّر التحميل، اضغط للمحاولة مجددًا</button>');$('retry').onclick=()=>openApp(i)}}
 }
 home()
+const iso=()=>fmt(new Date(),{},'sv-SE'), dayMs=86400000
+const field=(id,title,type='number',value='')=>`<label>${title}<input id="${id}" type="${type}" value="${value}"></label>`
+const pick=(id,title)=>`<label>${title}<select id="${id}"></select></label>`
+const result='<article class="stat" id="answer"></article>'
+function options(id,list,value){
+ $(id).replaceChildren(...list.map(([k,v])=>new Option(v,k)))
+ if(value!==undefined)$(id).value=value
+}
+const hijriFmt=new Intl.DateTimeFormat('en-GB-u-ca-islamic-umalqura-nu-latn',{year:'numeric',month:'numeric',day:'numeric',timeZone:'UTC'})
+function hijri(d){
+ const parts=Object.fromEntries(hijriFmt.formatToParts(d).map(p=>[p.type,+p.value]))
+ return [parts.year,parts.month,parts.day]
+}
+function greg(y,m,d){
+ const target=y*10000+m*100+d
+ let lo=-100000,hi=100000
+ while(lo<hi){
+ const mid=Math.floor((lo+hi)/2),[a,b,c]=hijri(new Date(mid*dayMs))
+ if(a*10000+b*100+c<target)lo=mid+1;else hi=mid
+ }
+ const out=new Date(lo*dayMs)
+ return hijri(out).join()===[y,m,d].join()?out:null
+}
+function dates(age){
+ display(pick('basis','نوع التاريخ')+'<div id="fields"></div>'+result)
+ options('basis',[[0,'ميلادي'],[1,'هجري • أم القرى']])
+ function draw(){
+ const h=$('basis').value==='1'
+ $('fields').innerHTML=h?'<div class="row">'+field('yy','السنة')+field('mm','الشهر')+field('dd','اليوم')+'</div>':field('date',age?'تاريخ الميلاد':'التاريخ','date',age?'':iso())
+ function update(){
+ const d=h?greg(+$('yy').value,+$('mm').value,+$('dd').value):new Date($('date').value)
+ const now=new Date(iso()),out=$('answer')
+ if(!d||isNaN(d)||age&&d>now){out.textContent='أدخل تاريخًا صحيحًا';return}
+ if(!age){out.textContent=dateText(d);return}
+ const shift=n=>{
+ const y=d.getUTCFullYear(),m=d.getUTCMonth()+n
+ return new Date(Date.UTC(y,m,Math.min(d.getUTCDate(),new Date(Date.UTC(y,m+1,0)).getUTCDate())))
+ }
+ let months=(now.getUTCFullYear()-d.getUTCFullYear())*12+now.getUTCMonth()-d.getUTCMonth()
+ if(shift(months)>now)months--
+ out.textContent=Math.floor(months/12)+' سنة و'+months%12+' شهر و'+(now-shift(months))/dayMs+' يوم\n'+(now-d)/dayMs+' يومًا بالمجموع'
+ }
+ $('fields').oninput=update;update()
+ }
+ $('basis').onchange=draw;draw()
+}
+function events(){
+ const today=new Date(iso()),year=Math.max(2027,today.getUTCFullYear())
+ display(pick('category','السعودية • ابتداءً من ٢٠٢٧')+'<div id="events"></div><small>رواتب القطاع الحكومي تقديرية يوم ٢٧ مع تعديل الجمعة للخميس والسبت للأحد. الأعياد حسب أم القرى، وبداية الإجازات ومدتها تختلف حسب الجهة والإعلان الرسمي.</small>')
+ options('category',[[0,'كل المواعيد'],[1,'المناسبات والإجازات'],[2,'الرواتب']])
+ const list=[]
+ function add(d,name,type=1){if(d>=today&&d.getUTCFullYear()>=2027&&d.getUTCFullYear()<=year+1)list.push([d,name,type])}
+ for(let y=year;y<=year+1;y++){
+ add(new Date(Date.UTC(y,1,22)),'إجازة يوم التأسيس')
+ add(new Date(Date.UTC(y,8,23)),'إجازة اليوم الوطني')
+ for(let m=0;m<12;m++){
+ const d=new Date(Date.UTC(y,m,27))
+ d.setUTCDate(27+(d.getUTCDay()===5?-1:d.getUTCDay()===6?1:0))
+ add(d,'راتب '+fmt(d,{month:'long'}),2)
+ }}
+ const start=hijri(new Date(Date.UTC(year,0,1)))[0]
+ for(let y=start;y<=start+3;y++){
+ add(greg(y,9,1),'بداية رمضان')
+ add(greg(y,10,1),'عيد الفطر')
+ add(greg(y,12,9),'يوم عرفة')
+ add(greg(y,12,10),'عيد الأضحى')
+ }
+ list.sort((a,b)=>a[0]-b[0])
+ function render(){
+ $('events').innerHTML=list.filter(x=>!+$('category').value||x[2]===+$('category').value).map(([d,n])=>'<div class="line"><span>'+n+'<small>'+fmt(d,{dateStyle:'long'})+'</small></span><b>'+(d-today?'بعد '+(d-today)/dayMs+' يوم':'اليوم')+'</b></div>').join('')
+ }
+ $('category').onchange=render;render()
+}
+const units={'الطول':{'متر':1,'كيلومتر':1000,'سنتيمتر':.01,'ميل':1609.344,'قدم':.3048,'بوصة':.0254},'الوزن':{'كيلوغرام':1,'غرام':.001,'رطل':.45359237,'طن':1000},'الحرارة':{'مئوية':1,'فهرنهايت':1},'الحجم':{'لتر':1,'ملليلتر':.001,'متر مكعب':1000},'المساحة':{'متر مربع':1,'هكتار':10000,'كيلومتر مربع':1e6},'الوقت':{'ساعة':1,'دقيقة':1/60,'ثانية':1/3600,'يوم':24}}
+async function feed(key){
+ const r=await fetch('/apps/feed/'+key)
+ if(!r.ok)throw Error()
+ return r.json()
+}
+let refreshDaily
+function convert(fx){
+ const ticket=version
+ display((fx?'':pick('kind','نوع الوحدة'))+field('amount',fx?'المبلغ':'القيمة','number','1')+'<div class="row">'+pick('from','من')+'<button id="swap">⇄</button>'+pick('to','إلى')+'</div>'+result+'<small id="source"></small>')
+ let factors
+ function update(){
+ const a=$('from').value,b=$('to').value,n=+$('amount').value
+ if(!factors)return
+ const v=fx?n*factors[b]/factors[a]:a===b?n:$('kind').value==='الحرارة'?a==='مئوية'?n*1.8+32:(n-32)/1.8:n*factors[a]/factors[b]
+ $('answer').textContent=$('amount').value&&Number.isFinite(v)?Number(v.toPrecision(10))+' '+b:'أدخل قيمة'
+ }
+ function fill(){
+ const names=fx?new Intl.DisplayNames(['ar'],{type:'currency'}):null
+ const list=(fx?Object.keys(factors).sort():Object.keys(factors)).map(k=>[k,fx?k+' · '+names.of(k):k])
+ options('from',list,fx?$('from').value||'SAR':list[0][0])
+ options('to',list,fx?$('to').value||'USD':list[1][0]);update()
+ }
+ $('swap').onclick=()=>{const a=$('from').value;$('from').value=$('to').value;$('to').value=a;update()}
+ for(const k of ['amount','from','to'])$(k).oninput=update
+ if(!fx){
+ options('kind',Object.keys(units).map(k=>[k,k]))
+ $('kind').onchange=()=>{factors=units[$('kind').value];fill()};$('kind').onchange();return
+ }
+ refreshDaily=async()=>{
+ try{
+ const data=await feed('rates')
+ if(version!==ticket)return
+ factors=data.rates;fill()
+ $('source').innerHTML='أسعار استرشادية • '+fmt(new Date(data.stamp*1000),{dateStyle:'medium'})+' · <a href="https://www.exchangerate-api.com" target="_blank" rel="noopener">ExchangeRate-API</a>'
+ }catch{if(version===ticket)$('answer').textContent='تعذر تحديث الأسعار، أعد فتح المحوّل'}
+ }
+ $('answer').textContent='جارٍ تحديث الأسعار…';refreshDaily()
+}
+async function weather(){
+ const ticket=version
+ display(pick('town','المدينة')+result+'<small>توقيت السعودية · <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a></small>')
+ $('answer').textContent='جارٍ التحميل…'
+ try{
+ const data=await (await fetch('/apps/data.json')).json()
+ if(version!==ticket)return
+ options('town',Object.entries(data.cities).map(([k,[n]])=>[k,n]),city)
+ refreshDaily=async()=>{
+ const town=$('town').value
+ try{
+ const w=await feed(town)
+ if(ticket!==version||town!==city)return
+ const c=w.weather_code
+ $('answer').textContent=(c===0?'صحو ☀️':c<=3?'غيوم 🌥️':c<=48?'ضباب':c>=95?'عواصف رعدية':c>=71&&c<=77?'ثلوج':'أمطار 🌧️')+' · '+w.temperature_2m+'°م\nالرطوبة '+w.relative_humidity_2m+'٪\nالرياح '+w.wind_speed_10m+' كم/س\n'+w.time.replace('T',' • ')
+ }catch{if(ticket===version&&town===city)$('answer').textContent='تعذّر جلب الطقس. جرّب اختيار المدينة مجددًا.'}
+ }
+ $('town').onchange=()=>{city=$('town').value;$('answer').textContent='جارٍ التحديث…';refreshDaily()};refreshDaily()
+ }catch{if(version===ticket)$('answer').textContent='تعذّر تحميل المدن'}
+}
+async function personal(q,day=q?'quran':iso()){
+ const ticket=++version
+ if(!tg?.initData){display('<article>افتح التطبيقات التفاعلية من الخاص في تيليجرام لحفظ بياناتك بأمان.</article>');return}
+ display('<p>جارٍ التحميل…</p>')
+ async function sync(body){
+ const r=await fetch('/api/student/daily',{method:'POST',headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},body:JSON.stringify({day,...body})})
+ const data=await r.json()
+ if(!r.ok)throw Error(data.error||'تعذّر الاتصال')
+ return data
+ }
+ async function save(body){
+ try{
+ $('view').inert=true
+ const {value,rev}=await sync(body)
+ if(version!==ticket)return
+ const write=v=>save({value:v,rev})
+ if(q){
+ display('<h2>ختم القرآن • مصحف ٦٠٤ صفحات</h2><progress max="604" value="'+value+'"></progress><article class="stat">'+(value===604?'أتممت الختمة 🎉':'الصفحة التالية '+(value+1))+'\n'+(value*100/604).toFixed(1)+'٪ · المتبقي '+(604-value)+' صفحة</article>'+field('page','آخر صفحة أتممتها','number',value)+'<div class="row"><button class="on" id="save">حفظ</button><button id="plus">قرأت صفحة</button></div><small id="hint"></small>')
+ $('save').onclick=()=>{const n=+$('page').value;if($('page').value&&Number.isInteger(n)&&n>=0&&n<=604)write(n);else $('hint').textContent='أدخل رقمًا من ٠ إلى ٦٠٤'}
+ $('plus').disabled=value===604;$('plus').onclick=()=>write(value+1)
+ }else{
+ display(field('when','مهامي اليومية','date',day)+'<progress max="'+(value.length||1)+'" value="'+value.filter(t=>t[1]).length+'"></progress><b>أنجزت '+value.filter(t=>t[1]).length+' من '+value.length+'</b><div id="tasks"></div><div class="row">'+field('task','مهمة جديدة','text')+'<button class="on" id="add">إضافة</button></div>')
+ $('when').onchange=()=>{if($('when').value)personal(false,$('when').value)}
+ value.forEach(([name,done],j)=>{
+ const line=document.createElement('div');line.className='line'
+ line.innerHTML='<label><input type="checkbox"></label><button>حذف</button>'
+ line.firstChild.append(name);const check=line.querySelector('input')
+ check.checked=done;check.onchange=()=>write(value.map((t,k)=>k===j?[name,!done]:t))
+ line.lastChild.onclick=()=>write(value.filter((_,k)=>j!==k))
+ $('tasks').append(line)
+ })
+ $('task').maxLength=120;$('add').disabled=value.length>=60
+ $('add').onclick=()=>{const n=$('task').value.trim();if(n)write([...value,[n,false]])}
+ $('task').onkeydown=e=>{if(e.key==='Enter')$('add').click()}
+ }
+ }catch(e){if(version===ticket){display('<article id="fail"></article><button id="reload">إعادة التحميل</button>');$('fail').textContent=e.message;$('reload').onclick=()=>personal(q,day)}}
+ finally{if(version===ticket)$('view').inert=false}
+ }
+ await save({})
+}
+function daily(i){
+ refreshDaily=null
+ ;[weather,()=>personal(false),()=>dates(true),()=>dates(false),()=>convert(true),()=>convert(false),events,()=>personal(true)][i-8]()
+}
+let lastDay=iso()
+function renew(){
+ const now=iso()
+ if(lastDay!==now){
+ if(screen===14)events()
+ if(screen===9&&$('when')?.value===lastDay&&!$('task')?.value)personal(false)
+ if(screen===10)$('fields').oninput()
+ if(screen===4)openApp(4)
+ lastDay=now
+ }
+}
+setInterval(renew,30000)
+setInterval(()=>{if([8,12].includes(screen))refreshDaily?.()},900000)
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){renew();if([8,12].includes(screen))refreshDaily?.()}})
