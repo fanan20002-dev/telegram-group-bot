@@ -92,8 +92,8 @@ async function perform(act,context,k,silent){
     feedback(outcome);
   }else if(state.notice&&state.notice!==oldNotice)say(state.notice);
   else if(!silent&&!readonly.has(act))say('تم الحفظ.');
-  if(state.nightAlert&&warningKey!==String(Math.floor(state.now/1800))){
-   warningKey=String(Math.floor(state.now/1800));playSound('wolf',.69);
+  if(state.nightAlert&&warningKey!==String(state.worldCycle)){
+   warningKey=String(state.worldCycle);playSound('wolf',.69);
   }
   if(act!=='find'&&act!=='visit')render();
   return next;
@@ -266,7 +266,6 @@ function render(){
  yardControls(state);journey(state);
  $('app').hidden=false;$('who').textContent=state.me.name;$('serial').textContent=codeFmt(state.me.serial);$('money').textContent=num(state.coins)+' عملة';
  $('day').textContent=state.phase==='night'?'☾ ليل':state.phase==='dusk'?'🌇 غروب':'☀ نهار';
- $('nightLeft').textContent=state.phase==='night'?'الحظيرة '+(state.door?'مغلقة':'مفتوحة'):'حتى الليل '+num(Math.ceil(state.untilNight/60))+' د';
  $('danger').hidden=!state.nightAlert;
  if($('herdSummary'))$('herdSummary').textContent=penSummary(state);
  if($('doorControl'))$('doorControl').textContent=state.door?'فتح باب الحظيرة':'إغلاق باب الحظيرة';
@@ -279,8 +278,21 @@ function render(){
  else $('panel').innerHTML=({animals:renderAnimals,build:renderBuild,market:renderMarket,estates:renderEstates,wallet:renderWallet,neighbors:renderNeighbors}[active]||renderAnimals)();
  refreshTimers();
 }
+let lastWorldRefresh=0;
 function refreshTimers(){
  const t=now();
+ if(state&&Number.isFinite(state.worldEnds)){
+  const left=Math.max(0,state.worldEnds-t),night=state.phase==='night';
+  const hours=Math.floor(left/3600),mins=Math.floor(left%3600/60);
+  const time=hours?num(hours)+' س '+num(mins)+' د':mins?num(mins)+' د '+num(left%60)+' ث':num(left)+' ث';
+  const tag=$('nightLeft');
+  const value=left?(night?'النهار بعد ':'الليل بعد ')+time:'يتغيّر الوقت الآن…';
+  if(tag&&tag.textContent!==value)tag.textContent=value;
+  if(!left&&!document.hidden&&!busy&&t-lastWorldRefresh>=4){
+   lastWorldRefresh=t;void call('state',{},true);
+  }
+ }
+
  for(const p of document.querySelectorAll('[data-end]')){
   const l=Math.max(0,Number(p.dataset.end)-t);
   const value=l?num(Math.floor(l/60))+':'+codeFmt(String(l%60).padStart(2,'0')):'جاهز';

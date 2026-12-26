@@ -58,7 +58,8 @@ def run(directory):
             assert g["guest"] and a["me"]["serial"]!=g["me"]["serial"]
             assert a["shareUrl"].startswith("https://t.me/mock_farm_bot?start=lounge_f_")
             released=post(PLAYER,"release");assert not released["door"] and all(not x["inside"] for x in released["animals"])
-            CLOCK[0]+=1260
+            from farm_economy import SAUDI_OFFSET,WORLD,NIGHT
+            CLOCK[0]+=NIGHT-(CLOCK[0]+SAUDI_OFFSET)%WORLD+60
             penned=post(PLAYER,"herd")
             assert all(x["inside"] for x in penned["animals"])
             assert post(PLAYER,"herd")["work"]==penned["work"]

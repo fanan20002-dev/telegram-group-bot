@@ -7,9 +7,11 @@ import uuid
 START=500
 WORK=1200
 WORK_RESET=7200
-WORLD=1800
-DUSK=1080
-NIGHT=1200
+WORLD=24*60*60
+SAUDI_OFFSET=3*60*60
+NIGHT=21*60*60
+DAY=1*60*60
+DUSK=NIGHT-120
 MAX_COINS=99_999_999
 
 # label, item, produce count, seconds, buy, collateral appraisal
@@ -98,10 +100,20 @@ def pet(s,asset_id):
     p=next((a for a in s["animals"] if a["id"]==asset_id),None)
     if p is None:raise FarmError("الحيوان غير موجود.")
     return p
+def world_clock(t):
+    """Saudi wall clock; one night identity spans 21:00 through the next date at 01:00."""
+    date,part=divmod(t+SAUDI_OFFSET,WORLD)
+    if part<DAY:
+        return "night",DAY-part,date-1
+    if part>=NIGHT:
+        return "night",WORLD-part+DAY,date
+    return ("dusk" if part>=DUSK else "day",NIGHT-part,date)
+
+
 def tick(s,t,visible,locked):
     if t>=s['reset']:
         s["work"]=WORK;s["reset"]=t+WORK_RESET
-    part=t%WORLD;cycle=t//WORLD
+    phase,left,cycle=world_clock(t)
     old=s["online"]
     # Link dusk exposure to a continuous, visible visit. A closed/backgrounded
     # client cannot cause a loss on its later return.
@@ -109,16 +121,16 @@ def tick(s,t,visible,locked):
         if old and t-old>32:s["warn"]=-1
         s["online"]=t
         outside=[a for a in s["animals"] if not a["inside"]]
-        if outside and DUSK<=part<NIGHT and s["warn"]!=cycle:
+        if outside and phase=="dusk" and s["warn"]!=cycle:
             s["warn"]=cycle;s["warningAt"]=t
-        if part>=NIGHT and level(s,'gate'):
+        if phase=="night" and level(s,'gate'):
             for a in s["animals"]:a["inside"]=True
             s["door"]=True
-        elif (part>=NIGHT and old and t-old<=32 and s["warn"]==cycle and s["wolf"]!=cycle
+        elif (phase=="night" and old and t-old<=32 and s["warn"]==cycle and s["wolf"]!=cycle
               and t-s["warningAt"]>=25):
             targets=[a for a in s["animals"] if (not a["inside"] or not s["door"]) and a["id"] not in locked]
             s["wolf"]=cycle
             if targets:
                 a=targets[0];s["animals"].remove(a)
                 s["notice"]="الذئب هجم في الليل. خسرت "+ANIMALS[a["type"]][0]+"؛ أمّن بقية الحيوانات وكمل."
-    return ("night" if part>=NIGHT else "dusk" if part>=DUSK else "day",max(0,NIGHT-part),cycle)
+    return phase,left,cycle

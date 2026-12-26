@@ -9,7 +9,7 @@ Object.defineProperty(el('yards'),'innerHTML',{get(){return this.html},set(v){th
 Object.defineProperty(el('panel'),'innerHTML',{get(){return this.html},set(v){this.html=v}})
 const document={hidden:false,getElementById:el,querySelectorAll:()=>[],addEventListener(k,f){listeners[k]=f}}
 let frame,holdPoll,releasePoll;const time=Math.floor(Date.now()/1000);
-let state={now:time,me:{name:'خالد',serial:'0042'},coins:500,estate:{offers:[],contracts:[],qualification:{build:50,produce:40,eligible:false,buildings:[],products:[]}},yard:1,yards:2,yardPrice:50000,progress:{index:0,peak:500,stages:[{target:500,title:'البداية',tip:'ازرع'},{target:1500,title:'الحصاد',tip:'وسّع'}]},playerCount:4,shareUrl:"https://t.me/test_bot?start=lounge_f_100_0123456789abcdef0123456789abcdef",phase:'day',untilNight:900,work:1200,reset:time+7200,
+let state={now:time,me:{name:'خالد',serial:'0042'},coins:500,estate:{offers:[],contracts:[],qualification:{build:50,produce:40,eligible:false,buildings:[],products:[]}},yard:1,yards:2,yardPrice:50000,progress:{index:0,peak:500,stages:[{target:500,title:'البداية',tip:'ازرع'},{target:1500,title:'الحصاد',tip:'وسّع'}]},playerCount:4,shareUrl:"https://t.me/test_bot?start=lounge_f_100_0123456789abcdef0123456789abcdef",phase:'day',untilNight:900,worldEnds:time+900,worldCycle:42,work:1200,reset:time+7200,
  animals:[{id:'testhen',type:'hen',ready:time-2,inside:true}],stock:{feed:4,wheat:3},buildings:{barn:1,land:1,well:1},jobs:{},
  field:4,plots:[],barn:6,stockSpace:24,door:true,project:{done:true},listing:[],debts:[],locked:[],neighbors:[],ledger:[],mail:[],prices:{}}
 const x=vm.createContext({window:{addEventListener(){},Telegram:{WebApp:{initData:'verified',initDataUnsafe:{start_param:'f_100_0123456789abcdef0123456789abcdef'},ready(){},expand(){},setHeaderColor(){}}}},
@@ -35,6 +35,7 @@ const idle=()=>new Promise(r=>setImmediate(r))
 ;(async()=>{
  await idle();assert.equal(el('who').textContent,'خالد');assert.equal(el('serial').textContent,'٠٠٤٢')
  assert.equal(el('gamePlayerCount').textContent,'عدد اللاعبين: ٤');
+ assert.ok(el('nightLeft').textContent.includes('الليل بعد'));
  assert.equal(el('shareFarm').hidden,false);el('shareFarm').onclick();
  assert.ok(el('modalContent').innerHTML.includes('https://t.me/share/url?'));
  assert.ok(el('modalContent').innerHTML.includes('يفتح مزرعته بحسابه'));el('closeModal').onclick();
@@ -62,6 +63,7 @@ const idle=()=>new Promise(r=>setImmediate(r))
  releasePoll();await polling;await herd;
  assert.equal(calls.at(-1).action,'farm_herd','a tap during polling must execute after polling');
  assert.ok(el('herdSummary').textContent.includes('١ من ١'));
+ assert.ok(el('nightLeft').textContent.includes('النهار بعد'));
  assert.ok(el('herdFeedback').textContent.includes('إغلاق الباب'));
  await tap('door');
  assert.equal(calls.at(-1).action,'farm_door');

@@ -4,9 +4,16 @@ import sqlite3
 import tempfile
 from types import SimpleNamespace as N
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 import arena_farm as f
 import farm_economy as e
+
+SAUDI=timezone(timedelta(hours=3))
+
+def local_time(hour,minute=0,second=0,day=26):
+    return int(datetime(2026,12,day,hour,minute,second,tzinfo=SAUDI).timestamp())
+
 
 class FarmTests(unittest.TestCase):
     def setUp(self):
@@ -210,11 +217,47 @@ class FarmTests(unittest.TestCase):
         self.assertIn(sheep,{a["id"] for a in self.go(1)["animals"]})
         self.assertNotIn(sheep,{a["id"] for a in self.go(2)["animals"]})
 
+    def test_saudi_night_spans_midnight_and_day_lasts_twenty_hours(self):
+        before=self.go(1)
+        dusk=e.world_clock(local_time(20,58))
+        self.assertEqual(dusk[:2],("dusk",120))
+        self.assertEqual(e.world_clock(local_time(20,57,59))[:2],("day",121))
+        start=local_time(21)
+        night=e.world_clock(start)
+        self.assertEqual(night[:2],("night",4*3600))
+        midnight=local_time(0,day=27)
+        self.assertEqual(e.world_clock(midnight),("night",3600,night[2]))
+        self.assertEqual(e.world_clock(midnight+3599),("night",1,night[2]))
+        self.assertEqual(e.world_clock(midnight+3600)[:2],("day",20*3600))
+        self.t=midnight
+        view=self.go(1)
+        self.assertEqual(view["worldEnds"],midnight+3600)
+        self.assertEqual(view["untilDay"],3600)
+        self.assertEqual(view["worldCycle"],night[2])
+        self.assertEqual(view["coins"],before["coins"])
+        with self.assertRaises(e.FarmError):self.go(1,"release")
+        self.t+=3600
+        self.assertTrue(all(not a["inside"] for a in self.go(1,"release")["animals"]))
+
+    def test_wolf_warns_once_and_cannot_attack_twice_around_midnight(self):
+        self.t=local_time(20,59,32)
+        self.go(1,"release",tab="farm_clock_night")
+        self.assertTrue(self.go(1,tab="farm_clock_night")["nightAlert"])
+        self.t+=26
+        self.go(1,tab="farm_clock_night")
+        self.t+=4
+        attacked=self.go(1,tab="farm_clock_night")
+        self.assertEqual(len(attacked["animals"]),5)
+        self.t=local_time(0,20,day=27)
+        again=self.go(1,tab="farm_clock_night")
+        self.assertEqual(again["worldCycle"],attacked["worldCycle"])
+        self.assertEqual(len(again["animals"]),5)
+
     def test_herd_at_night_then_close_returns_clear_idempotent_state(self):
         self.go(1,"release",tab="browser-herd-test")
         self.assertFalse(self.go(1)["door"])
         self.assertTrue(all(not x["inside"] for x in self.go(1)["animals"]))
-        self.t+=e.NIGHT+60
+        self.t=local_time(21,1)
         sheltered=self.go(1,"herd",tab="browser-herd-test")
         self.assertTrue(all(x["inside"] for x in sheltered["animals"]))
         before=sheltered["work"]
@@ -228,7 +271,7 @@ class FarmTests(unittest.TestCase):
     def test_online_dusk_warning_loses_at_most_one_and_closing_protects(self):
         self.go(1,"release",tab="browser-tab-first")
         self.go(2,"release",tab="browser-tab-second")
-        self.t+=e.DUSK+10
+        self.t=local_time(20,58,10)
         self.assertTrue(self.go(1,tab="browser-tab-first")["nightAlert"])
         self.assertTrue(self.go(2,tab="browser-tab-second")["nightAlert"])
         self.go(2,"away",tab="browser-tab-second",visible=False)
@@ -237,7 +280,7 @@ class FarmTests(unittest.TestCase):
         self.t+=11
         self.go(1,tab="browser-tab-first")
         # A new continuous dusk period for player one; player two remains protected.
-        self.t=180000+e.WORLD+e.DUSK+102
+        self.t=local_time(20,59,42,day=27)
         self.go(1,tab="browser-tab-first")
         self.t+=15
         self.go(1,tab="browser-tab-first")
