@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>بلياردو 8‑Ball</title>
-<link rel="stylesheet" href="/pool/style.css?v=table-view2">
+<link rel="stylesheet" href="/pool/style.css?v=table-view3">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script defer src="/pool/main.js?v=table-view2"></script>
+<script defer src="/pool/main.js?v=table-view3"></script>
 </head>
 <body>
 <main>
@@ -23,11 +23,11 @@
  </div>
 </section>
 <section id="game" hidden>
+ <div class="tableState"><strong id="turn" role="status"></strong><time id="clock" role="timer" aria-live="off" aria-label="وقت الضربة"></time></div>
  <div class="scoreboard">
   <div class="player" id="myCard"><small>أنت</small><strong id="myName"></strong><p id="myGroup"></p></div>
   <div class="player" id="theirCard"><small>المنافس</small><strong id="theirName"></strong><p id="theirGroup"></p></div>
  </div>
- <div class="tableState"><strong id="turn" role="status"></strong><time id="clock" aria-label="وقت الدور"></time></div>
  <div id="tableFrame"><canvas id="table" width="1680" height="840" aria-label="طاولة البلياردو. المس للتصويب، واسحب لتحريك المنظر بعد التقريب."></canvas></div>
  <div class="camera" aria-label="عرض الطاولة">
   <label for="viewAngle">زاوية العرض <output id="viewAngleValue" for="viewAngle">٠°</output><input id="viewAngle" type="range" min="0" max="180" step="1" value="0"></label>
@@ -65,6 +65,7 @@
  <div class="rules-header"><h2 id="rulesTitle">📖 قوانين اللعبة</h2><button id="rulesClose" type="button" class="secondary">إغلاق</button></div>
  <ol>
  <li>حرّك اتجاه العصا بلمس الطاولة، اضبط القوة، واضغط «سدّد الضربة». عند الكسر، ضع البيضاء خلف الخط.</li>
+ <li>لك ٦٠ ثانية لكل ضربة، مع تنبيه مسموع في آخر ١٠ ثوانٍ. إذا انتهى العدّاد قبل التسديد، تسدّد اللعبة تلقائيًا، ثم ينتقل الدور للمنافس حتى لو دخلت كرة. في الإيقاف المؤقت يتوقف العدّاد ثم يكمل عند الاستئناف.</li>
  <li>بعد الكسر تكون الطاولة مفتوحة. أول إدخال قانوني لكرة في الجيب الذي حددته يعيّن مجموعتك: سادة (١–٧) أو مخططة (٩–١٥). المجموعة الثانية للمنافس.</li>
  <li>حدّد الكرة والجيب قبل الضربة. إذا دخلت كرتك في الجيب المحدد من دون خطأ، يبقى الدور لك. إذا لم تحدد هدفًا فهي ضربة أمان ويتبدّل الدور بعد ضربة قانونية.</li>
  <li>عليك لمس كرة من مجموعتك أولًا، ثم إدخال كرة أو وصول إحدى الكرات إلى الحافة. دخول البيضاء أو مخالفة ذلك يعطي المنافس حق وضع البيضاء، وخلف الخط إذا حدث الخطأ في الكسر.</li>

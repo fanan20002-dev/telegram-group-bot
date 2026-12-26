@@ -19,3 +19,9 @@ button,input,select{font:inherit}button{border:1px solid transparent;border-radi
  .header-tools button{min-height:37px;font-size:.82rem;padding:4px 7px}
  #rulesPanel{max-height:90vh;max-height:90dvh;border-radius:16px}
 }
+
+.tableState{align-items:center}
+.tableState time:not(:empty){display:inline-flex;background:#092521;color:#ffdb9f;border:1px solid #ad8d55;border-radius:10px;padding:4px 10px;min-width:65px;justify-content:center;font-size:clamp(1rem,3.8vw,1.45rem);font-weight:800}
+.tableState time.urgent{border-color:#ee8b76;color:#ffb3a0}.tableState time.frozen{opacity:.7}
+
+.tableState{position:sticky;top:0;z-index:2;margin:2px 0 7px;background:#0b201fec;border:1px solid #315550;border-radius:12px;padding:6px 9px}

@@ -16,7 +16,7 @@ log=logging.getLogger("groupbot.pool")
 GAME="pool"
 LABEL="🎱 البلياردو 8‑Ball"
 CPU=-1
-TURN_SECONDS=100
+TURN_SECONDS=60
 MAX_PAUSE=120
 SESSIONS={}
 SIM_GATE=asyncio.Semaphore(2)
@@ -103,13 +103,15 @@ def names(s):
 
 def room_view(s,uid,seen=None):
     own=uid in players(s);state=s["phase"];other=opponent(s,uid)
+    remaining=max(0,s.get("pausedLeft",0) if state=="paused" else s.get("deadline",0)-time.monotonic())
     out={"kind":GAME,"room":s["id"],"phase":state,"rev":s["rev"],"shotSeq":s["shotSeq"],
          "host":uid==s["host"],"member":own,"mode":s["mode"],"count":len(players(s)),
          "turn":s["turn"]==uid,"turnName":players(s).get(s["turn"],""),
          "myName":players(s).get(uid,""),"otherName":players(s).get(other,""),
          "group":s["groups"].get(uid),"otherGroup":s["groups"].get(other),
          "ballInHand":s["in_hand"],"kitchen":s["kitchen"],"breaking":s["breaking"],
-         "balls":phys.frame(s["balls"]),"left":max(0,round(s.get("deadline",0)-time.monotonic())),
+         "balls":phys.frame(s["balls"]),"left":math.ceil(remaining),"leftMs":round(remaining*1000),"timerHuman":s["turn"]!=CPU,
+         "autoShot":bool(state in ("simulating","rolling") and s.get("autoShot")),
          "note":s["note"],"invitePosted":s["shared"],"canReplay":bool(s["finished"] and own)}
     if own and s["mode"]=="human" and len(players(s))==2 and state not in ("lobby","finished"):
         out["chat"]=[{"mine":sender==uid,"text":msg} for sender,msg in s["messages"]]
@@ -148,16 +150,22 @@ def begin(A,s):
     table_reset(s);s["turn"]=s["host"];s["note"]="الكسر: وجّه الضربة، ثم اختر القوة."
     ready(A,s)
 
-def ready(A,s):
-    s["phase"]="ready";s["rev"]+=1
+def ready(A,s,remaining=None):
+    s["phase"]="ready";s["rev"]+=1;s["autoShot"]=False
     if s["turn"]==CPU:arm(A,s,1.10,computer_turn)
-    else:arm(A,s,TURN_SECONDS,end_inactive)
+    else:arm(A,s,TURN_SECONDS if remaining is None else max(0,remaining),timeout_turn)
 
-async def end_inactive(A,s):
-    if s["shots"]:
-        await finish(A,s,opponent(s,s["turn"]),"انتهت مهلة اللاعب ولم يلعب دوره.")
-    else:
-        await finish(A,s,None,"انتهت مهلة بدء اللعب.")
+
+async def timeout_turn(A,s):
+    if not is_live(A,s) or s["phase"]!="ready":return
+    uid=s["turn"]
+    if uid==CPU:
+        await computer_turn(A,s)
+        return
+    if s["in_hand"] and not phys.pos_ok(s["balls"],*s["balls"][0],s["kitchen"]):
+        s["balls"][0]=phys.free_position(s["balls"],s["kitchen"])
+    angle,power,_,_=phys.computer_shot(s["balls"],s["groups"].get(uid),s["breaking"],random)
+    await shoot(A,s,uid,angle,power,None,None,automatic=True)
 
 async def pause_expired(A,s):
     await finish(A,s,None,"انتهت مهلة الإيقاف المؤقت بلا نقاط.")
@@ -168,11 +176,11 @@ async def computer_turn(A,s):
     angle,power,ball,pocket=phys.computer_shot(s["balls"],s["groups"].get(CPU),s["breaking"],random)
     await shoot(A,s,CPU,angle,power,ball,pocket)
 
-async def shoot(A,s,uid,angle,power,ball,pocket):
+async def shoot(A,s,uid,angle,power,ball,pocket,automatic=False):
     if s["phase"]!="ready" or uid!=s["turn"]:
         raise live.Denied("انتظر دورك.")
-    if time.monotonic()>=s.get("deadline",0) and uid!=CPU:
-        await end_inactive(A,s)
+    if not automatic and time.monotonic()>=s.get("deadline",0) and uid!=CPU:
+        await timeout_turn(A,s)
         return
     if not numeric(angle) or not numeric(power) or not -math.pi*2<=angle<=math.pi*2 or not phys.MIN_POWER<=power<=1:
         raise live.Denied("وجّه العصا واختر قوة الضربة.")
@@ -183,7 +191,7 @@ async def shoot(A,s,uid,angle,power,ball,pocket):
         raise live.Denied("ضع البيضاء في مكان خالٍ قبل التسديد.")
     before={n:xy[:] for n,xy in s["balls"].items()}
     breaking=s["breaking"]
-    cancel_timer(s);s["phase"]="simulating";s["rev"]+=1
+    cancel_timer(s);s["phase"]="simulating";s["rev"]+=1;s["autoShot"]=automatic
     try:
         async with SIM_GATE:
             shot=await asyncio.to_thread(phys.simulate,before,angle,power)
@@ -192,6 +200,9 @@ async def shoot(A,s,uid,angle,power,ball,pocket):
         raise
     if not is_live(A,s) or s["phase"]!="simulating":return
     result=phys.turn_rules(before,shot,s["groups"].get(uid),breaking,ball,pocket)
+    if automatic and result["win"] is None:
+        result["keep"]=False
+        result["note"]="انتهت الـ٦٠ ثانية: ضربة تلقائية ثم انتقل الدور للمنافس."+((" "+result["note"]) if result["foul"] else "")
     s["shots"]+=1;s["shotSeq"]+=1;s["rev"]+=1
     s["shotResult"]=(uid,breaking,result,shot["balls"])
     s["motion"]={"frames":shot["frames"],"duration":shot["duration"],
@@ -268,19 +279,23 @@ async def play(A,s,user,action,body):
             await finish(A,s,None,"ألغى صاحب الطاولة الدعوة.")
         return room_view(s,uid,body.get("seen"))
     if not own:raise live.Denied("هذه الطاولة خاصة باللاعبين.")
+    if action in ("pause","place") and s["phase"]=="ready" and s["turn"]!=CPU and time.monotonic()>=s["deadline"]:
+        await timeout_turn(A,s)
+        return room_view(s,uid,body.get("seen"))
     if action=="resign" and s["phase"] in ("ready","paused"):
         await finish(A,s,opponent(s,uid),"انسحب أحد اللاعبين.")
     elif action=="pause" and s["phase"]=="ready":
+        s["pausedLeft"]=max(0,s["deadline"]-time.monotonic())
         s["phase"]="paused";s["rev"]+=1;s["note"]="المباراة متوقفة مؤقتًا."
         arm(A,s,MAX_PAUSE,pause_expired)
     elif action=="resume" and s["phase"]=="paused":
-        s["note"]="استؤنفت المباراة.";ready(A,s)
+        s["note"]="استؤنفت المباراة.";ready(A,s,s.pop("pausedLeft",None))
     elif action=="place" and s["phase"]=="ready" and uid==s["turn"] and s["in_hand"]:
         x,y=body.get("x"),body.get("y")
         if not numeric(x) or not numeric(y) or not phys.pos_ok(s["balls"],x,y,s["kitchen"]):
             raise live.Denied("اختر مكانًا خاليًا للبيضاء، وخلف الخط عند الكسر.")
         remaining=max(.2,s["deadline"]-time.monotonic())
-        s["balls"][0]=[x,y];s["rev"]+=1;arm(A,s,remaining,end_inactive)
+        s["balls"][0]=[x,y];s["rev"]+=1;arm(A,s,remaining,timeout_turn)
     elif action=="shoot":
         await shoot(A,s,uid,body.get("angle"),body.get("power"),body.get("ball"),body.get("pocket"))
     return room_view(s,uid,body.get("seen"))

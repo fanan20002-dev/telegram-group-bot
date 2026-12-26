@@ -143,3 +143,32 @@ class PoolRooms(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.s["phase"],"rolling")
         await pool.finish(self.a,self.s,pool.CPU,"Computer won")
         self.records.assert_not_called()
+
+    async def test_sixty_second_expiry_plays_one_shot_and_always_passes(self):
+        await self.match()
+        initial=pool.room_view(self.s,1)
+        self.assertEqual(initial["left"],60)
+        self.assertGreater(initial["leftMs"],59500)
+        self.s["deadline"]=time.monotonic()-.01
+        self.s["balls"]=phys.rack(5)
+        with patch.object(phys,"computer_shot",return_value=(.005,1,None,None)):
+            # A manual request arriving after expiry must not create a second shot.
+            result=await self.action(1,"shoot",angle=-1,power=.4)
+        self.assertTrue(result["autoShot"])
+        self.assertEqual(self.s["shots"],1)
+        pool.cancel_timer(self.s)
+        await pool.settle(self.a,self.s)
+        self.assertEqual(self.s["turn"],2) # Even though a ball fell legally.
+        self.assertNotIn(5,self.s["balls"])
+        self.assertEqual(pool.room_view(self.s,2)["left"],60)
+        self.records.assert_not_called()
+
+    async def test_pause_freezes_remaining_shot_time_until_resume(self):
+        await self.match()
+        self.s["deadline"]=time.monotonic()+16.5
+        paused=await self.action(1,"pause")
+        self.assertEqual(paused["phase"],"paused")
+        self.assertEqual(paused["left"],17)
+        resumed=await self.action(2,"resume")
+        self.assertEqual(resumed["phase"],"ready")
+        self.assertEqual(resumed["left"],17)
