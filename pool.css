@@ -6,7 +6,7 @@ button,input,select{font:inherit}button{border:1px solid transparent;border-radi
 
 .header-tools{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 #tableFrame{overflow:hidden;padding:0;background:#071d18;border-color:#8a7953}
-#table{height:clamp(310px,56vh,500px);width:100%;aspect-ratio:auto;border-radius:15px}
+#table{height:clamp(250px,49vh,465px);width:100%;aspect-ratio:auto;border-radius:15px}
 .camera{display:flex;gap:9px;align-items:center;padding:6px 1px 3px;color:var(--dim);margin:4px 0}
 .camera label{flex:1;min-width:0;font-size:.8rem}.camera input{display:block;width:100%;margin:4px 0;accent-color:var(--gold);direction:ltr}
 .camera output{margin-inline-start:.15em;white-space:nowrap}.camera button{min-height:35px;font-size:.78rem;padding:5px 7px;flex-shrink:0}
@@ -15,7 +15,7 @@ button,input,select{font:inherit}button{border:1px solid transparent;border-radi
 .rules-header h2{margin:0}body.rules-open{overflow:hidden}
 @media(max-width:620px){
  main{padding-inline:7px}
- #table{height:clamp(340px,63vh,580px);height:clamp(340px,63svh,580px)}
+ #table{height:clamp(275px,46vh,440px);height:clamp(275px,46svh,440px)}
  .header-tools button{min-height:37px;font-size:.82rem;padding:4px 7px}
  #rulesPanel{max-height:90vh;max-height:90dvh;border-radius:16px}
 }
@@ -24,4 +24,39 @@ button,input,select{font:inherit}button{border:1px solid transparent;border-radi
 .tableState time:not(:empty){display:inline-flex;background:#092521;color:#ffdb9f;border:1px solid #ad8d55;border-radius:10px;padding:4px 10px;min-width:65px;justify-content:center;font-size:clamp(1rem,3.8vw,1.45rem);font-weight:800}
 .tableState time.urgent{border-color:#ee8b76;color:#ffb3a0}.tableState time.frozen{opacity:.7}
 
-.tableState{position:sticky;top:0;z-index:2;margin:2px 0 7px;background:#0b201fec;border:1px solid #315550;border-radius:12px;padding:6px 9px}
+.tableState{margin:2px 0 7px;background:#0b201fec;border:1px solid #315550;border-radius:12px;padding:6px 9px}
+
+.camera-menu{margin:7px 0;padding:0 9px;color:var(--dim)}
+.camera-menu summary,.manual summary{padding:8px 0;font-size:.81rem;color:var(--dim)}
+#controls{padding:10px;margin-top:7px}
+#hint{margin:0 0 7px;font-size:.87rem;min-height:1.3em}
+.shotline{display:grid;align-items:center;grid-template-columns:minmax(105px,1fr) minmax(96px,.62fr);gap:8px}
+.shotline label{font-size:.83rem;color:var(--dim)}
+#power{display:block;width:100%;margin:4px 0;accent-color:var(--gold);direction:ltr;min-height:24px}
+#shoot{min-height:48px;font-size:1.08rem}
+#place{grid-column:1/-1;min-height:38px}
+#calls{margin-top:6px;border-top:1px solid #315550;padding-top:5px}
+.target-summary{display:inline-block;margin:0 .15rem 0 .6rem;font-size:.85rem;color:var(--gold)}
+#clearTarget{font-size:.76rem;min-height:29px;padding:3px 6px}
+.manual .sliders{margin:0 2px}
+.fine{margin-top:1px}
+@media(max-width:620px){#game .player{padding:4px 7px}.player>strong{font-size:.85rem}.player p{font-size:.74rem}.scoreboard{gap:6px;margin-bottom:5px}}
+
+.player{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:6px}
+.player small,.player strong,.player p{grid-column:1}
+.pot-count{grid-area:1/2/4/3;align-self:center;white-space:nowrap;padding:.22em .44em;border-radius:8px;background:#193a30;color:#ffdda0;font-weight:750;font-variant-numeric:tabular-nums;font-size:.83rem}
+
+@media(max-width:620px){
+ body.match-active main{padding-top:5px}
+ body.match-active header{padding:3px 0;gap:5px}
+ body.match-active header div:first-child{min-width:0}
+ body.match-active header .eyebrow:not(#gamePlayerCount){display:none}
+ body.match-active header h1{font-size:1.12rem;margin:0;line-height:1.25}
+ body.match-active #gamePlayerCount{font-size:.69rem;margin:1px 0}
+ body.match-active .header-tools{gap:4px;flex-wrap:nowrap}
+ body.match-active .header-tools button{padding:4px 5px;font-size:.69rem;min-height:33px;white-space:nowrap}
+ body.match-active #notice:empty{display:none}
+ body.match-active #notice{margin:3px 0;font-size:.75rem;min-height:0}
+ body.match-active .scoreboard .player small{font-size:.68rem}
+ body.match-active .tableState{padding:4px 7px;margin-bottom:5px}
+}

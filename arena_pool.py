@@ -56,7 +56,7 @@ def arm(A,s,delay,fn):
 
 def build(A,bot,cid,user,previous=None):
     s={"cid":cid,"bot":bot,"chat":SimpleNamespace(id=cid,type="supergroup"),"id":key(),
-       "host":user.id,"players":{user.id:A.uidname(user)},"groups":{},"phase":"lobby","mode":None,
+       "host":user.id,"players":{user.id:A.uidname(user)},"groups":{},"potTotals":{},"phase":"lobby","mode":None,
        "balls":phys.rack(random.randrange(2**32)),"breaking":True,"in_hand":True,"kitchen":True,
        "rev":1,"shotSeq":0,"turn":user.id,"shots":0,"mid":None,"shared":False,
        "finished":None,"note":"اختر الخصم ثم ابدأ المباراة.","replay_from":previous}
@@ -109,12 +109,19 @@ def room_view(s,uid,seen=None):
          "turn":s["turn"]==uid,"turnName":players(s).get(s["turn"],""),
          "myName":players(s).get(uid,""),"otherName":players(s).get(other,""),
          "group":s["groups"].get(uid),"otherGroup":s["groups"].get(other),
+         "myPots":s.get("potTotals",{}).get(uid,0),"otherPots":s.get("potTotals",{}).get(other,0),
          "ballInHand":s["in_hand"],"kitchen":s["kitchen"],"breaking":s["breaking"],
          "balls":phys.frame(s["balls"]),"left":math.ceil(remaining),"leftMs":round(remaining*1000),"timerHuman":s["turn"]!=CPU,
          "autoShot":bool(state in ("simulating","rolling") and s.get("autoShot")),
          "note":s["note"],"invitePosted":s["shared"],"canReplay":bool(s["finished"] and own)}
     if own and s["mode"]=="human" and len(players(s))==2 and state not in ("lobby","finished"):
         out["chat"]=[{"mine":sender==uid,"text":msg} for sender,msg in s["messages"]]
+    audio=s.get("shotAudio")
+    if audio:
+        age=time.monotonic()-audio["started"]
+        if age<audio["duration"]+2.5:
+            out["shotAudio"]={k:v for k,v in audio.items() if k!="started"}
+            out["shotAudio"]["elapsed"]=round(age,3)
     if state=="rolling" and s.get("motion"):
         out["elapsed"]=max(0,round(time.monotonic()-s["rollStart"],3))
         if seen!=s["shotSeq"]:out["motion"]=s["motion"]
@@ -204,14 +211,21 @@ async def shoot(A,s,uid,angle,power,ball,pocket,automatic=False):
         result["keep"]=False
         result["note"]="انتهت الـ٦٠ ثانية: ضربة تلقائية ثم انتقل الدور للمنافس."+((" "+result["note"]) if result["foul"] else "")
     s["shots"]+=1;s["shotSeq"]+=1;s["rev"]+=1
+    scored={n for n,_ in shot["potted"] if n and not result["rerack"] and not (n==8 and result["spot8"])}
     s["shotResult"]=(uid,breaking,result,shot["balls"])
+    s["pendingPots"]=len(scored)
     s["motion"]={"frames":shot["frames"],"duration":shot["duration"],
-                 "events":shot["events"],"legit":not result["foul"] and result["win"] is not False}
+                 "events":shot["events"],"applause":sorted(scored)}
     s["phase"]="rolling";s["rollStart"]=time.monotonic()
+    s["shotAudio"]={"seq":s["shotSeq"],"started":s["rollStart"],"duration":shot["duration"],
+                    "power":power,"potted":len(scored)}
     arm(A,s,shot["duration"]+.23,settle)
 
 async def settle(A,s):
     uid,breaking,result,balls=s.pop("shotResult")
+    scored=s.pop("pendingPots",0)
+    if scored:
+        totals=s.setdefault("potTotals",{});totals[uid]=totals.get(uid,0)+scored
     s.pop("motion",None);s["balls"]=balls
     if result["spot8"]:phys.spot_eight(balls)
     if result["win"] is not None:

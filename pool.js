@@ -9,12 +9,15 @@ const pockets=[[6,6],[420,3],[834,6],[6,414],[420,417],[834,414]];
 const colours=['#ecf0de','#e8aa18','#2855b0','#c52d32','#704992','#e4772c','#158049','#8c3332','#181819'];
 const assets={music:'/arena/quiz-score-v2.mp3',clap:'/arena/applause-correct-v1.mp3',win:'/arena/applause-win-v1.mp3'};
 let room=roomFrom(),state=null,deadline=0,seen=0,anim=null,waiting=null,busy=false,queued=null,terminal=false;
+let stateRead=null,shotSending=false,lastPaint='';
 let placing=false,lastTurnKey='',lastChat='',angle=0,power=.95,notice='',until=0,lastClap=-Infinity;
+let lastCueSeq=0,lastPocketSeq=0;
 let audio,loop,loopGain,clipNodes=new Set(),samplePromises={},finalKey='',finalSoundTimer=0;
 let sound=true;
 try{sound=localStorage.poolSound!=='off';tg?.ready();tg?.expand();tg?.setHeaderColor?.('#071416')}catch{}
 const table=$('table'),g=table.getContext('2d');
 const defaultAngle=()=>window.matchMedia?.('(max-width:620px)')?.matches?90:0;
+const cameraMenu=$('cameraMenu');
 const camera={degrees:defaultAngle(),zoom:1,panX:0,panY:0,w:0,h:0,dpr:1};
 function cameraMatrix(w,h,degrees,zoom,panX=0,panY=0){
  const rad=degrees*Math.PI/180,c=Math.cos(rad),s=Math.sin(rad);
@@ -63,7 +66,9 @@ function resizeView(zoom,anchorX,anchorY){
 }
 $('viewAngle').oninput=e=>{camera.degrees=Math.max(0,Math.min(180,Number(e.target.value)));getCamera();cameraLabels()};
 $('viewZoom').oninput=e=>resizeView(Number(e.target.value)/100);
-$('viewReset').onclick=()=>{Object.assign(camera,{degrees:defaultAngle(),zoom:1,panX:0,panY:0});cameraLabels()};
+function resetView(){Object.assign(camera,{degrees:defaultAngle(),zoom:1,panX:0,panY:0});cameraLabels()}
+$('viewReset').onclick=resetView;
+cameraMenu.ontoggle=()=>{if(cameraMenu.open===false)resetView()};
 cameraLabels();
 const rules=$('rulesPanel');
 function hideRules(){
@@ -131,7 +136,7 @@ async function syncMusic(){
  if(loop)return;
  const track=await getClip('music');if(!track||loop||!wantsMusic())return;
  const source=audio.createBufferSource(),gain=audio.createGain();
- source.buffer=track;source.loop=true;gain.gain.value=.24;source.connect(gain);gain.connect(audio.destination);
+ source.buffer=track;source.loop=true;gain.gain.value=.14;source.connect(gain);gain.connect(audio.destination);
  source.onended=()=>{source.disconnect();gain.disconnect()};
  loop=source;loopGain=gain;source.start();
 }
@@ -139,7 +144,7 @@ function unlock(){
  if(!sound)return;
  try{
   audio??=new (window.AudioContext||window.webkitAudioContext)();
-  const warm=()=>{void getClip('clap');void getClip('win');void syncMusic()};
+  const warm=()=>{for(const k of ['cue','ball','pocket'])impactSample(k);void getClip('clap');void getClip('win');void syncMusic()};
   if(audio.state!=='running')audio.resume().then(warm).catch(()=>{});else warm();
  }catch{}
 }
@@ -148,12 +153,32 @@ function audioOff(){
  for(const n of clipNodes)try{n.stop()}catch{}
  clipNodes.clear();void syncMusic();
 }
-function impact(magnitude){
+// Short, original percussive samples. Cache once so collisions don't synthesize on a render frame.
+const impactSamples=new Map();
+function impactSample(kind){
+ if(!audio?.createBuffer)return null;
+ if(impactSamples.has(kind))return impactSamples.get(kind);
+ const sr=audio.sampleRate,cue=kind==='cue',pocket=kind==='pocket';
+ const len=Math.round(sr*(pocket?.105:.064)),clip=audio.createBuffer(1,len,sr),data=clip.getChannelData(0);
+ let seed=cue?571:pocket?821:439,prev=0,low=0;
+ for(let i=0;i<len;i++){
+  const t=i/sr;
+  seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+  const n=(seed/2147483648)-1,edge=n-prev;prev=n;low+=.14*(n-low);
+  const a=Math.min(1,t*5200);
+  const mode=(hz,rate,amp)=>amp*Math.sin(2*Math.PI*hz*t)*Math.exp(-t*rate);
+  const transient=pocket?low*.30*Math.exp(-t*70):edge*.24*Math.exp(-t*1100);
+  data[i]=a*(transient+(
+   pocket?mode(108,46,.35)+mode(232,82,.22)+mode(469,140,.09):
+   cue?mode(465,123,.38)+mode(1280,189,.27)+mode(3225,510,.13):
+   mode(960,187,.35)+mode(2270,299,.25)+mode(4250,602,.11)
+  ));
+ }
+ impactSamples.set(kind,clip);return clip;
+}
+function impact(magnitude,kind='ball'){
  if(!sound||audio?.state!=='running'||document.hidden)return;
- const t=audio.currentTime,v=audio.createGain(),o=audio.createOscillator();
- o.type='triangle';o.frequency.setValueAtTime(1950,t);o.frequency.exponentialRampToValueAtTime(540,t+.05);
- v.gain.setValueAtTime(.035+.13*magnitude,t);v.gain.exponentialRampToValueAtTime(.0001,t+.073);
- o.connect(v);v.connect(audio.destination);o.start(t);o.stop(t+.075);o.onended=()=>{o.disconnect();v.disconnect()};
+ playBuffer(impactSample(kind),.25+.6*Math.min(1,Math.max(0,Number(magnitude)||0)));
 }
 let warningKey='',lastWarning=11;
 function countdownSound(seconds){
@@ -175,7 +200,7 @@ function warnClock(s,seconds){
   const key=[s.room,s.shotSeq,s.turnName].join('/');
   if(key!==warningKey){
    warningKey=key;lastWarning=11;
-   if(loopGain&&audio)loopGain.gain.setTargetAtTime(.24,audio.currentTime,.12);
+   if(loopGain&&audio)loopGain.gain.setTargetAtTime(.14,audio.currentTime,.12);
   }
   if(s.timerHuman!==false&&seconds<=10&&seconds<lastWarning){lastWarning=seconds;countdownSound(seconds)}
  }else if(s.autoShot&&lastWarning!==0){
@@ -195,8 +220,8 @@ function labelSound(){
 $('sound').onclick=()=>{sound=!sound;labelSound();try{localStorage.poolSound=sound?'on':'off'}catch{}if(sound)unlock();else audioOff()};
 labelSound();
 function tell(text,ms=4300){notice=text||'';until=performance.now()+ms;$('notice').textContent=notice}
-function drawBall(n,x,y){
- g.save();g.translate(x,y);
+function ballArt(g,n){
+ g.save();
  g.fillStyle='#0007';g.beginPath();g.ellipse(2,3,R*.98,R*.78,0,0,Math.PI*2);g.fill();
  const c=n>=9?colours[n-8]:colours[n];g.beginPath();g.arc(0,0,R,0,Math.PI*2);g.clip();
  g.fillStyle=n>=9?'#eee9dc':c;g.fillRect(-R,-R,2*R,2*R);
@@ -210,6 +235,26 @@ function drawBall(n,x,y){
  }
  g.restore();
 }
+const ballSprites=new Map();
+function drawBall(n,x,y,visible=1){
+ let sprite=ballSprites.get(n);
+ if(!sprite){
+  sprite=document.createElement('canvas');sprite.width=56;sprite.height=56;
+  const paint=sprite.getContext('2d');paint.translate(28,28);paint.scale(2,2);
+  ballArt(paint,n);ballSprites.set(n,sprite);
+ }
+ if(visible<1){g.save();g.globalAlpha=visible;const r=14*(.55+.45*visible);g.drawImage(sprite,x-r,y-r,2*r,2*r);g.restore()}
+ else g.drawImage(sprite,x-14,y-14,28,28);
+}
+function pocketLabels(m,pocket){
+ for(let i=0;i<pockets.length;i++){
+  const [x,y]=pockets[i],a=x<20?x+22:x>W-20?x-22:x,b=y<20?y+24:y-24,k=i===Number(pocket)&&pocket!=='';
+  g.save();g.translate(a,b);g.rotate(-m.rad);
+  g.beginPath();g.arc(0,0,11,0,Math.PI*2);
+  g.fillStyle=k?'#f4d390':'#061813cf';g.fill();
+  g.fillStyle=k?'#18221a':'#fff2cd';g.textAlign='center';g.textBaseline='middle';g.font='700 13px system-ui';g.fillText(num(i+1),0,0);g.restore();
+ }
+}
 function animateShot(timestamp){
  if(!anim)return state?.balls||[];
  const elapsed=(timestamp-anim.started)/1000;
@@ -217,19 +262,27 @@ function animateShot(timestamp){
   const [at,type,val]=anim.events[anim.index++];
   if(elapsed-at>.4)continue;
   if(type==='hit')impact(val);
-  else if(type==='pocket'&&val!==0&&anim.legit)clap();
+  else if(type==='pocket'){
+   impact(.6,'pocket');
+   if(anim.applause?.includes(val)||(val!==0&&!anim.applause&&anim.legit)){lastPocketSeq=seen;clap()}
+  }
  }
  const frames=anim.frames;
  if(elapsed>=anim.duration)return frames[frames.length-1]||[];
  const ix=Math.max(0,Math.min(frames.length-2,elapsed/anim.duration*(frames.length-1)));
  const i=Math.floor(ix),p=ix-i, after=new Map(frames[i+1].map(x=>[x[0],x]));
  return frames[i].map(([n,x,y])=>{
-  const b=after.get(n);return b?[n,x+(b[1]-x)*p,y+(b[2]-y)*p]:[n,x,y];
+  const b=after.get(n);if(b)return [n,x+(b[1]-x)*p,y+(b[2]-y)*p];
+  const near=pockets.reduce((a,c)=>Math.hypot(c[0]-x,c[1]-y)<Math.hypot(a[0]-x,a[1]-y)?c:a);
+  return [n,x+(near[0]-x)*p,y+(near[1]-y)*p,1-p];
  });
 }
 function draw(t){
  if(g&&state&&state.phase!=='lobby'){
   const m=getCamera();
+  const paintKey=[state.room,state.phase,state.shotSeq,state.turn,state.ballInHand,placing,camera.w,camera.h,camera.dpr,m.x,m.y,m.rad,m.scale,angle,power,$('pocket').value,$('ball').value,...state.balls.flat()].join('/');
+  if(paintKey!==lastPaint||state.phase==='rolling'){
+   lastPaint=paintKey;
   g.setTransform(camera.dpr,0,0,camera.dpr,0,0);g.clearRect(0,0,camera.w,camera.h);
   const outer=g.createRadialGradient(camera.w*.5,camera.h*.4,15,camera.w*.5,camera.h*.5,Math.max(camera.w,camera.h)*.68);
   outer.addColorStop(0,'#112a24');outer.addColorStop(1,'#030a0a');
@@ -267,8 +320,14 @@ function draw(t){
     g.fillStyle='#668bae';g.fillRect(-shift,-2.8,4.5,5.6);g.restore();
    }
   }
-  for(const [n,x,y] of balls)drawBall(n,x,y);
+  for(const [n,x,y,visible] of balls)drawBall(n,x,y,visible);
+  if(state.turn&&!state.breaking&&state.phase==='ready'&&!placing){
+   pocketLabels(m,pocket);
+   const target=balls.find(b=>String(b[0])===$('ball').value);
+   if(target){g.strokeStyle='#ffdb86';g.lineWidth=2.6;g.beginPath();g.arc(target[1],target[2],R+3.5,0,Math.PI*2);g.stroke()}
+  }
   g.restore();
+  }
  }
  if(state){
   const seconds=state.phase==='paused'?state.left:Math.max(0,Math.ceil((deadline-t)/1000));
@@ -303,6 +362,24 @@ function renderChat(items){
  }));
  $('messages').scrollTop=$('messages').scrollHeight;
 }
+function paintShot(){
+ const button=$('shoot');
+ button.disabled=shotSending||state?.phase!=='ready'||!state.turn||placing;
+ button.textContent=shotSending?'جارٍ التسديد…':'سدّد';
+ button.setAttribute('aria-busy',String(shotSending));
+}
+function paintTarget(){
+ if(!state)return;
+ const b=$('ball').value,p=$('pocket').value,hasBall=b!==''&&b!==undefined,hasPocket=p!==''&&p!==undefined;
+ const hint=$('hint');
+ hint.textContent=placing?'المس مكانًا خاليًا لوضع البيضاء.':state.breaking?'المس الطاولة للتصويب، ثم اضغط «سدّد».':
+  hasBall&&!hasPocket?'حدّد الجيب بلمسه أو اختره يدويًا.':!hasBall&&hasPocket?'حدّد الكرة بلمسها أو اخترها يدويًا.':
+  hasBall&&hasPocket?'تم تحديد الكرة والجيب. اضبط قوتك وسدّد.':'المس الطاولة للتصويب، أو حدّد الكرة والجيب بلمسهما.';
+ $('targetSummary').textContent=(hasBall?'الكرة '+num(b):'')+(hasBall&&hasPocket?' · ':'')+(hasPocket?'الجيب '+num(Number(p)+1):'')||'ضربة أمان · بدون تحديد';
+ $('clearTarget').hidden=!hasBall&&!hasPocket;
+}
+$('ball').onchange=paintTarget;$('pocket').onchange=paintTarget;
+$('clearTarget').onclick=()=>{$('ball').value='';$('pocket').value='';paintTarget()};
 function render(){
  const s=state;
  if(!s)return;
@@ -315,6 +392,7 @@ function render(){
  if(!notice)$('notice').textContent=s.note||'';
  const lobby=s.phase==='lobby',end=s.phase==='finished',ready=s.phase==='ready';
  $('lobby').hidden=!lobby;$('game').hidden=lobby||end;$('result').hidden=!end;
+ document.body?.classList?.toggle('match-active',!lobby&&!end);
  if(lobby){
   $('lobbyTitle').textContent=s.host?'اختر خصمك':'تحدي البلياردو في القروب';
   $('lobbyInfo').textContent=s.mode==='human'?'بانتظار لاعب من القروب.':'اللعب ضد لاعب أو الكمبيوتر؛ أول من ينهي ٨ قانونيًا يفوز.';
@@ -322,14 +400,15 @@ function render(){
   $('join').hidden=s.member||s.mode!=='human'||s.count!==1;$('invite').hidden=!s.host||s.invitePosted||s.mode!=='human';
  }
  $('myName').textContent=s.myName;$('theirName').textContent=s.otherName;
+ $('myPots').textContent=num(s.myPots??0)+' كرة';$('theirPots').textContent=num(s.otherPots??0)+' كرة';
  $('myGroup').textContent=groupLabel(s.group);$('theirGroup').textContent=groupLabel(s.otherGroup);
  $('myCard').classList.toggle('on',s.turn);$('theirCard').classList.toggle('on',!s.turn);
  $('turn').textContent=s.phase==='paused'?'⏸️ توقف مؤقت':s.phase==='rolling'||s.phase==='simulating'?(s.autoShot?'انتهى الوقت · ضربة تلقائية':'الكرات تتحرك…'):s.turn?'دورك':'الدور لـ '+s.turnName;
  $('controls').hidden=!ready||!s.turn;$('calls').hidden=s.breaking;
- $('shoot').disabled=!ready||!s.turn||placing;
+ paintShot();
  $('place').hidden=!ready||!s.turn||!s.ballInHand;$('place').setAttribute('aria-pressed',String(placing));
  $('pause').hidden=!ready;$('resume').hidden=s.phase!=='paused';$('resign').hidden=!ready&&s.phase!=='paused';
- $('hint').textContent=placing?'المس مكانًا خاليًا لوضع البيضاء.':s.breaking?'وجّه الضربة واضبط القوة. حد الكسر هو الخط المنقّط.':'المس الطاولة للتوجيه، ثم حدّد الكرة والجيب واضبط القوة.';
+
  const balls=validBalls(s), ball=$('ball'),previousBall=ball.value;
  if(ball.dataset.keys!==balls.join(',')){
   ball.dataset.keys=balls.join(',');
@@ -337,6 +416,7 @@ function render(){
   ball.replaceChildren(spare,...balls.map(n=>new Option(num(n),String(n))));
   if(balls.includes(Number(previousBall)))ball.value=previousBall;
  }
+ paintTarget();
  if(end){
   $('resultTitle').textContent=s.result.won?'🏆 فزت بالبلياردو':s.result.hasWinner?'الفائز: '+s.result.name:'انتهت المباراة';
   $('resultText').textContent=s.result.reason+(s.result.points>0?' · أضيفت نقطتان لرصيد الفائز.':'');
@@ -347,10 +427,17 @@ function render(){
 function apply(s){
  const before=state;
  const same=before?.room===s.room;
- if(!same){audioOff();placing=false;anim=null;seen=0;lastTurnKey='';lastChat='';finalKey='';room=s.room}
+ if(!same){audioOff();placing=false;anim=null;seen=0;lastTurnKey='';lastChat='';finalKey='';lastCueSeq=0;lastPocketSeq=0;room=s.room}
  if(s.motion&&seen!==s.shotSeq){
   const start=performance.now()-(s.elapsed||0)*1000;
   anim={...s.motion,started:start,index:0};seen=s.shotSeq;
+ }
+ const shotAudio=s.shotAudio;
+ if(shotAudio){
+  if(shotAudio.seq!==lastCueSeq){lastCueSeq=shotAudio.seq;if(shotAudio.elapsed<1.35)impact(shotAudio.power,'cue')}
+  if(s.phase!=='rolling'&&shotAudio.potted>0&&shotAudio.seq!==lastPocketSeq){
+   lastPocketSeq=shotAudio.seq;clap();
+  }
  }
  if(s.phase!=='rolling')anim=null;
  if(s.phase==='ready'){
@@ -375,18 +462,39 @@ async function announce(s){
   if(state?.room===s.room&&state.phase==='finished')playBuffer(clip,.87,0.35);
  }catch{}
 }
-async function send(action,extra,keepalive=false){
+async function send(action,extra,keepalive=false,signal){
  const r=await fetch('/api/arena',{method:'POST',credentials:'omit',cache:'no-store',keepalive,
   headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},
-  body:JSON.stringify({room,action,page:pageId,rev:state?.rev,seen,...extra}),signal:AbortSignal.timeout?.(8500)});
+  body:JSON.stringify({room,action,page:pageId,rev:state?.rev,seen,...extra}),signal:signal||AbortSignal.timeout?.(8500)});
  const data=await r.json();
- if(!r.ok){if(action==='state'&&[401,403,410].includes(r.status)){state=null;terminal=true;audioOff();window.ArcadeInvite?.show(null);for(const id of ['lobby','game','chat','result'])$(id).hidden=true;}throw Error(data.error||'تعذّر تحديث الطاولة.')}
+ if(!r.ok){if(action==='state'&&!signal?.aborted&&[401,403,410].includes(r.status)){state=null;terminal=true;audioOff();window.ArcadeInvite?.show(null);for(const id of ['lobby','game','chat','result'])$(id).hidden=true;}throw Error(data.error||'تعذّر تحديث الطاولة.')}
  return data;
+}
+function planRefresh(){
+ clearTimeout(waiting);
+ if(!terminal&&!document.hidden&&!busy&&!stateRead)
+  waiting=setTimeout(()=>go(),state?.phase==='rolling'||state?.phase==='simulating'?380:state?.phase==='finished'?3200:700);
 }
 async function go(action='state',extra={}){
  if(terminal||!room||!tg?.initData||document.hidden)return;
- if(busy){if(action!=='state')queued={action,extra,rev:state?.rev,room};return}
+ if(action==='state'){
+  if(busy||stateRead)return;
+  const pending=new AbortController();stateRead=pending;
+  const timeout=setTimeout(()=>pending.abort(),5000);
+  try{
+   const value=await send(action,extra,false,pending.signal);
+   if(stateRead===pending&&!pending.signal.aborted)apply(value);
+  }catch(e){if(stateRead===pending&&!pending.signal.aborted)tell(e.message==='Failed to fetch'?'الاتصال متقطع، نعيد المحاولة.':e.message)}
+  finally{
+   clearTimeout(timeout);
+   if(stateRead===pending){stateRead=null;planRefresh()}
+  }
+  return;
+ }
+ if(busy){if(action!=='shoot')queued={action,extra,rev:state?.rev,room};return}
+ const pending=stateRead;stateRead=null;pending?.abort();
  busy=true;clearTimeout(waiting);
+ if(action==='shoot'){shotSending=true;paintShot()}
  try{
   const value=await send(action,extra);
   if(value.go&&value.state){
@@ -396,9 +504,10 @@ async function go(action='state',extra={}){
   if(action==='chat'&&$('message').value.trim()===extra.text)$('message').value='';
  }catch(e){tell(e.message==='Failed to fetch'?'الاتصال متقطع، نعيد المحاولة.':e.message);}
  finally{
-  busy=false; const pending=queued;queued=null;
-  if(pending&&pending.room===room)void go(pending.action,{...pending.extra,rev:pending.rev});
-  else if(!terminal&&!document.hidden)waiting=setTimeout(()=>go(),state?.phase==='rolling'||state?.phase==='simulating'?380:state?.phase==='finished'?3200:700);
+  busy=false;if(action==='shoot'){shotSending=false;paintShot()}
+  const next=queued;queued=null;
+  if(next&&next.room===room)void go(next.action,{...next.extra,rev:next.rev});
+  else planRefresh();
  }
 }
 for(const button of document.querySelectorAll('[data-action]')){
@@ -421,11 +530,15 @@ $('power').oninput=e=>{power=Number(e.target.value)/100;$('powerValue').textCont
 function aimAt(px,py){
  if(state?.phase!=='ready'||!state.turn)return;
  const [x,y]=cameraWorld(getCamera(),px,py);
- if(x<0||x>W||y<0||y>H)return;
+ if(x<-13||x>W+13||y<-13||y>H+13)return;
  if(placing){placing=false;render();void go('place',{x,y});return}
  if(!state.breaking){
-  const idx=pockets.findIndex(([u,v])=>Math.hypot(x-u,y-v)<36);
-  if(idx>=0){$('pocket').value=String(idx);return}
+  const idx=pockets.findIndex(([u,v])=>Math.hypot(x-u,y-v)<43);
+  if(idx>=0){$('pocket').value=String(idx);paintTarget();return}
+  const valid=new Set(validBalls(state));
+  const target=state.balls.filter(([n])=>valid.has(n)).map(([n,a,b])=>[n,Math.hypot(x-a,y-b)]).sort((a,b)=>a[1]-b[1])[0];
+  if(target&&target[1]<Math.min(29,Math.max(19,13/getCamera().scale))){$('ball').value=String(target[0]);paintTarget()}
+
  }
  const white=state.balls.find(b=>b[0]===0);
  if(white){angle=Math.atan2(y-white[2],x-white[1]);$('angle').value=String(angle*180/Math.PI)}
@@ -447,6 +560,7 @@ table.onpointermove=e=>{
  const point=at(e);
  const other=[...touches].find(([id])=>id!==e.pointerId)?.[1];
  if(other){
+  if(!cameraMenu.open)return;
   const a=Math.hypot(prev[0]-other[0],prev[1]-other[1]),b=Math.hypot(point[0]-other[0],point[1]-other[1]);
   if(a>3&&b>3)resizeView(camera.zoom*b/a,(point[0]+other[0])/2,(point[1]+other[1])/2);
   touches.set(e.pointerId,point);moved=true;
@@ -465,7 +579,7 @@ table.onpointerup=e=>{
 table.onpointercancel=e=>{touches.delete(e.pointerId);moved=true;multitouch=true};
 $('shoot').onclick=()=>{
  unlock();
- if(!state?.turn||state.phase!=='ready'||placing)return;
+ if(!state?.turn||state.phase!=='ready'||placing||busy||shotSending)return;
  const ball=$('ball').value,pocket=$('pocket').value;
  if(!state.breaking&&((ball==='')!==(pocket===''))){tell('حدّد الكرة والجيب معًا، أو اترك الحقلين لضربة أمان.');return}
  void go('shoot',{angle,power,ball:!state.breaking&&ball!==''?Number(ball):null,pocket:!state.breaking&&pocket!==''?Number(pocket):null});
