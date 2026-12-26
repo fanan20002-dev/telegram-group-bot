@@ -77,10 +77,27 @@ function tick(){
  const left=Math.max(0,Math.ceil((deadline-performance.now())/1000))
  $('clock').textContent=left>59?Math.floor(left/60)+':'+String(left%60).padStart(2,'0'):num(left)+' ث'
  $('clock').classList.toggle('urgent',left<=5)
- if(left>0&&left<=5&&left!==lastTick)effect('tick')
+ if(left>0&&left<=5&&left!==lastTick&&previous?.phase!=='finished')effect('tick')
  lastTick=left
 }
 setInterval(tick,200)
+const replayIcon='<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4v6h6M3.5 10A9 9 0 1 1 5 18"/></svg>'
+function rematch(s){
+ if(!s.rematch)return ''
+ if(s.rematch==='expired')return '<div class="replay"><small>انتهت مهلة الإعادة. لبدء مواجهة جديدة اكتب <bdi>/games</bdi> في القروب.</small></div>'
+ const incoming=s.rematch==='incoming',waiting=s.rematch==='waiting'
+ const notes={
+  incoming:'منافسك يطلب جولة جديدة',waiting:'بانتظار موافقة المنافس…',
+  busy:'هناك تحدٍّ آخر جارٍ في القروب',declined:'رُفض طلب الإعادة',cancelled:'أُلغي طلب الإعادة',
+  missed:'انتهت مهلة الرد',available:'إعادة اللعب مع نفس المنافس'
+ }
+ let actions
+ if(incoming)actions=button('rematch_accept',replayIcon+'قبول')+button('rematch_decline','رفض','secondary')
+ else if(waiting)actions=button('rematch_cancel','إلغاء الطلب','secondary')
+ else actions=button('rematch',replayIcon+'العب مرة ثانية','primary',s.rematch==='busy')
+ return '<section class="replay" aria-label="إعادة اللعب"><div class="row"><span role="status">'+notes[s.rematch]+'</span>'+clock+
+  '</div><div class="replayActions">'+actions+'</div></section>'
+}
 function xo(s){
  if(s.phase==='invite'){
   return '<div class="panel"><div class="art">'+mark('X')+mark('O')+'</div><h2>'+esc(s.x)+' · صاحب التحدّي</h2>'+
@@ -90,7 +107,7 @@ function xo(s){
    (s.host?button('cancel','إلغاء الدعوة','secondary'):'')+'</div></div>'
  }
  const end=s.phase==='finished'
- let html=end?'<div class="result">'+esc(s.result)+'</div>':''
+ let html=end?'<div class="result">'+esc(s.result)+'</div>'+rematch(s):''
  if(!s.cells)return html
  const player=(symbol,name)=>'<div class="player '+(!end&&symbol===s.turn?'turn':'')+'">'+mark(symbol)+'<span><b>'+esc(name)+'</b><small>'+(symbol===s.me?'أنت':'المنافس')+'</small></span></div>'
  html+='<div class="players">'+player('X',s.x)+player('O',s.o)+'</div>'
@@ -156,7 +173,8 @@ function render(s){
   if(end&&previous.phase!=='finished'){
    if(isXO&&s.points)effect(s.points===3?'win':s.points===1?'wrong':'tap')
    if(!isXO&&s.status!=='audience')effect(s.status==='winner'?'win':'wrong')
-  }else if(isXO&&s.seq>previous.seq)effect(previous.turn)
+  }else if(s.rematch==='incoming'&&s.offer!==previous.offer)effect('chat')
+  else if(isXO&&s.seq>previous.seq)effect(previous.turn)
   else if(!isXO&&s.reveal&&!previous.reveal&&s.status!=='audience')effect(s.choice===s.reveal.answer?'correct':'wrong')
  }
  const changedRound=previous?.phase!==s.phase||previous?.stage!==s.stage
@@ -167,12 +185,13 @@ function render(s){
   $('title').textContent=isXO?'إكس أو':'مسابقة المليون'
   $('stage').innerHTML=isXO?xo(s):million(s)
   if(changedRound)window.scrollTo(0,0)
+  else if(s.rematch==='incoming')$('stage').querySelector('.replay').scrollIntoView({block:'nearest'})
  }
  Voice.render(voice)
  if(chat)showChat(chat);else clearChat()
  if(note)notice(note)
  tick()
- if(end)running=false
+ if(end&&(!s.rematch||s.rematch==='expired'))running=false
 }
 let noteTimer
 function notice(text){
@@ -187,11 +206,12 @@ function fail(message,terminal=false){
 function postArena(action,extra,keepalive=false){
  return fetch('/api/arena',{method:'POST',cache:'no-store',credentials:'omit',keepalive,
   headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},
-  body:JSON.stringify({room,action,device:Voice.device,...extra}),
+  body:JSON.stringify({room,action,device:Voice.device,stamp:previous?.stamp,...extra}),
   signal:AbortSignal.timeout?.(action==='state'?5500:9000)})
 }
 async function request(action='state',extra={}){
  if(!running||!tg?.initData||!room)return
+ if(action!=='state'&&previous?.kind==='xo')extra={stamp:previous.stamp,...extra}
  if(busy){
   if(action!=='state'&&!queued.some(q=>q[0]===action))queued.push([action,extra])
   return
@@ -210,6 +230,7 @@ async function request(action='state',extra={}){
   Voice.settled(action,true)
   if(action==='chat'&&$('message').value===extra.text)$('message').value=''
   if(!document.hidden)render(data)
+  else if(data.rematch==='waiting')postArena('rematch_cancel',{offer:data.offer,stamp:data.stamp},true).catch(()=>{})
   else if(data.voice?.outgoing||data.voice?.phase==='talk')postArena('voice_end',{callId:data.voice.id},true).catch(()=>{})
  }catch{
   if(!previous)return fail('تعذّر الاتصال بالغرفة. تحقّق من الشبكة ثم حاول مجددًا.')
@@ -217,6 +238,13 @@ async function request(action='state',extra={}){
  }
  finally{
   if(!ok)Voice.settled(action,false)
+  if(action.startsWith('rematch')){
+   const panel=$('stage').querySelector('.replay[aria-busy]')
+   if(panel){
+    panel.removeAttribute('aria-busy')
+    for(const btn of panel.querySelectorAll('button'))btn.disabled=false
+   }
+  }
   busy=false
   const next=queued.shift()
   if(next&&running)request(...next)
@@ -229,6 +257,13 @@ $('stage').onclick=e=>{
  unlock()
  const action=b.dataset.act
  if(action==='exit'){tg.close();return}
+ if(action?.startsWith('rematch')){
+  const panel=b.closest('.replay')
+  panel.setAttribute('aria-busy','true')
+  for(const btn of panel.querySelectorAll('button'))btn.disabled=true
+  effect('tap')
+  return request(action,{offer:previous.offer})
+ }
  if(action==='retry'){
   b.disabled=true;b.textContent='جارٍ إعادة الاتصال…'
   effect('tap');running=true;previous=null;return request()
@@ -254,8 +289,10 @@ $('send').onclick=()=>{
 }
 $('message').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$('send').click()}
 function leavePage(){
+ if(previous?.rematch==='waiting')postArena('rematch_cancel',{offer:previous.offer},true).catch(()=>{})
  clearTimeout(pollTimer);clearChat();Voice.leave();audio?.suspend().catch(()=>{})
- for(let i=queued.length-1;i>=0;i--)if(queued[i][0].startsWith('voice_'))queued.splice(i,1)
+ for(let i=queued.length-1;i>=0;i--)if(/^(voice_|rematch)/.test(queued[i][0]))queued.splice(i,1)
+ if($('stage').querySelector('.replay[aria-busy]'))viewKey=''
 }
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden)leavePage()

@@ -28,6 +28,55 @@ class PrivateMatchTests(IsolatedAsyncioTestCase):
     async def act(self,uid,action,**fields):
         return await live.dispatch(uid,dict(room='test',action=action,**fields))
 
+    async def finish_board(self):
+        live.A.nonce=Mock(side_effect=['offer1','round2','offer2','round3'])
+        self.s.update(chat=NS(id=-9),message_id=10)
+        await self.act(1,'accept')
+        await self.act(2,'accept')
+        await self.act(2,'chat',text='old chat')
+        self.s.update(phase='finishing',points={1:2,2:2})
+        live.A.MATCHES.pop(-9)
+        live.close(self.s,'draw')
+
+    async def test_rematch_requires_two_players_and_resets_only_the_round(self):
+        await self.finish_board()
+        result=await self.act(1,'rematch',stamp='test')
+        self.assertEqual(result['rematch'],'waiting')
+        invite=dict(stamp='test',offer=result['offer'])
+        self.assertEqual((await self.act(2,'state'))['rematch'],'incoming')
+        with self.assertRaises(live.Denied):
+            await self.act(3,'rematch_accept',**invite)
+        await self.act(1,'rematch_accept',**invite)
+        await self.act(2,'rematch_accept',stamp='test',offer='wrong')
+        self.assertFalse(live.A.MATCHES)
+        for view in await asyncio.gather(*(self.act(2,'rematch_accept',**invite) for _ in range(2))):
+            self.assertEqual(view['phase'],'board')
+            self.assertEqual(view['chat'],[])
+            self.assertEqual(view['stamp'],'round2')
+        new=live.ROOMS['test']
+        self.assertIs(new,live.A.MATCHES[-9])
+        self.assertEqual(new['points'],{1:0,2:0})
+        self.assertEqual(self.s['points'],{1:2,2:2})
+        self.assertNotIn('call',new)
+        self.assertEqual((await self.act(1,'move',cell=0,seq=0,stamp='test'))['seq'],0)
+        self.assertEqual((await self.act(1,'move',cell=0,seq=0,stamp='round2'))['seq'],1)
+
+    async def test_rematch_expiry_and_busy_group(self):
+        await self.finish_board()
+        self.assertEqual((await self.act(2,'state'))['rematch'],'available')
+        result=await self.act(2,'rematch',stamp='test')
+        self.s['offer']['until']=0
+        late=await self.act(1,'rematch_accept',stamp='test',offer=result['offer'])
+        self.assertEqual(late['rematch'],'missed')
+        result=await self.act(1,'rematch',stamp='test')
+        other=live.A.MATCHES[-9]={'id':'busy'}
+        blocked=await self.act(2,'rematch_accept',stamp='test',offer=result['offer'])
+        self.assertIs(other,live.A.MATCHES.pop(-9))
+        self.assertEqual(blocked['rematch'],'busy')
+        self.s['rematch_until']=0
+        self.assertEqual((await self.act(1,'rematch',stamp='test'))['rematch'],'expired')
+        self.assertFalse(live.A.MATCHES)
+
     async def test_consent_and_private_chat(self):
         await self.act(1,'accept')
         self.assertEqual((await self.act(1,'accept'))['phase'],'invite')

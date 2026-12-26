@@ -90,5 +90,15 @@ header small{color:var(--accent);font-weight:650}
 .help{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:13px}
 .help button{font-size:14px;padding:9px 4px}
 .result{text-align:center;background:var(--surface);white-space:pre-line;overflow-wrap:anywhere;border-color:var(--amber)}
+.replay{margin:12px 0;padding:12px;border-radius:19px;border:1px solid var(--edge);background:#08242eaa}
+.replay .row{font-size:14px;color:#e6fffa;font-weight:600;margin-bottom:10px}
+.replay .clock{font-size:15px;flex-shrink:0}
+.replayActions{display:flex;gap:9px}
+.replayActions button{flex:1;display:flex;align-items:center;justify-content:center;gap:9px;font-size:16px}
+.replay[aria-busy] button{opacity:.7}
+@media(prefers-reduced-motion:no-preference){
+ .replay[aria-busy] svg{animation:spin .85s linear infinite}
+ @keyframes spin{to{transform:rotate(360deg)}}
+}
 .feedback{padding:10px;text-align:center;color:var(--accent);font-weight:650}
 @media(max-width:360px){main{padding:12px}.chatHead small{font-size:11px}.player{padding:6px}.player b{font-size:14px}.panel{padding:13px}}

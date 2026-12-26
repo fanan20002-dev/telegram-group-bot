@@ -11,6 +11,8 @@ log = logging.getLogger("groupbot.arena")
 ROOMS = {}
 LOOP = None
 A = None
+REMATCH_WINDOW = 180
+REMATCH_REPLY = 30
 
 
 def bind(arcade):
@@ -36,14 +38,24 @@ def invitation(s, kind):
 
 
 def close(s, reason):
-    if ROOMS.get(s["id"]) is not s or "ended" in s:
+    key = s.get("room", s["id"])
+    if ROOMS.get(key) is not s or "ended" in s:
         return
     arena_voice.end(s)
     s["messages"].clear()
     s["sent"].clear()
     s["ended"] = reason
-    # Briefly retain the scoreboard, never the conversation.
-    asyncio.get_running_loop().call_later(75, ROOMS.pop, s["id"], None)
+    # Only a scored, two-player result may offer a rematch.
+    ttl = 75
+    if s["kind"] == "xo" and s["phase"] == "finishing" and s.get("consented") and s.get("b"):
+        s["rematch_until"] = time.monotonic() + REMATCH_WINDOW
+        ttl = REMATCH_WINDOW + 15
+
+    def expire():
+        # The same Mini App URL may already point to a new round.
+        if ROOMS.get(key) is s:
+            ROOMS.pop(key, None)
+    asyncio.get_running_loop().call_later(ttl, expire)
 
 
 def allowed_seat(s, uid):
@@ -55,7 +67,8 @@ def allowed_seat(s, uid):
 async def launch(up, ctx, key):
     s = ROOMS.get(key)
     uid = up.effective_user.id
-    if not s or "ended" in s or not allowed_seat(s, uid) or not await A.valid(ctx.bot, s["chat"], up.effective_user):
+    if (not s or ("ended" in s and s.get("rematch_until", 0) <= time.monotonic())
+            or not allowed_seat(s, uid) or not await A.valid(ctx.bot, s["chat"], up.effective_user)):
         return await up.effective_message.reply_text("الغرفة غير متاحة لك أو انتهت. افتح مركز الألعاب في القروب.")
     s["members"][uid] = (time.monotonic() + 20, up.effective_user)
     base = arena_voice.ORIGIN
@@ -96,14 +109,72 @@ def seconds(s):
     return max(0, round(s.get("deadline", 0) - time.monotonic(), 2))
 
 
+def rematch(s, uid, action, body):
+    """Resolve the two votes on the bot loop without yielding the group slot."""
+    now, cid = time.monotonic(), s["cid"]
+    offer = s.get("offer")
+    if offer and (now >= offer["until"] or now - offer["seen"] > 12 or cid in A.MATCHES):
+        s.pop("offer")
+        s["reply"] = "missed"
+        offer = None
+    if now >= s["rematch_until"] or cid in A.MATCHES:
+        return s
+    if action == "state" and offer and uid == offer["sender"]:
+        offer["seen"] = now
+    if not action.startswith("rematch"):
+        return s
+    if body.get("stamp") != s["id"]:
+        return s
+    if action == "rematch" and not offer:
+        s.pop("reply", None)
+        s["offer"] = dict(id=A.nonce(), sender=uid, seen=now, until=min(now + REMATCH_REPLY, s["rematch_until"]))
+        return s
+    if not offer or body.get("offer") != offer["id"]:
+        return s
+    sender = uid == offer["sender"]
+    if (action == "rematch_cancel" and sender) or (action == "rematch_decline" and not sender):
+        s.pop("offer")
+        s["reply"] = "cancelled" if sender else "declined"
+    elif action == "rematch_accept" and not sender:
+        players = (s["a"], s["b"])
+        if any(muted(cid, player) for player in players):
+            s.pop("offer")
+            raise Denied("تعذرت مشاركة أحد اللاعبين.")
+        # A fresh match ID keeps the score ledger independent. Do not copy
+        # messages, microphone consent, voice tickets, moves or old timers.
+        key = s.get("room", s["id"])
+        new = {field:s[field] for field in ("bot","cid","chat","message_id","kind","a","b")}
+        new.update(room=key, id=A.nonce(), names={p:s["names"][p] for p in players},
+                   members={p:s["members"][p] for p in players}, ready={p:now for p in players},
+                   points={p:0 for p in players}, sent={}, messages=deque(maxlen=60),
+                   phase="board", slots=[""]*9, turn=s["a"], seq=0, deadline=now+180, consented=True)
+        ROOMS[key] = A.MATCHES[cid] = new
+        A.arm(new, 180)
+        return new
+    return s
+
+
 def xo_view(s, uid):
     if not allowed_seat(s, uid):
         raise Denied("هذه المواجهة خاصة باللاعبين فقط.")
     phase = "finished" if "ended" in s else s["phase"]
-    data = dict(kind="xo", phase=phase, left=seconds(s), host=uid == s["a"],
+    data = dict(kind="xo", phase=phase, stamp=s["id"], left=seconds(s), host=uid == s["a"],
                 x=s["names"][s["a"]], ready=uid in s["ready"], count=len(s["ready"]))
     if phase == "finished":
         data.update(result=s["ended"], points=s["points"].get(uid, 0))
+        if "rematch_until" in s:
+            now = time.monotonic()
+            data["left"] = max(0, s["rematch_until"] - now)
+            if not data["left"]:
+                data["rematch"] = "expired"
+            elif s["cid"] in A.MATCHES:
+                data["rematch"] = "busy"
+            elif s.get("offer"):
+                offer = s["offer"]
+                data.update(rematch="waiting" if uid == offer["sender"] else "incoming",
+                            offer=offer["id"], left=max(0, offer["until"] - now))
+            else:
+                data["rematch"] = s.get("reply","available")
     if s.get("b") and phase in ("board", "finished"):
         data.update(o=s["names"][s["b"]], me="X" if uid == s["a"] else "O",
                     cells=s["slots"][:], turn="X" if s["turn"] == s["a"] else "O",
@@ -116,10 +187,19 @@ def xo_view(s, uid):
 async def xo(s, user, action, body):
     uid, cid = user.id, s["cid"]
     now = time.monotonic()
+    if "room" in s and action != "state" and body.get("stamp") != s["id"]:
+        # A delayed move, resignation or chat from a previous round.
+        action = "state"
     if "ended" in s:
+        if "rematch_until" in s:
+            s = rematch(s, uid, action, body)
+            if "ended" not in s:
+                return dict(xo_view(s, uid), voice={"phase":"idle"})
         return xo_view(s, uid)
-    if A.MATCHES.get(cid) is not s or not seconds(s):
+    if A.MATCHES.get(cid) is not s:
         raise Denied("انتهت المهلة، انتظر النتيجة.")
+    if not seconds(s):
+        return xo_view(s, uid)  # The timer will publish the result on the next poll.
     if s["phase"] == "invite":
         # A lobby acceptance expires if the page has gone away. Only the
         # inviter and one distinct accepting member can acquire seats.
@@ -199,6 +279,8 @@ async def dispatch(uid, body):
         raise Denied("الألعاب متوقفة حاليًا في هذا القروب.")
     user = await member(s, uid)
     # Recheck after the Telegram await; another player may have filled a seat.
+    if ROOMS.get(key) is not s and key in ROOMS and "rematch_until" in s:
+        return await dispatch(uid, dict(body, action="state"))
     if ROOMS.get(key) is not s or not allowed_seat(s,uid) or not A.enabled(s["cid"]) or muted(s["cid"],uid):
         if uid in (s.get("a"), s.get("b")):
             arena_voice.end(s)
