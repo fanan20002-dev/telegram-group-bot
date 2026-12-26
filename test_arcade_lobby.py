@@ -2,7 +2,7 @@ import asyncio
 import sqlite3
 import unittest
 from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import arcade_lobby as lounge
 import arcade_v3 as arcade
@@ -29,12 +29,12 @@ class LoungeTests(unittest.IsolatedAsyncioTestCase):
         self.xo = AsyncMock()
         self.million = AsyncMock()
         self.A = NS(enabled=lambda cid: cid == self.cid and self.enabled, db=lambda: self.db,
-                    valid=self.allow, multi_start=self.xo, MATCHES={}, live=NS(muted=lambda *a:False),
+                    valid=self.allow, multi_start=self.xo, MATCHES={}, live=NS(muted=lambda *a:False,valid_page=live.valid_page,new_from_lounge=AsyncMock(),lookup_code=Mock(return_value=None),claim_code=Mock(return_value=False)),
                     million=NS(SESSIONS={}, start=self.million))
 
     async def act(self, action="state", **body):
         return await lounge.dispatch(self.A, self.bot, self.user.id,
-                                     {"group":self.group, "action":action,**body},self.token,live.Denied)
+                                     {"group":self.group, "action":action,"page":"a"*32,**body},self.token,live.Denied)
 
     async def test_only_members_of_enabled_group(self):
         self.assertEqual(await self.act(), {"memory":None})
@@ -76,6 +76,25 @@ class LoungeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.act("xo"), {"arena":"xo-room"})
         self.A.million.SESSIONS[self.cid] = {"starter":27,"id":"million-room"}
         self.assertEqual(await self.act("million"), {"arena":"million-room"})
+
+    async def test_memory_never_resumes_across_pages_and_stale_close_is_ignored(self):
+        first=(await self.act("memory_start"))["memory"]
+        self.assertIsNone((await self.act("state",page="b"*32))["memory"])
+        second=(await self.act("memory_start",page="b"*32))["memory"]
+        self.assertNotEqual(first["round"],second["round"])
+        await self.act("memory_close",round=first["round"])
+        self.assertEqual((await self.act("state",page="b"*32))["memory"]["round"],second["round"])
+        await self.act("memory_close",page="b"*32,round=second["round"])
+        self.assertIsNone((await self.act("state",page="b"*32))["memory"])
+
+    async def test_code_opens_only_an_invite_in_the_verified_group(self):
+        self.A.live.lookup_code.return_value={"kind":"pool","id":"table"}
+        self.A.live.claim_code.return_value=True
+        result=await self.act("join_code",code="2345ABCD")
+        self.A.live.lookup_code.assert_called_once_with("2345ABCD",self.cid)
+        self.assertEqual(result,{"arena":"table","game":"pool","joinedByCode":True})
+        self.A.live.claim_code.return_value=False
+        with self.assertRaises(live.Denied):await self.act("join_code",code="2345ABCD")
 
     async def test_central_stop_during_membership_await(self):
         async def fetching(*args,**kwargs):

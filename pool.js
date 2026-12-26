@@ -1,5 +1,6 @@
 'use strict';
 const tg=window.Telegram?.WebApp;
+const pageId=window.crypto?.randomUUID?.()??(Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2));
 const $=id=>document.getElementById(id);
 const num=n=>Number(n).toLocaleString('ar-SA',{maximumFractionDigits:0});
 const roomFrom=()=>new URLSearchParams(location.search).get('room');
@@ -7,7 +8,7 @@ const W=840,H=420,R=9.6;
 const pockets=[[6,6],[420,3],[834,6],[6,414],[420,417],[834,414]];
 const colours=['#ecf0de','#e8aa18','#2855b0','#c52d32','#704992','#e4772c','#158049','#8c3332','#181819'];
 const assets={music:'/arena/quiz-score-v2.mp3',clap:'/arena/applause-correct-v1.mp3',win:'/arena/applause-win-v1.mp3'};
-let room=roomFrom(),state=null,deadline=0,seen=0,anim=null,waiting=null,busy=false,queued=null;
+let room=roomFrom(),state=null,deadline=0,seen=0,anim=null,waiting=null,busy=false,queued=null,terminal=false;
 let placing=false,lastTurnKey='',lastChat='',angle=0,power=.95,notice='',until=0,lastClap=-Infinity;
 let audio,loop,loopGain,clipNodes=new Set(),samplePromises={},finalKey='',finalSoundTimer=0;
 let sound=true;
@@ -305,6 +306,7 @@ function renderChat(items){
 function render(){
  const s=state;
  if(!s)return;
+ window.ArcadeInvite?.show(s.invite);
  if(!notice)$('notice').textContent=s.note||'';
  const lobby=s.phase==='lobby',end=s.phase==='finished',ready=s.phase==='ready';
  $('lobby').hidden=!lobby;$('game').hidden=lobby||end;$('result').hidden=!end;
@@ -368,16 +370,16 @@ async function announce(s){
   if(state?.room===s.room&&state.phase==='finished')playBuffer(clip,.87,0.35);
  }catch{}
 }
-async function send(action,extra){
- const r=await fetch('/api/arena',{method:'POST',credentials:'omit',cache:'no-store',
+async function send(action,extra,keepalive=false){
+ const r=await fetch('/api/arena',{method:'POST',credentials:'omit',cache:'no-store',keepalive,
   headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},
-  body:JSON.stringify({room,action,rev:state?.rev,seen,...extra}),signal:AbortSignal.timeout?.(8500)});
+  body:JSON.stringify({room,action,page:pageId,rev:state?.rev,seen,...extra}),signal:AbortSignal.timeout?.(8500)});
  const data=await r.json();
- if(!r.ok){if(action==='state'&&[401,403,410].includes(r.status))state=null;throw Error(data.error||'تعذّر تحديث الطاولة.')}
+ if(!r.ok){if(action==='state'&&[401,403,410].includes(r.status)){state=null;terminal=true;audioOff();window.ArcadeInvite?.show(null);for(const id of ['lobby','game','chat','result'])$(id).hidden=true;}throw Error(data.error||'تعذّر تحديث الطاولة.')}
  return data;
 }
 async function go(action='state',extra={}){
- if(!room||!tg?.initData||document.hidden)return;
+ if(terminal||!room||!tg?.initData||document.hidden)return;
  if(busy){if(action!=='state')queued={action,extra,rev:state?.rev,room};return}
  busy=true;clearTimeout(waiting);
  try{
@@ -391,7 +393,7 @@ async function go(action='state',extra={}){
  finally{
   busy=false; const pending=queued;queued=null;
   if(pending&&pending.room===room)void go(pending.action,{...pending.extra,rev:pending.rev});
-  else if(!document.hidden)waiting=setTimeout(()=>go(),state?.phase==='rolling'||state?.phase==='simulating'?380:state?.phase==='finished'?3200:700);
+  else if(!terminal&&!document.hidden)waiting=setTimeout(()=>go(),state?.phase==='rolling'||state?.phase==='simulating'?380:state?.phase==='finished'?3200:700);
  }
 }
 for(const button of document.querySelectorAll('[data-action]')){
@@ -464,6 +466,11 @@ $('shoot').onclick=()=>{
  void go('shoot',{angle,power,ball:!state.breaking&&ball!==''?Number(ball):null,pocket:!state.breaking&&pocket!==''?Number(pocket):null});
 };
 $('chatForm').onsubmit=e=>{e.preventDefault();const text=$('message').value.trim();if(text)void go('chat',{text})};
+window.addEventListener('pagehide',event=>{
+ if(!event.persisted&&room&&tg?.initData&&state?.member&&state.phase!=='finished')
+  send('close_page',{closeMatch:room},true).catch(()=>{});
+ audioOff();
+});
 document.addEventListener('visibilitychange',()=>{
  clearTimeout(waiting);
  if(document.hidden){audioOff();audio?.suspend().catch(()=>{})}

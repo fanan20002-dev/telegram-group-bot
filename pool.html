@@ -6,7 +6,9 @@
 <title>بلياردو 8‑Ball</title>
 <link rel="stylesheet" href="/pool/style.css?v=table-view3">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script defer src="/pool/main.js?v=table-view3"></script>
+<script defer src="/pool/main.js?v=leave-round1"></script>
+<link rel="stylesheet" href="/arena/invite.css?v=1">
+<script defer src="/arena/invite.js?v=1"></script>
 </head>
 <body>
 <main>
@@ -21,6 +23,7 @@
  <button id="invite" data-action="invite" class="secondary" hidden>أرسل دعوة للقروب</button>
  <button id="cancel" data-action="cancel" class="secondary">إلغاء الطاولة</button>
  </div>
+<section id="roundInvite" class="round-invite" hidden aria-label="دعوة لاعب"></section>
 </section>
 <section id="game" hidden>
  <div class="tableState"><strong id="turn" role="status"></strong><time id="clock" role="timer" aria-live="off" aria-label="وقت الضربة"></time></div>

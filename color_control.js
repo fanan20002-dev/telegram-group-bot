@@ -1,6 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const tg=window.Telegram?.WebApp;
+const pageId=window.crypto?.randomUUID?.()??(Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2));
 const room=new URLSearchParams(location.search).get('room');
 const format=new Intl.NumberFormat('ar-SA');
 const num=n=>format.format(n);
@@ -53,7 +54,7 @@ function clock(){
 setInterval(clock,140);
 function render(s,action){
  const prev=state;
- state=s;deadline=performance.now()+s.left*1000;
+ state=s;deadline=performance.now()+s.left*1000;window.ArcadeInvite?.show(s.invite);
  $('stage').hidden=false;
  const play=s.phase==='playing', lobby=s.phase==='lobby', finish=s.phase==='finished';
  if(prev?.phase!==s.phase)lastTick=undefined;
@@ -78,7 +79,7 @@ function render(s,action){
  $('close').hidden=!finish;
  $('grid').hidden=!s.board||lobby;
  $('players').replaceChildren(...s.players.map(p=>{
-  const el=card((p.color===s.mine?'أنت · ':'')+p.name+' · '+num(p.score));
+  const el=card((p.color===s.mine?'أنت · ':'')+p.name+(p.left?' (غادر)':'')+' · '+num(p.score));
   el.className='score c'+p.color+(play&&p.color===s.near?' near':'');return el;
  }));
  if(s.board&&!lobby)for(let i=0;i<64;i++){
@@ -108,7 +109,7 @@ function render(s,action){
 function postArena(action,extra={},keepalive=false){
  return fetch('/api/arena',{method:'POST',cache:'no-store',credentials:'omit',keepalive,
   headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},
-  body:JSON.stringify({room,action,device:Voice.device,...extra}),
+  body:JSON.stringify({room,action,page:pageId,device:Voice.device,...extra}),
   signal:AbortSignal.timeout?.(6500)});
 }
 async function request(action='state',extra={}){
@@ -122,7 +123,7 @@ async function request(action='state',extra={}){
   const response=await postArena(action,extra),body=await response.json();
   if(!response.ok){
    if([401,410].includes(response.status)||action==='state'&&response.status===403){
-    active=false;Voice.leave();$('stage').hidden=true;$('chat').hidden=true;$('messages').replaceChildren();
+    active=false;Voice.leave();window.ArcadeInvite?.show(null);$('stage').hidden=true;$('chat').hidden=true;$('messages').replaceChildren();
    }
    notice(body.error||'تعذّر تحديث الجولة.');
    return;
@@ -145,6 +146,10 @@ function leavePage(){
  for(let i=queue.length-1;i>=0;i--)if(queue[i][0].startsWith('voice_'))queue.splice(i,1);
 }
 document.addEventListener('visibilitychange',()=>{if(document.hidden)leavePage();else{unlock();request();}});
-window.addEventListener('pagehide',leavePage);
+window.addEventListener('pagehide',event=>{
+ if(!event.persisted&&room&&tg?.initData&&state?.mine&&state.phase!=='finished')
+  postArena('close_page',{closeMatch:room},true).catch(()=>{});
+ leavePage();
+});
 try{tg?.onEvent?.('deactivated',leavePage);tg?.onEvent?.('activated',()=>{if(!document.hidden)request();});}catch{}
 if(tg?.initData&&room)request();else notice('افتح الدعوة من القروب ثم من زر البوت داخل تيليجرام.');

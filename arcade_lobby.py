@@ -67,9 +67,14 @@ async def launch(A, up, ctx, key, token, base):
 def play(db, cid, uid, action, body):
     key = (cid, uid)
     now = time.monotonic()
+    page=body.get("page")
+    current=GAMES.get(key)
+    if action=="memory_close":
+        if current and current.get("page")==page and current["round"]==body.get("round"):
+            GAMES.pop(key,None)
+        return {"memory":None}
     if action == "memory_start":
-        current = GAMES.get(key)
-        if current and now - current["started"] < 1:
+        if current and current.get("page")==page and now - current["started"] < 1:
             return view(current, now, best(db, cid, uid))
         for k, game in tuple(GAMES.items()):
             if now - game["at"] >= TTL:
@@ -80,11 +85,12 @@ def play(db, cid, uid, action, body):
         random.shuffle(deck)
         GAMES[key] = dict(deck=deck, won=set(), open=[], moves=0, cover=0, at=now,
                           revision=0, started=now, deadline=now+ROUND_SECONDS,
-                          round=uuid.uuid4().hex[:12], finished=None)
+                          round=uuid.uuid4().hex[:12], finished=None,page=page)
     g = GAMES.get(key)
     if not g or now - g["at"] >= TTL:
         GAMES.pop(key, None)
         return {"memory": None}
+    if g.get("page")!=page:return {"memory":None}
     expired = g["finished"] is None and now >= g["deadline"]
     if expired or g["cover"] and now >= g["cover"]:
         g["open"].clear()
@@ -140,7 +146,7 @@ def view(g, now, record):
 async def dispatch(A, bot, uid, body, token, denied):
     cid = group_id(body.get("group"), token)
     action = body.get("action")
-    if cid is None or not A.enabled(cid) or action not in ("state", "memory_start", "memory_flip", "xo", "million", "color_control", "pool"):
+    if cid is None or not A.enabled(cid) or action not in ("state", "memory_start", "memory_flip", "memory_close", "join_code", "xo", "million", "color_control", "pool"):
         raise denied("صالة الألعاب غير متاحة. افتحها من قروب مفعّل.")
     # Check real group membership on every operation; never authorize on a URL alone.
     try:
@@ -152,6 +158,16 @@ async def dispatch(A, bot, uid, body, token, denied):
         raise denied("تعذّر تأكيد عضويتك في القروب.")
     if not allowed or user.is_bot or user.id != uid or not A.enabled(cid) or A.live.muted(cid, uid):
         raise denied("الألعاب متوقفة أو غير متاحة لك في هذا القروب.")
+    if action in ("memory_start","memory_flip","memory_close") and not A.live.valid_page(body.get("page")):
+        raise denied("أعد فتح صالة الألعاب من القروب.")
+    if action=="join_code":
+        room=A.live.lookup_code(body.get("code"),cid)
+        if not room or not A.live.claim_code(room,user):
+            raise denied("الكود غير صحيح أو استُخدم أو انتهت الجولة.")
+        game="colors" if room["kind"]=="color_control" else "pool" if room["kind"]=="pool" else "arena"
+        return {"arena":room.get("room",room["id"]),"game":game,"joinedByCode":True}
+    if action in ("xo","million","pool","color_control"):
+        await A.live.new_from_lounge(action,cid,uid,body.get("size"))
     if action == "color_control":
         arena = await A.live.color.create(A,bot,cid,user,body.get("size"),denied)
         return {"arena":arena,"game":"colors","practice":body.get("size")==1}

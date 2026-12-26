@@ -172,3 +172,16 @@ class PoolRooms(unittest.IsolatedAsyncioTestCase):
         resumed=await self.action(2,"resume")
         self.assertEqual(resumed["phase"],"ready")
         self.assertEqual(resumed["left"],17)
+
+
+    async def test_pool_window_close_cancels_old_table_for_both(self):
+        await self.match()
+        self.a.pool=pool
+        with patch.object(live,"A",self.a):
+            await live.page_access(self.s,1,"state",{"page":"a"*32})
+            result=await live.page_access(self.s,1,"close_page",{"page":"a"*32,"closeMatch":self.s["id"]})
+            self.assertTrue(result["closed"])
+            with self.assertRaises(live.Expired):
+                await live.page_access(self.s,1,"state",{"page":"b"*32})
+        self.assertEqual(pool.room_view(self.s,2)["phase"],"finished")
+        self.assertTrue(pool.room_view(self.s,2)["result"]["won"])

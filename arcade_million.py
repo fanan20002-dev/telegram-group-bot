@@ -561,6 +561,11 @@ def view(s,uid,note=""):
     return data
 
 
+def remove_lobby_player(s,uid):
+    db().execute("DELETE FROM tg_million_players WHERE chat_id=? AND session=? AND user_id=?",(s["cid"],s["id"],uid))
+    db().commit();s["players"].pop(uid,None);refresh_board(s["cid"])
+
+
 def chat_open(s,uid):
     return ("ended" not in s and uid in s["players"] and COMPUTER_ID not in s["players"] and len(s["players"])==DUEL_SEATS
             and s["phase"] not in ("lobby","starting","finished"))
@@ -633,8 +638,6 @@ async def play(s,user,act,stamp):
     if not live.seconds(s):return view(s,uid,"انتهى الوقت.")
     if s["phase"]=="lobby":
         if act=="join" and not p:
-            if s.get("replay_from"):
-                return view(s,uid,"الإعادة للاعبي المباراة السابقة فقط.")
             if uid!=s["starter"] and s.get("mode")!="duel":
                 return view(s,uid,"بانتظار منشئ المباراة لاختيار اللعب ضد لاعب.")
             if not add_player(s,user):
@@ -649,8 +652,7 @@ async def play(s,user,act,stamp):
             s["mode"]="duel"
             return view(s,uid,"بانتظار لاعب من القروب. تبدأ المباراة عند انضمامه.")
         elif act=="decline" and p:
-            db().execute("DELETE FROM tg_million_players WHERE chat_id=? AND session=? AND user_id=?",(s["cid"],s["id"],uid))
-            db().commit();s["players"].pop(uid);refresh_board(s["cid"])
+            remove_lobby_player(s,uid)
         elif act=="begin" and uid==s["starter"] and len(s["players"])==DUEL_SEATS:
             await begin(s)
         return view(s,uid)

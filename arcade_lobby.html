@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>الألعاب التفاعلية</title>
-<link rel="stylesheet" href="/lounge/style.css?v=2">
+<link rel="stylesheet" href="/lounge/style.css?v=invite1">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script defer src="/lounge/main.js?v=pool1"></script>
+<script defer src="/lounge/main.js?v=leave-round1"></script>
 </head>
 <body>
 <main>
@@ -17,6 +17,11 @@
       <button type="button" data-filter="solo" aria-pressed="false">فردي</button>
       <button type="button" data-filter="group" aria-pressed="false">مع القروب</button>
     </nav>
+    <form id="joinCodeForm" class="join-code">
+      <label for="joinCode">عندك كود جلسة؟</label>
+      <input id="joinCode" maxlength="8" autocapitalize="characters" autocorrect="off" autocomplete="off" placeholder="كود الجلسة" dir="ltr" aria-label="كود الجلسة من ثمانية رموز">
+      <button type="submit">دخول بالكود</button>
+    </form>
     <div class="cards">
       <article data-kind="group"><h2>❌⭕ إكس أو</h2><p>افتح تحديًا في قروبك؛ تبدأ المباراة بعد موافقة لاعبين.</p><button data-game="xo" type="button">تحدَّ صديقًا</button></article>
       <article data-kind="group"><h2>🏆 مسابقة المليون</h2><p>١٥ سؤالًا في ٥ مراحل. الدعوة تتيح لأعضاء القروب الانضمام.</p><button data-game="million" type="button">ادعُ القروب</button></article>
