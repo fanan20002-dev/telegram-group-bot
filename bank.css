@@ -38,3 +38,39 @@ footer{display:flex;flex-wrap:wrap;gap:8px}
 #chatLock{color:var(--muted);padding-top:7px}
 @media(min-width:640px){main{max-width:830px;display:grid;grid-template-columns:minmax(0,1fr) 235px;gap:0 12px}.studio,footer,#notice,#chat{grid-column:1 / -1}#game{grid-area:3 / 1}#players{grid-column:2;grid-row:2 / span 3;align-self:start}#ranking{grid-column:1}}
 body::before{content:"";position:fixed;inset:0;z-index:-1;background:linear-gradient(#05100dd9,#071311 85%),url('/bank/studio.webp') center top/cover no-repeat;pointer-events:none}
+
+/* The studio changes at the start; the waiting room keeps its original look. */
+:root.playing{color-scheme:light;background:#f1f6f3;color:#102e25;--gold:#176248;--muted:#4c6259}
+.playing body::before{background:linear-gradient(180deg,#eff6f1,#f8faf8)}
+.playing .studio{
+ min-height:220px;
+ background:linear-gradient(to left,#fffef8fa 0%,#fffef8e5 32%,#fbfdf989 57%,#fbfdf921 100%),url('/bank/studio-live.webp') center 53%/cover,#f5fbf6;
+ border-color:#a2bfac;box-shadow:0 9px 26px #1c624213;
+}
+.playing .studio h1{color:#114436;font-size:clamp(2.15rem,8.6vw,3.35rem);letter-spacing:-.035em;font-weight:850}
+.playing .studio .tag{color:#275e4e}
+.playing .card{border-color:#bed3c6;background:#fff;box-shadow:0 4px 12px #214b3510}
+.playing .meta span{border:1px solid #c3d8ca;background:#ffffffec;color:#1a4637}
+.playing button{background:#176449;border-color:#12563e;color:#fff}
+.playing .quiet{background:#f0f8f3;color:#174a38;border-color:#91b6a1}
+.playing .danger{background:#fff0e8;color:#8a3d28;border-color:#d4a38b}
+.playing button:focus-visible,.playing input:focus-visible{outline-color:#24765a}
+.playing .answer{background:#f9fcfa;border-color:#9fbfad;color:#173b2d}
+.playing .answer:not(:disabled):hover{background:#edf7f0}
+.playing .answer.correct{background:#d6eee0;border-color:#44986f;color:#113d2c}
+.playing #clock{background:#eaf7ee;border-color:#82b59b;color:#114b35}
+.playing #clock.urgent{background:#fff0e7;color:#934523;border-color:#d49669}
+.playing #chatLock,.playing #status,.playing #winnerScore{color:#486158}
+.playing #message,.playing #link{background:#f7fbf8;color:#163b2c;border-color:#95b9a6}
+.playing #people li,.playing #lines li{border-color:#e1ece5}
+.playing #winner{background:#fffef6;border-color:#93b59d}
+.playing #avatar{border-color:#97b69f;background:#e8f6ec}
+.meta #count{font-size:.9rem;font-weight:750;padding:5px 8px}
+#people li{align-items:center;padding:9px 2px}
+.player-identity{display:flex;flex-direction:column;gap:2px;min-width:0}
+.player-name{font-size:1.04rem;font-weight:800;line-height:1.3;overflow-wrap:anywhere}
+.player-role{font-size:.74rem;color:var(--muted)}
+.player-score{font-weight:800;font-variant-numeric:tabular-nums;padding:3px 7px;border-radius:8px;background:#234334}
+.playing .player-name{color:#153e30}
+.playing .player-score{color:#175640!important;background:#e3f2e9}
+.playing #tieNames{font-size:1.12rem;font-weight:850;color:#174b37;margin:0 0 6px}

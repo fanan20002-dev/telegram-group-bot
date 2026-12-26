@@ -29,8 +29,8 @@ async function request(action='state',extra={}){
   if(!resp.ok){
    $('notice').textContent=data.error||'تعذّر الاتصال بالمسابقة.';
    if([401,410].includes(resp.status)||(resp.status===403&&action==='state')){
-    running=false;stopSounds();$('game').hidden=$('chat').hidden=$('meta').hidden=$('winner').hidden=$('players').hidden=true;
-    for(const id of ['join','start','share','copy','stop','link'])$(id).hidden=true;
+    running=false;stopSounds();document.documentElement?.classList.remove('playing');$('game').hidden=$('chat').hidden=$('meta').hidden=$('winner').hidden=$('players').hidden=true;
+    for(const id of ['join','start','startComputer','share','copy','stop','link'])$(id).hidden=true;
     $('gate').hidden=false;$('status').textContent='هذه المسابقة لم تعد متاحة.';
    }
    return;
@@ -295,6 +295,7 @@ function render(){
  const end=['finished','cancelled'].includes(s.phase);
  const waiting=s.phase==='lobby';
  const inGame=['loading','tie_preparing','tie_intro','reading','open','result'].includes(s.phase);
+ document.documentElement?.classList.toggle('playing',inGame||s.phase==='finished');
  const isTie=!!s.finalists?.length;
  const audience=isTie&&!s.canAnswer;
  $('meta').hidden=false;
@@ -304,10 +305,10 @@ function render(){
  $('count').textContent='👥 '+fmt.format(s.count)+' متسابق';
  $('points').textContent='رصيدك: '+fmt.format(s.points)+' إجابة صحيحة';
  $('gate').hidden=inGame&&s.joined&&!s.share || (s.phase==='finished'&&!!s.winner);
- $('status').textContent=s.notice||(waiting?(s.joined?'أرسل رابط المسابقة وانتظر المتسابقين.':'انضم إلى المسابقة.'):
+ $('status').textContent=s.notice||(waiting?(s.host?'ادعُ اللاعبين أو ابدأ فورًا ضد الكمبيوتر.':s.joined?'انتظر بدء المسابقة.':'انضم إلى المسابقة.'):
   inGame?(s.joined?'رابط الدعوة متاح لأعضاء القروب أثناء المسابقة.':'المسابقة جارية. انضم، وتبدأ مشاركتك من السؤال التالي.'):
   s.phase==='finished'?'انتهت المسابقة بدون إجابات صحيحة.':'انتهت المسابقة.');
- $('join').hidden=!s.canJoin;$('start').hidden=!waiting||!s.host;
+ $('join').hidden=!s.canJoin;$('start').hidden=$('startComputer').hidden=!waiting||!s.host;
  $('share').hidden=$('copy').hidden=!s.share;
  if(!s.share)$('link').hidden=true;
  const code=s.share;
@@ -342,7 +343,8 @@ function render(){
  $('winnerScore').textContent=s.winner?fmt.format(s.winnerScore)+' إجابة صحيحة':'';
  if(!$('winner').hidden&&s.stamp!==avatarKey){
   avatarKey=s.stamp;
-  api('bank_photo').then(r=>r.ok?r.json():null).then(d=>{
+  $('avatar').textContent=s.winnerComputer?'🖥️':'🏆';
+  if(!s.winnerComputer)api('bank_photo').then(r=>r.ok?r.json():null).then(d=>{
    if(d?.photo?.startsWith('data:image/jpeg;base64,')&&state?.stamp===avatarKey){
     const photo=document.createElement('img');photo.src=d.photo;photo.alt='';
     $('avatar').replaceChildren(photo);
@@ -370,9 +372,15 @@ function render(){
   rosterVersion=s.rosterVersion;
   const people=document.createDocumentFragment();
   for(const p of s.people){
-   const row=document.createElement('li'), name=document.createElement('span'), score=document.createElement('small');
-   name.textContent=p.name+(p.host?' · مدير اللعبة':'')+(p.left?' · غادر':'');
-   score.textContent=fmt.format(p.score)+' صحيحة';row.append(name,score);people.append(row);
+   const row=document.createElement('li'), identity=document.createElement('span');
+   const name=document.createElement('strong'), score=document.createElement('small');
+   identity.className='player-identity';name.className='player-name';name.dir='auto';
+   name.textContent=(p.computer?'🖥️ ':'')+p.name;identity.append(name);
+   if(p.host||p.left){
+    const role=document.createElement('span');role.className='player-role';
+    role.textContent=[p.host?'مدير اللعبة':'',p.left?'غادر':''].filter(Boolean).join(' · ');identity.append(role);
+   }
+   score.className='player-score';score.textContent=fmt.format(p.score)+' صحيحة';row.append(identity,score);people.append(row);
   }
   $('people').replaceChildren(people);
  }
@@ -405,6 +413,7 @@ function soundLabel(){
 soundLabel();
 $('join').onclick=()=>{unlock();request('join');};
 $('start').onclick=()=>{unlock();request('bank_start');};
+$('startComputer').onclick=()=>{unlock();request('bank_start_computer');};
 $('stop').onclick=()=>{if(window.confirm('إيقاف المسابقة لكل المتسابقين؟'))request('bank_stop');};
 $('share').onclick=()=>{
  if(state?.share)tg.openTelegramLink('https://t.me/share/url?url='+encodeURIComponent(state.share)+'&text='+encodeURIComponent('🎙️ انضم إلى مسابقة بنك الأسئلة'));
@@ -412,6 +421,9 @@ $('share').onclick=()=>{
 $('copy').onclick=async()=>{
  try{await navigator.clipboard.writeText(state.share);$('notice').textContent='نُسخ رابط المسابقة.';}
  catch{$('link').hidden=false;$('link').select();}
+};
+$('count').onclick=()=>{
+ const players=$('players');if(!players.hidden){players.focus({preventScroll:true});players.scrollIntoView({block:'nearest'});}
 };
 $('chatToggle').onclick=()=>{if(state?.chatLive&&state.host)request('bank_chat_toggle',{open:!state.chatOpen});};
 $('chatForm').onsubmit=e=>{
