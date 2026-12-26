@@ -8,11 +8,11 @@ function el(id){
 Object.defineProperty(el('panel'),'innerHTML',{get(){return this.html},set(v){this.html=v}})
 const document={hidden:false,getElementById:el,querySelectorAll:()=>[],addEventListener(k,f){listeners[k]=f}}
 let frame;const time=Math.floor(Date.now()/1000);
-let state={now:time,me:{name:'خالد',serial:'0042'},coins:500,phase:'day',untilNight:900,work:1200,reset:time+7200,
+let state={now:time,me:{name:'خالد',serial:'0042'},coins:500,playerCount:4,shareUrl:"https://t.me/test_bot?start=lounge_f_100_0123456789abcdef0123456789abcdef",phase:'day',untilNight:900,work:1200,reset:time+7200,
  animals:[{id:'testhen',type:'hen',ready:time-2,inside:true}],stock:{feed:4,wheat:3},buildings:{barn:1,land:1,well:1},jobs:{},
  field:4,plots:[],barn:6,stockSpace:24,door:true,project:{done:true},listing:[],debts:[],locked:[],neighbors:[],ledger:[],mail:[],prices:{}}
-const x=vm.createContext({window:{addEventListener(){},Telegram:{WebApp:{initData:'verified',ready(){},expand(){},setHeaderColor(){}}}},
- FarmScene:null,document,localStorage:{},AbortSignal,URLSearchParams,location:{search:'?group=group-key'},
+const x=vm.createContext({window:{addEventListener(){},Telegram:{WebApp:{initData:'verified',initDataUnsafe:{start_param:'f_100_0123456789abcdef0123456789abcdef'},ready(){},expand(){},setHeaderColor(){}}}},
+ FarmScene:null,document,localStorage:{},AbortSignal,URLSearchParams,location:{search:''},
  requestAnimationFrame(f){frame=f;return 1},setTimeout(){return 1},clearTimeout(){},setInterval(){},
  fetch:async(url,opt)=>{
   const b=JSON.parse(opt.body);calls.push(b)
@@ -25,7 +25,12 @@ vm.runInContext(fs.readFileSync('farm.js','utf8'),x)
 const idle=()=>new Promise(r=>setImmediate(r))
 ;(async()=>{
  await idle();assert.equal(el('who').textContent,'خالد');assert.equal(el('serial').textContent,'٠٠٤٢')
- assert.equal(el('app').hidden,false);assert.equal(calls[0].action,'farm_state')
+ assert.equal(el('gamePlayerCount').textContent,'عدد اللاعبين: ٤');
+ assert.equal(el('shareFarm').hidden,false);el('shareFarm').onclick();
+ assert.ok(el('modalContent').innerHTML.includes('https://t.me/share/url?'));
+ assert.ok(el('modalContent').innerHTML.includes('يفتح مزرعته بحسابه'));el('closeModal').onclick();
+ assert.equal(el('app').hidden,false);assert.equal(calls[0].action,'farm_state');
+ assert.equal(calls[0].group,'f_100_0123456789abcdef0123456789abcdef')
  frame(65);assert.equal(draws.length,1)
  const tap=(a,extras={})=>listeners.click({target:{closest:()=>({disabled:false,dataset:{act:a,...extras}})}})
  await tap('plant',{crop:'wheat',slot:'2'})

@@ -13,6 +13,7 @@ import arcade_million as million
 import arcade_live as live
 import arena_pool as pool
 import arcade_lobby as lounge
+import arcade_usage
 import arcade_logo_bank as logos
 BANKS["logos"]=logos.build(bank_question)
 for _i,_cat in enumerate(("companies","clubs","cars","symbols","people","fiction")):
@@ -89,6 +90,7 @@ def install(g):
     lounge.install(db())
     moderation.install(g)
     million.install(__import__(__name__),g)
+    arcade_usage.install(db())
     g["GAME_LABELS"][pool.GAME]=pool.LABEL
 
 def set_state(cid,uid,enabled=None,blocked=None):

@@ -77,12 +77,19 @@ setInterval(renderClock,125);
 tg?.ready?.();
 tg?.expand?.();
 
+function paintPlayerCount(id,count){
+  const badge=$(id);
+  if(!badge||!Number.isInteger(count)||count<0)return;
+  badge.hidden=false;
+  badge.textContent='عدد اللاعبين: '+num(count);
+}
 function notice(s) { $('status').textContent = s; }
 function render() {
   $('lobby').hidden = denied || screen !== 'lobby';
   $('memory').hidden = denied || screen !== 'memory' || !game;
   document.querySelectorAll('[data-game]').forEach(b => { b.disabled = busy; });
   if (!game) return;
+  paintPlayerCount('gamePlayerCount',game.playerCount);
   $('stats').textContent = 'المحاولات: ' + num(game.moves) + (game.best ? ' · أفضل نتيجة: ' + num(game.best) : '');
   const expired=!game.complete&&remaining()<=0;
   $('result').textContent = game.complete ? '🎉 طابقت كل البطاقات!' : expired ? '⏰ انتهى الوقت. اضغط «جولة جديدة» للمحاولة مرة ثانية.' : game.wait ? 'البطاقتان غير متطابقتين.' : '';
@@ -117,6 +124,10 @@ async function request(action='state', data={}) {
       return;
     }
     denied = false; $('retry').hidden = true;
+    if(value.playerCounts){
+      for(const kind of ['farm','xo','million','pool','memory','color_control'])
+        paintPlayerCount('count-'+kind,value.playerCounts[kind]);
+    }
     if(value.farm){location.assign("/farm/?group="+encodeURIComponent(group));return;}
     if (value.arena) {
       notice(value.joinedByCode?'جارٍ فتح الجلسة…':value.practice?'بدأت الجولة الفردية.':'أُرسلت الدعوة في القروب.');
