@@ -287,7 +287,8 @@ def send(handler,status,content,ctype,extra=None):
         if getattr(handler,"path","").startswith(("/arena/","/colors/")):
             ws = " " + arena_voice.ORIGIN.replace("https://","wss://",1)
             handler.send_header("Permissions-Policy","microphone=(self), camera=()")
-        handler.send_header("Content-Security-Policy",f"default-src 'none'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'{ws}; base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org; object-src 'none'")
+        media = " media-src 'self' blob: data:;" if getattr(handler,"path","").startswith("/bank/") else ""
+        handler.send_header("Content-Security-Policy",f"default-src 'none'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'{ws};{media} base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org; object-src 'none'")
     if extra:
         for name,value in extra.items():handler.send_header(name,value)
     handler.end_headers()

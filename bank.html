@@ -3,14 +3,15 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>بنك الأسئلة</title>
-<link rel="stylesheet" href="/bank/style.css?v=3">
+<link rel="stylesheet" href="/bank/style.css?v=4">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script defer src="/bank/main.js?v=3"></script>
+<script defer src="/bank/main.js?v=4"></script>
 </head>
 <body>
 <main>
  <header class="studio">
-  <div class="head"><div><div class="tag">مركز ألعاب القروب</div><h1>بنك الأسئلة</h1></div><button id="sound" class="quiet" aria-pressed="true">🔊 الصوت</button></div>
+  <div class="head"><div><div class="tag">مركز ألعاب القروب</div><h1>بنك الأسئلة</h1></div><button id="sound" class="quiet" aria-pressed="false">🔇 تشغيل الصوت</button></div>
+  <p id="soundHelp" class="tag" hidden>إذا ما سمعت الصوت، اضغط «تشغيل الصوت» وارفع مستوى صوت الوسائط.</p>
   <section id="winner" hidden aria-live="polite"><div id="avatar" aria-hidden="true">🏆</div><div><div class="tag">بطل بنك الأسئلة</div><h2 id="winnerName"></h2><p id="winnerScore"></p></div></section>
   <div id="meta" class="meta" hidden><span id="round"></span><span id="leftQuestions"></span><span id="count"></span><span id="points"></span></div>
  </header>
