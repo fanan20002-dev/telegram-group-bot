@@ -107,7 +107,7 @@ function media(){
  el.preload='auto';el.playsInline=true;el.setAttribute('playsinline','');
  return el;
 }
-let mainMedia,clockMedia,mediaUrl,mediaTimer,spokenTimer,mediaRouted=false;
+let mainMedia,clockMedia,mediaUrl,mediaTimer,spokenTimer;
 let audioArmed=false,audioUnlocked=false,audioBlocked=false,attemptId=0;
 const forceMedia=tg?.platform==='ios'||/iPhone|iPad|iPod/.test(navigator.userAgent)
  ||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1;
@@ -162,7 +162,6 @@ function stopSounds(){
  if(mainMedia){mainMedia.pause();mainMedia.onloadedmetadata=null;mainMedia.onerror=null;}
  if(clockMedia)clockMedia.pause();
  if(mediaUrl){URL.revokeObjectURL(mediaUrl);mediaUrl=null;}
- if(mediaRouted){window.speechSynthesis?.cancel();mediaRouted=false;}
 }
 function play(buffer, volume, when=0, offset=0, loop=false){
  if(!buffer||!ctx||ctx.state!=='running'||!sound||(!loop&&offset>=buffer.duration))return null;
@@ -237,17 +236,6 @@ async function phaseClip({bytes,url,at=performance.now(),volume=.92,loop=false,o
  if(mainMedia)nativePlay(bytes||url,at,volume,loop,fits,()=>{asWeb().then(ok=>{if(!ok)noSound(fits);});},offset);
  else if(!await asWeb())noSound(fits);
 }
-function arabicSpeech(text,at,fits){
- if(!text||!window.speechSynthesis||!window.SpeechSynthesisUtterance)return;
- const arabic=window.speechSynthesis.getVoices().filter(v=>/^ar[-_]/i.test(v.lang));
- const narrator=arabic.find(v=>/^ar[-_]sa$/i.test(v.lang))||arabic[0];
- if(!narrator)return;
- spokenTimer=setTimeout(()=>{
-  if(!fits())return;
-  const line=new SpeechSynthesisUtterance(text);line.voice=narrator;line.lang=narrator.lang;line.rate=.88;
-  mediaRouted=true;window.speechSynthesis.speak(line);
- },Math.max(0,at-performance.now()));
-}
 async function soundPhase(){
  if(!state||!sound||!audioUnlocked||audioBlocked||document.hidden||state.phase==='lobby')return;
  const key=phaseKey(), s=state;
@@ -275,7 +263,7 @@ async function soundPhase(){
     // Native playback reuses one media element; do not replace applause before it ends.
     clearTimeout(spokenTimer);
     spokenTimer=setTimeout(()=>{if(fits())phaseClip({bytes:from64(data.audio).buffer,at:performance.now(),volume:.98,offset:false},fits);},Math.max(0,speakAt-performance.now()));
-   }else arabicSpeech(data.speech,speakAt,fits);
+   }
   }
  }catch{noSound(fits);}
 }

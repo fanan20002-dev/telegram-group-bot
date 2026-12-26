@@ -90,6 +90,7 @@ def install(g):
     lounge.install(db())
     moderation.install(g)
     million.install(__import__(__name__),g)
+    if g.get("__name__")=="__main__":live.bank.bank_narrator.warm()
     arcade_usage.install(db())
     g["GAME_LABELS"][pool.GAME]=pool.LABEL
 

@@ -40,8 +40,9 @@ class BankTests(unittest.IsolatedAsyncioTestCase):
         self.patchers=[
             patch.object(live,"A",self.app),patch.object(live,"BOT",self.bot),
             patch.object(live,"muted",return_value=False),
-            patch.object(bank.million_result_voice,"warm"),
-            patch.object(bank.million_result_voice,"audio",return_value=base64.b64encode(b"voice").decode()),
+            patch.object(bank.bank_narrator,"warm"),
+            patch.object(bank.bank_narrator,"ready",return_value=True),
+            patch.object(bank.bank_narrator,"audio",return_value=base64.b64encode(b"voice").decode()),
             patch.object(bank,"prompt_clip",return_value=("test-recorded-clip",4.25))]
         for p in self.patchers:p.start()
 
@@ -143,6 +144,16 @@ class BankTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM tg_quiz_bank_used").fetchone()[0],bank.ROUNDS)
         self.assertNotEqual(room,await self.begin())
         self.assertEqual(len(self.s["used"]),bank.ROUNDS)
+
+    async def test_selected_narrator_is_ready_before_start(self):
+        await self.begin()
+        with patch.object(bank.bank_narrator,"ready",return_value=False):
+            pending=await self.play(1,"bank_start_computer")
+        self.assertEqual(pending["phase"],"lobby")
+        self.assertIn("صوت المذيع",pending["notice"])
+        self.assertNotIn(bank.COMPUTER_ID,self.s["players"])
+        self.assertEqual(bank.bank_narrator.SPEAKER,1)
+        self.assertEqual(bank.spoken_name("Khaled","المتسابق"),"خالد")
 
     async def test_host_can_start_against_computer_and_member_can_still_join_late(self):
         await self.begin()

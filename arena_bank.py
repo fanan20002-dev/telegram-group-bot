@@ -2,16 +2,12 @@
 import asyncio
 import base64
 import io
-import wave
-from functools import lru_cache
 import random
 import secrets
 import time
 import unicodedata
 
-import arena_finish
-import arena_quiz_voice
-import million_result_voice
+import bank_narrator
 from question_bank_data import QUESTIONS
 
 ACTIVE = {}
@@ -32,26 +28,13 @@ def install(db):
     db.commit()
 
 
-@lru_cache(maxsize=32)
 def prompt_clip(entry):
-    logged=arena_quiz_voice.load(entry.key)
-    if logged:return logged
-    text=entry.prompt
-    if entry.flag:
-        # All flag questions are read the same way; the distinct flag is visual.
-        text="لأي دولة يعود العلم الظاهر على الشاشة؟"
-    cached=custom_prompt(text)
-    if cached:return cached
-    return arena_finish.quiz_prompt(text)
+    text="لِأَيِّ دَوْلَةٍ يَعُودُ الْعَلَمُ الظَّاهِرُ عَلَى الشَّاشَةِ؟" if entry.flag else entry.prompt
+    return custom_prompt(text)
 
 
-@lru_cache(maxsize=24)
 def custom_prompt(text):
-    encoded=million_result_voice.audio(text)
-    if not encoded:return None
-    with wave.open(io.BytesIO(base64.b64decode(encoded))) as wav:
-        return encoded,wav.getnframes()/wav.getframerate()
-
+    return bank_narrator.clip(text)
 
 
 def create(A, bot, chat, user):
@@ -66,7 +49,7 @@ def create(A, bot, chat, user):
     s["used"]={row[0] for row in A.db().execute("SELECT question FROM tg_quiz_bank_used WHERE chat_id=?",(chat.id,))}
     ACTIVE[chat.id] = s
     arm(s, 240)
-    million_result_voice.warm()
+    bank_narrator.warm()
     return s["id"]
 
 
@@ -216,7 +199,13 @@ def eligible_players(s):
 def spoken_name(name, fallback):
     text=unicodedata.normalize("NFKC",name[:80])
     text=" ".join("".join(c if c.isalpha() or c.isspace() else " " for c in text).split())[:24].strip()
-    return text or fallback
+    latin={"khaled":"خالد","khalid":"خالد","mohammed":"محمد","mohammad":"محمد","muhammad":"محمد",
+           "ahmed":"أحمد","ahmad":"أحمد","sarah":"سارة","sara":"سارة","omar":"عمر","nora":"نورة"}
+    pieces=[]
+    for word in text.split():
+        if all('ء'<=c<='ي' for c in word):pieces.append(word)
+        elif word.casefold() in latin:pieces.append(latin[word.casefold()])
+    return " ".join(pieces) or fallback
 
 
 async def after_result(s):
@@ -237,11 +226,11 @@ async def after_result(s):
     stamp=s["stamp"]
     a=spoken_name(s["players"][first]["name"],"المتسابق الأول")
     b=spoken_name(s["players"][second]["name"],"المتسابق الثاني")
-    phrase=f"انتهت الأسئلة الثلاثون بالتعادل بين {a}، و {b}. عندنا سؤال فاصل للمتسابقين فقط."
+    phrase=f"انتهت الأسئلة الثلاثون بالتعادل بين {a}، و {b}. والآن سؤال فاصل للمتسابقين فقط."
     def announcement():
-        return custom_prompt(phrase) or arena_finish.quiz_prompt(phrase)
+        return custom_prompt(phrase)
     try:clip=await asyncio.wait_for(asyncio.to_thread(announcement),6)
-    except (TimeoutError, ValueError, wave.Error, EOFError):clip=None
+    except (TimeoutError, ValueError):clip=None
     if not alive(s) or s["stamp"]!=stamp:return
     s.update(phase="tie_intro",clip=clip[0] if clip else None,read_at=time.monotonic()+READ_LEAD,
              read_seconds=clip[1] if clip else 2.5)
@@ -251,7 +240,7 @@ async def after_result(s):
 def speak(s, phrase):
     s["speech"]=phrase
     async def generate():
-        return await asyncio.to_thread(lambda: million_result_voice.audio(phrase) or arena_finish.speech_wav(phrase))
+        return await asyncio.to_thread(bank_narrator.audio,phrase)
     s["sound_job"]=asyncio.create_task(generate())
 
 
@@ -297,7 +286,8 @@ def grade(s,uid):
         p["correct"]+=1
         s["roster_version"]+=1
         p["speed"]+=time.monotonic()-s["opened_at"]
-        speak(s,million_result_voice.phrase(p["name"],True,0))
+        name=spoken_name(p["name"],"المتسابق")
+        speak(s,f"أحسنت يا {name}، إجابة صحيحة.")
     arm(s,12 if uid is not None else 5)
 
 
@@ -334,9 +324,8 @@ def finish(s,winner=None,tie_draw=False):
     s.update(phase="finished",win=winner,stamp=secrets.token_urlsafe(12),speech=None,sound_job=None,
              applause_at=time.monotonic()+2 if winner is not None else None)
     if winner is not None:
-        name=million_result_voice.phrase(s["players"][winner]["name"],True,0).split(". إجابة صحيحة.",1)[0].removeprefix("ممتاز").strip()
-        speak(s,f"انتهت مسابقة بنك الأسئلة. ألف مبروك {name}، أنت الفائز!" if name else
-              "انتهت مسابقة بنك الأسئلة. ألف مبروك للفائز!")
+        name=spoken_name(s["players"][winner]["name"],"المتسابق")
+        speak(s,f"انتهت مسابقة بنك الأسئلة. مبارك لك يا {name}، أنت الفائز!")
         if winner!=COMPUTER_ID:s["photo_job"]=asyncio.create_task(photo(s,winner))
     stop(s,"انتهت المسابقة.")
 
@@ -377,6 +366,9 @@ async def play(A,s,user,action,body,denied):
         add_player(A,s,user)
         s["pages"][uid]=body["page"]
     elif action in ("bank_start","bank_start_computer") and phase=="lobby" and uid==s["host"]:
+        if not bank_narrator.ready():
+            bank_narrator.warm()
+            return dict(view(s,uid,body.get("roster")),notice="جارٍ تجهيز صوت المذيع. جرّب بدء المسابقة بعد قليل.")
         if action=="bank_start_computer":
             s["players"][COMPUTER_ID]=dict(name=COMPUTER_NAME,correct=0,speed=0.0,first_round=1)
             s["roster_version"]+=1
