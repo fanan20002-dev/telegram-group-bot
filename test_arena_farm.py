@@ -101,6 +101,65 @@ class FarmTests(unittest.TestCase):
         self.t=midnight
         self.assertEqual(self.go(1,"message",to=n3,text="يوم جديد")["mailLeft"],9)
 
+    def test_second_farm_costs_fifty_thousand_once_and_keeps_identity_and_wallet(self):
+        with self.assertRaises(e.FarmError):self.go(1,"buy_yard")
+        with self.assertRaises(e.FarmError):self.go(1,yard=2)
+        self.edit(1,coins=51_550)
+        self.go(1,"plant",crop="tomato")
+        first=self.go(1,"buy_yard",op="buy-second-plot")
+        replay=self.go(1,"buy_yard",op="buy-second-plot")
+        self.assertEqual(replay["coins"],1_550)
+        self.assertEqual(first["yardPrice"],50_000)
+        self.assertEqual(first["yards"],2)
+        self.assertEqual(first["progress"]["peak"],51_550)
+        self.assertEqual(first["progress"]["stages"][first["progress"]["index"]]["target"],50_000)
+        with self.assertRaises(e.FarmError):self.go(1,"buy_yard")
+        second=self.go(1,yard=2)
+        self.assertEqual(second["me"],first["me"])
+        self.assertEqual(second["coins"],first["coins"])
+        self.assertFalse(second["plots"])
+        self.assertNotEqual(first["animals"][0]["id"],second["animals"][0]["id"])
+        self.go(1,"plant",yard=2,crop="wheat")
+        self.go(1,"buy",yard=2,item="feed",qty=1)
+        primary=self.go(1)
+        self.assertEqual(primary["coins"],1_540)
+        self.assertEqual(primary["plots"][0]["item"],"tomato")
+        self.assertEqual(primary["stock"]["feed"],8)
+        self.assertEqual(self.go(1,yard=2)["stock"]["feed"],9)
+        self.db.close();self.db=sqlite3.connect(self.path)
+        self.t+=100
+        after=self.go(1,yard=2)
+        self.assertEqual(after["plots"][0]["item"],"wheat")
+        self.go(1,"harvest",yard=2,id=after["plots"][0]["id"])
+        self.assertFalse(self.go(1)["stock"].get("wheat"))
+        self.assertEqual(self.go(1,yard=2)["stock"]["wheat"],3)
+        self.assertEqual(self.go(1)["progress"]["peak"],51_550)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM farm_profiles WHERE uid=1").fetchone()[0],1)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM farm_yards WHERE uid=1").fetchone()[0],1)
+
+    def test_wallet_receipt_advances_milestone_and_spending_never_resets_it(self):
+        self.edit(1,coins=1450)
+        self.go(2,"transfer",to=self.n1,amount=100)
+        self.assertEqual(self.go(1)["progress"]["peak"],1550)
+        self.go(1,"buy",item="feed",qty=10)
+        p=self.go(1)["progress"]
+        self.assertEqual(p["peak"],1550)
+        self.assertEqual(p["stages"][p["index"]]["target"],1500)
+
+    def test_pledged_livestock_in_second_yard_is_resolved_without_touching_first(self):
+        self.edit(2,coins=50_500)
+        self.go(2,"buy_yard")
+        due=self.t+86400
+        loan=self.go(1,"loan_offer",to=self.n2,amount=100,due=due)["debts"][0]["id"]
+        sheep=next(a["id"] for a in self.go(2,yard=2)["animals"] if a["type"]=="sheep")
+        self.go(2,"loan_accept",yard=2,loan=loan,assets=[sheep])
+        self.go(1,"build",building="barn")
+        self.t=due+1
+        self.go(1,"loan_asset",loan=loan)
+        self.assertIn(sheep,{a["id"] for a in self.go(1)["animals"]})
+        self.assertNotIn(sheep,{a["id"] for a in self.go(2,yard=2)["animals"]})
+        self.assertEqual(len(self.go(2)["animals"]),6)
+
     def test_materials_from_mill_and_harvest_survive_closing(self):
         self.go(1,"build",building="house")
         self.t+=200

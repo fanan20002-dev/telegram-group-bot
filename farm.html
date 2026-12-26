@@ -5,7 +5,7 @@
 <title>مزرعتي</title>
 <link rel="stylesheet" href="/farm/style.css?v=play-count3">
 <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
-<script src="/farm/world.js?v=real1" defer></script><script src="/farm/main.js?v=private-neighbor1" defer></script>
+<script src="/farm/world.js?v=real1" defer></script><script src="/farm/main.js?v=journey1" defer></script>
 </head>
 <body><main>
 <header class="mast">
@@ -21,6 +21,13 @@
 <section id="app" hidden>
  <div class="identity"><div><small>المزارع</small><strong id="who">—</strong><bdi class="serial" id="serial">—</bdi></div>
   <button class="balance" data-tab="wallet" aria-label="افتح محفظتي"><span class="coin" aria-hidden="true">❋</span><span><small>رصيد المحفظة</small><strong id="money">—</strong></span></button></div>
+ <section class="card" id="yards" aria-label="مزارعي"></section>
+ <section id="journey" class="card" aria-labelledby="journeyTitle" hidden>
+  <h2 id="journeyTitle">🌱 رحلة المزارع · <span id="stageName"></span></h2>
+  <progress id="stageProgress" aria-label="تقدم المرحلة" value="0" max="1"></progress>
+  <p id="stageGoal"></p><p id="stageTip" class="note"></p>
+  <details><summary>كل مراحل التطوير</summary><ol id="stageList"></ol></details>
+ </section>
  <nav id="tabs" aria-label="أقسام المزرعة">
   <button data-tab="world" aria-selected="true">المزرعة</button><button data-tab="animals">الحيوانات</button>
   <button data-tab="build">البناء</button><button data-tab="market">السوق</button>
