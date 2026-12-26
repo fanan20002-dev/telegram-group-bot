@@ -1,0 +1,82 @@
+"""Bounded, local Arabic speech for a scored XO result. Never sends names off-host."""
+import base64
+import ctypes as c
+import io
+from pathlib import Path
+import re
+import threading
+import unicodedata
+import wave
+
+_SAMPLE_LIMIT = 220000
+_LOCK = threading.Lock()
+_ENGINE = None
+_CALLBACK = c.CFUNCTYPE(c.c_int, c.POINTER(c.c_short), c.c_int, c.c_void_p)
+_PCM = bytearray()
+
+
+@_CALLBACK
+def _collect(samples, length, _events):
+    if not samples or length <= 0:
+        return 0
+    if len(_PCM) + length * 2 > _SAMPLE_LIMIT * 2:
+        return 1
+    _PCM.extend(c.string_at(samples, length * 2))
+    return 0
+
+
+def result(winner, player_a, name=""):
+    if winner is None:
+        return {"outcome": "draw", "speech": "انتهت المباراة بالتعادل."}
+    mean = unicodedata.normalize("NFKC", str(name)[:80])
+    name = "".join(ch if unicodedata.category(ch)[0] in "LMN" else " " for ch in mean)
+    name = re.sub(r"\s+", " ", name).strip()[:52].strip()
+    if not any(ch.isalpha() for ch in name):
+        name = "اللاعب إكس" if winner == player_a else "اللاعب أو"
+    return {"outcome": "win", "speech": f"الفائز هو: {name}."}
+
+
+def _engine():
+    global _ENGINE
+    if _ENGINE is not None:
+        return _ENGINE
+    from espeakng_loader import get_data_path, get_library_path
+    lib = c.CDLL(get_library_path())
+    lib.espeak_Initialize.argtypes = [c.c_int, c.c_int, c.c_char_p, c.c_int]
+    lib.espeak_Initialize.restype = c.c_int
+    lib.espeak_SetVoiceByName.argtypes = [c.c_char_p]
+    lib.espeak_SetVoiceByName.restype = c.c_int
+    lib.espeak_SetSynthCallback.argtypes = [_CALLBACK]
+    lib.espeak_SetSynthCallback.restype = None
+    lib.espeak_Synth.argtypes = [c.c_void_p, c.c_size_t, c.c_uint, c.c_int, c.c_uint, c.c_uint, c.c_void_p, c.c_void_p]
+    lib.espeak_Synth.restype = c.c_int
+    # Synchronous mode calls the in-process PCM collector from this thread.
+    rate = lib.espeak_Initialize(2, 0, str(Path(get_data_path()).parent).encode(), 0x8000)
+    if rate <= 0 or lib.espeak_SetVoiceByName(b"ar") != 0:
+        raise RuntimeError("Arabic voice unavailable")
+    lib.espeak_SetSynthCallback(_collect)
+    _ENGINE = (lib, rate)
+    return _ENGINE
+
+
+def speech_wav(speech):
+    if not _LOCK.acquire(timeout=.8):
+        return None
+    try:
+        lib, rate = _engine()
+        source = c.create_string_buffer(speech.encode("utf-8"))
+        _PCM.clear()
+        error = lib.espeak_Synth(source, len(source), 0, 1, 0, 1, None, None)
+        if error != 0 or len(_PCM) < rate // 10:
+            return None
+        out = io.BytesIO()
+        with wave.open(out, "wb") as wav:
+            wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+            wav.writeframes(_PCM)
+        return base64.b64encode(out.getvalue()).decode("ascii")
+    except (ImportError, OSError, RuntimeError, AttributeError):
+        # The user can still hear local device speech if the server voice is unavailable.
+        return None
+    finally:
+        _PCM.clear()
+        _LOCK.release()

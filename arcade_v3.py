@@ -553,6 +553,8 @@ async def board_show(m):
 async def board_finish(m,reason,winner=None):
     if MATCHES.get(m["cid"]) is not m:return
     m["phase"]="finishing";cancel_timer(m["cid"])
+    if m["kind"]=="xo":
+        m["announcement"]=live.ending.result(winner,m["a"],mname(m,winner) if winner else "")
     for uid in (m["a"],m["b"]):
         pts=(group.DRAW_POINTS if winner is None else group.WIN_POINTS if uid==winner else group.LOSS_POINTS)
         m["points"][uid]=pts;CORE["game_record"](m["cid"],m["id"],uid,mname(m,uid),m["kind"],pts,uid==winner)

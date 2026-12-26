@@ -4,6 +4,7 @@ import json
 import logging
 import time
 import arena_voice
+import arena_finish as ending
 from collections import deque
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
@@ -164,6 +165,8 @@ def xo_view(s, uid):
                 x=s["names"][s["a"]], ready=uid in s["ready"], count=len(s["ready"]))
     if phase == "finished":
         data.update(result=s["ended"], points=s["points"].get(uid, 0))
+        if s.get("announcement") and s.get("consented") and uid in (s["a"], s.get("b")):
+            data["announcement"] = s["announcement"]
         if "rematch_until" in s:
             now = time.monotonic()
             data["left"] = max(0, s["rematch_until"] - now)
@@ -287,6 +290,21 @@ async def dispatch(uid, body):
         if uid in (s.get("a"), s.get("b")):
             arena_voice.end(s)
         raise Denied("لا يمكنك دخول هذه الجولة.")
+    if action == "finish_audio":
+        if (s["kind"] != "xo" or "ended" not in s or not s.get("consented")
+                or not s.get("announcement") or body.get("stamp") != s["id"]
+                or uid not in (s["a"], s.get("b"))):
+            raise Denied("هذا الإعلان غير متاح.")
+        if "finish_wav" not in s:
+            if "finish_job" not in s:
+                s["finish_job"] = asyncio.create_task(asyncio.to_thread(ending.speech_wav, s["announcement"]["speech"]))
+            wav = await asyncio.shield(s["finish_job"])
+            s.pop("finish_job", None)
+            if wav is not None:
+                s["finish_wav"] = wav
+        if ROOMS.get(key) is not s or not A.enabled(s["cid"]):
+            raise Denied("انتهت صلاحية هذا الإعلان.")
+        return {"wav": s.get("finish_wav")}
     if s["kind"] == "xo":
         return await xo(s,user,action,body)
     return await A.million.play(s,user,action,body.get("stamp"))

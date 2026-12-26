@@ -28,7 +28,7 @@ function effect(type){
   if(type==='tap')audio.resume().then(()=>{if(audio.state==='running')effect(type)}).catch(()=>{})
   return
  }
- const now=audio.currentTime
+ const now=audio.currentTime, sources=[]
  function strike(freq,decay,volume,delay=0,noise=false){
   const t=now+delay, g=audio.createGain()
   g.gain.setValueAtTime(.0001,t)
@@ -41,16 +41,18 @@ function effect(type){
    const data=buffer.getChannelData(0)
    for(let i=0;i<data.length;i++)data[i]=Math.random()*2-1
    filter.type='bandpass';filter.frequency.value=freq
-   src.buffer=buffer;src.connect(filter);filter.connect(g);src.start(t)
+   src.buffer=buffer;src.connect(filter);filter.connect(g);src.start(t);sources.push(src)
   }else{
    const osc=audio.createOscillator()
    osc.frequency.setValueAtTime(freq,t);osc.frequency.exponentialRampToValueAtTime(freq*.93,t+decay)
-   osc.connect(g);osc.start(t);osc.stop(t+decay)
+   osc.connect(g);osc.start(t);osc.stop(t+decay);sources.push(osc)
   }
  }
- if(type==='win'||type==='correct'){
+ if(type==='bell'||type==='win'||type==='correct'){
   strike(1820,.45,.075);strike(2835,.34,.036);strike(3770,.23,.022)
   if(type==='win')for(let i=0;i<76;i++)strike(740+Math.random()*2400,.09,.09*(1-i/85),Math.random()*.05+i*.018,true)
+ }else if(type==='applause'){
+  for(let i=0;i<54;i++)strike(740+Math.random()*2400,.075,.085*(1-i/62),Math.random()*.04+i*.019,true)
  }else if(type==='wrong'){
   strike(116,.32,.14);strike(127,.28,.07);strike(480,.19,.18,0,true)
  }else if(type==='tick'){
@@ -61,10 +63,75 @@ function effect(type){
   const f=type==='X'?345:type==='O'?230:495
   strike(f,.12,.13);strike(f*2.76,.075,.035);strike(1850,.057,.19,0,true)
  }
+ return sources
+}
+// Announce a scored result once per round. Replay is an explicit player action.
+let finishPlayback=null, heardStamp='', finishFx=[]
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+function stopFinish(){
+ const playing=finishPlayback
+ finishPlayback=null
+ for(const source of finishFx.splice(0)){try{source.stop()}catch{}}
+ if(!playing)return
+ try{playing.source?.stop()}catch{}
+ if(playing.speech)window.speechSynthesis?.cancel()
+}
+async function playFinish(s, manual=false){
+ if(!s?.announcement||!s.stamp||!sound||document.hidden||finishPlayback)return
+ if(!manual&&heardStamp===s.stamp)return
+ unlock()
+ if(!audio)return
+ if(audio.state!=='running'){
+  try{await Promise.race([audio.resume(),pause(420)])}catch{}
+ }
+ if(audio.state!=='running'||!sound||document.hidden||previous?.stamp!==s.stamp||finishPlayback)return
+ stopFinish()
+ heardStamp=s.stamp
+ const job={stamp:s.stamp}
+ finishPlayback=job
+ const active=()=>finishPlayback===job&&sound&&!document.hidden&&previous?.stamp===s.stamp
+ const track=postArena('finish_audio',{stamp:s.stamp}).then(res=>res.ok?res.json():null)
+  .then(data=>data?.wav?audio.decodeAudioData(Uint8Array.from(atob(data.wav),c=>c.charCodeAt(0)).buffer):null)
+  .catch(()=>null)
+ try{
+  finishFx=effect('bell')||[]
+  const [buffer]=await Promise.all([Promise.race([track,pause(3200).then(()=>null)]),pause(540)])
+  if(!active())return
+  if(buffer){
+   const source=audio.createBufferSource()
+   job.source=source
+   source.buffer=buffer;source.connect(audio.destination)
+   await new Promise(resolve=>{
+    source.onended=resolve
+    source.start()
+    setTimeout(resolve,Math.ceil(buffer.duration*1000)+400)
+   })
+  }else{
+   // Never send a player's name to a network voice provider.
+   const synth=window.speechSynthesis
+   const voice=synth?.getVoices().find(v=>v.localService&&/^ar(?:-|$)/i.test(v.lang))
+   if(voice&&window.SpeechSynthesisUtterance){
+    const utterance=new window.SpeechSynthesisUtterance(s.announcement.speech)
+    utterance.voice=voice;utterance.lang=voice.lang;job.speech=utterance
+    await new Promise(resolve=>{
+     utterance.onend=utterance.onerror=resolve
+     synth.speak(utterance)
+     setTimeout(()=>{if(active()&&job.speech){synth.cancel();resolve()}},7200)
+    })
+    job.speech=null
+   }else if(manual)notice('الصوت العربي غير متاح الآن، والنتيجة ظاهرة على الشاشة.')
+  }
+  if(active()&&s.announcement.outcome==='win')finishFx=effect('applause')||[]
+ }catch{
+  if(active()&&s.announcement.outcome==='win')finishFx=effect('applause')||[]
+ }finally{
+  if(finishPlayback===job)finishPlayback=null
+ }
 }
 $('audio').onclick=()=>{
  sound=!sound
  try{localStorage.arenaAudio=sound?'on':'off'}catch{}
+ if(!sound){stopFinish();audio?.suspend().catch(()=>{})}
  unlock();labelSound();effect('tap')
 }
 const mark=k=>'<svg class="mark '+k+'" viewBox="0 0 100 100" aria-hidden="true">'+(k==='X'?'<path d="M19 19L81 81M81 19L19 81"/>':'<circle cx="50" cy="50" r="34"/>')+'</svg>'
@@ -108,6 +175,7 @@ function xo(s){
  }
  const end=s.phase==='finished'
  let html=end?'<div class="result">'+esc(s.result)+'</div>'+rematch(s):''
+ if(end&&s.announcement)html+='<div class="stack">'+button('hear_result','🔊 سماع النتيجة','secondary')+'</div>'
  if(!s.cells)return html
  const player=(symbol,name)=>'<div class="player '+(!end&&symbol===s.turn?'turn':'')+'">'+mark(symbol)+'<span><b>'+esc(name)+'</b><small>'+(symbol===s.me?'أنت':'المنافس')+'</small></span></div>'
  html+='<div class="players">'+player('X',s.x)+player('O',s.o)+'</div>'
@@ -169,16 +237,18 @@ function render(s){
  const key=JSON.stringify(state)
  deadline=performance.now()+left*1000
  const isXO=s.kind==='xo',end=s.phase==='finished'
+ const announce=isXO&&end&&previous?.stamp===s.stamp&&previous.phase!=='finished'&&s.announcement
  if(previous){
   if(end&&previous.phase!=='finished'){
-   if(isXO&&s.points)effect(s.points===3?'win':s.points===1?'wrong':'tap')
    if(!isXO&&s.status!=='audience')effect(s.status==='winner'?'win':'wrong')
   }else if(s.rematch==='incoming'&&s.offer!==previous.offer)effect('chat')
   else if(isXO&&s.seq>previous.seq)effect(previous.turn)
   else if(!isXO&&s.reveal&&!previous.reveal&&s.status!=='audience')effect(s.choice===s.reveal.answer?'correct':'wrong')
  }
  const changedRound=previous?.phase!==s.phase||previous?.stage!==s.stage
+ if(previous&&previous.stamp!==s.stamp)stopFinish()
  previous=state
+ if(announce)void playFinish(s)
  if(key!==viewKey){
   viewKey=key
   document.body.classList.toggle('million',!isXO)
@@ -199,7 +269,7 @@ function notice(text){
  noteTimer=setTimeout(()=>{$('notice').textContent=''},3500)
 }
 function fail(message,terminal=false){
- running=false;clearChat();Voice.leave();previous=null;viewKey='';queued.length=0
+ running=false;stopFinish();clearChat();Voice.leave();previous=null;viewKey='';queued.length=0
  const action=terminal?button('exit','العودة إلى تيليجرام'):button('retry','إعادة المحاولة')
  $('stage').innerHTML='<div class="panel">'+esc(message)+'<div class="stack">'+action+'</div></div>'
 }
@@ -256,6 +326,10 @@ $('stage').onclick=e=>{
  if(!b||b.disabled)return
  unlock()
  const action=b.dataset.act
+ if(action==='hear_result'){
+  if(!sound)return notice('شغّل المؤثرات أولًا لسماع النتيجة.')
+  return void playFinish(previous,true)
+ }
  if(action==='exit'){tg.close();return}
  if(action?.startsWith('rematch')){
   const panel=b.closest('.replay')
@@ -289,6 +363,7 @@ $('send').onclick=()=>{
 }
 $('message').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$('send').click()}
 function leavePage(){
+ stopFinish()
  if(previous?.rematch==='waiting')postArena('rematch_cancel',{offer:previous.offer},true).catch(()=>{})
  clearTimeout(pollTimer);clearChat();Voice.leave();audio?.suspend().catch(()=>{})
  for(let i=queued.length-1;i>=0;i--)if(/^(voice_|rematch)/.test(queued[i][0]))queued.splice(i,1)
