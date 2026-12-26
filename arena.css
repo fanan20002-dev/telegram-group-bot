@@ -1,7 +1,13 @@
 @import url("/apps/theme.css");
 :root{--accent:#6bf2d6;--amber:#ffda8d;--surface:#16484d;--edge:#327074;--ink:#09252c;background:#08272d}
 body{background:radial-gradient(ellipse at 5% 0,#18645e,transparent 65%),linear-gradient(#0e393f,#071f28) fixed;line-height:1.55}
-body.million{--accent:#92e1ff;--surface:#172d50;--edge:#3c577d;--ink:#0c1934;background:radial-gradient(ellipse at 50% -5%,#194b82,transparent 55%),linear-gradient(165deg,#102649,#0a1329 65%) fixed}
+body.million{--accent:#92e1ff;--surface:#172d50;--edge:#3c577d;--ink:#0c1934;
+ background-color:#0a1329;
+ background-image:linear-gradient(180deg,#07142440 0%,#0a1329a6 32%,#0a1329f5 62%,#0a1329 88%),url('/arena/quiz-hero-v1.svg'),linear-gradient(165deg,#102649,#0a1329 65%);
+ background-size:auto,100% auto,auto;background-position:center top,center -40px,center top;background-repeat:no-repeat}
+.million header{min-height:clamp(127px,24vh,187px);align-items:flex-end;padding:0 2px 5px;text-shadow:0 2px 7px #030812}
+.million #audio{background:#081629e6;border:1px solid #7599bd}
+@media(min-width:720px){body.million{background-size:auto,min(100%,820px) auto,auto;background-position:center top,center 14%,center top}}
 main{max-width:510px;padding:16px 16px calc(28px + env(safe-area-inset-bottom));margin:auto}
 header,.row,.chatHead,.compose{display:flex;justify-content:space-between;align-items:center;gap:8px}
 h1{font-size:25px;line-height:1.4;margin:0}
@@ -102,3 +108,38 @@ header small{color:var(--accent);font-weight:650}
 }
 .feedback{padding:10px;text-align:center;color:var(--accent);font-weight:650}
 @media(max-width:360px){main{padding:12px}.chatHead small{font-size:11px}.player{padding:6px}.player b{font-size:14px}.panel{padding:13px}}
+
+.quiz-banknote-shower{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:40}
+.quiz-banknote{position:absolute;left:var(--x);top:-8vh;width:clamp(34px,8vw,57px);aspect-ratio:2;
+ border-radius:4px;border:2px solid #e7db99;background:linear-gradient(155deg,#cee7ab,#73b187);
+ box-shadow:0 3px 9px #07131d80;opacity:0;
+ animation:quiz-fall var(--duration) var(--delay) cubic-bezier(.22,.68,.8,1) both}
+.quiz-banknote::after{content:"";display:block;background:#39947355;border:1px solid #f4e3a0;outline:1px solid #2c77596b;border-radius:50%;width:36%;height:50%;margin:9% auto}
+.quiz-banknote:nth-child(3n){background:linear-gradient(145deg,#f4dd91,#a59253)}
+@keyframes quiz-fall{
+ 0%{transform:translate3d(0,0,0) rotate(-26deg);opacity:0}
+ 12%{opacity:.93}
+ 70%{opacity:.9}
+ 100%{transform:translate3d(var(--drift),112vh,0) rotate(var(--turn));opacity:0}
+}
+@media(prefers-reduced-motion:reduce){
+ .quiz-banknote{animation:none;opacity:.78;top:20px;transform:rotate(-9deg)}
+ .quiz-banknote:not(:nth-child(4n)){display:none}
+}
+.quiz-banknote:nth-child(1){--x:5%;--delay:0.0s;--duration:2.17s;--drift:21px;--turn:85deg}
+.quiz-banknote:nth-child(2){--x:73%;--delay:0.094s;--duration:2.34s;--drift:-28px;--turn:110deg}
+.quiz-banknote:nth-child(3){--x:27%;--delay:0.188s;--duration:2.51s;--drift:35px;--turn:-135deg}
+.quiz-banknote:nth-child(4){--x:56%;--delay:0.282s;--duration:2.68s;--drift:-42px;--turn:160deg}
+.quiz-banknote:nth-child(5){--x:84%;--delay:0.376s;--duration:2.0s;--drift:14px;--turn:60deg}
+.quiz-banknote:nth-child(6){--x:12%;--delay:0.47s;--duration:2.17s;--drift:-21px;--turn:-85deg}
+.quiz-banknote:nth-child(7){--x:64%;--delay:0.564s;--duration:2.34s;--drift:28px;--turn:110deg}
+.quiz-banknote:nth-child(8){--x:34%;--delay:0.658s;--duration:2.51s;--drift:-35px;--turn:135deg}
+.quiz-banknote:nth-child(9){--x:94%;--delay:0.752s;--duration:2.68s;--drift:42px;--turn:-160deg}
+.quiz-banknote:nth-child(10){--x:45%;--delay:0.846s;--duration:2.0s;--drift:-14px;--turn:60deg}
+.quiz-banknote:nth-child(11){--x:2%;--delay:0.94s;--duration:2.17s;--drift:21px;--turn:85deg}
+.quiz-banknote:nth-child(12){--x:80%;--delay:1.034s;--duration:2.34s;--drift:-28px;--turn:-110deg}
+.quiz-banknote:nth-child(13){--x:22%;--delay:1.128s;--duration:2.51s;--drift:35px;--turn:135deg}
+.quiz-banknote:nth-child(14){--x:52%;--delay:1.222s;--duration:2.68s;--drift:-42px;--turn:160deg}
+
+.million .presenter{border-color:#8b7754;background:linear-gradient(140deg,#192a3cec,#0b162ef5)}
+.million .presenter h2{color:#ffda8d}

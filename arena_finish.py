@@ -1,4 +1,5 @@
 """Bounded, local Arabic speech for a scored XO result. Never sends names off-host."""
+from array import array
 import base64
 import ctypes as c
 import io
@@ -8,7 +9,7 @@ import threading
 import unicodedata
 import wave
 
-_SAMPLE_LIMIT = 220000
+_SAMPLE_LIMIT = 550000
 _LOCK = threading.Lock()
 _ENGINE = None
 _CALLBACK = c.CFUNCTYPE(c.c_int, c.POINTER(c.c_short), c.c_int, c.c_void_p)
@@ -59,7 +60,7 @@ def _engine():
     return _ENGINE
 
 
-def speech_wav(speech):
+def _speech(speech,compact=False):
     if not _LOCK.acquire(timeout=.8):
         return None
     try:
@@ -69,14 +70,32 @@ def speech_wav(speech):
         error = lib.espeak_Synth(source, len(source), 0, 1, 0, 1, None, None)
         if error != 0 or len(_PCM) < rate // 10:
             return None
-        out = io.BytesIO()
-        with wave.open(out, "wb") as wav:
-            wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))
-            wav.writeframes(_PCM)
-        return base64.b64encode(out.getvalue()).decode("ascii")
+        # Quiz prompts are brief mono speech; half-rate eight-bit PCM keeps downloads small.
+        source_width, payload = 2, _PCM
+        if compact:
+            samples=array("h")
+            samples.frombytes(_PCM)
+            payload=bytes((samples[i]+samples[i+1])//512+128 for i in range(0,len(samples)-1,2))
+            rate//=2;source_width=1
+        out=io.BytesIO()
+        with wave.open(out,"wb") as wav:
+            wav.setparams((1,source_width,rate,0,"NONE","not compressed"))
+            wav.writeframes(payload)
+        return (base64.b64encode(out.getvalue()).decode("ascii"),len(payload)/(rate*source_width))
     except (ImportError, OSError, RuntimeError, AttributeError):
         # The user can still hear local device speech if the server voice is unavailable.
         return None
     finally:
         _PCM.clear()
         _LOCK.release()
+
+
+
+def speech_wav(speech):
+    clip=_speech(speech)
+    return clip[0] if clip else None
+
+
+def quiz_prompt(speech):
+    # The text comes from the built-in question bank, not from player messages.
+    return _speech(speech[:360],compact=True)

@@ -70,32 +70,65 @@ CULTURE=[
 ELEMENTS="""H الهيدروجين|He الهيليوم|Li الليثيوم|Be البيريليوم|B البورون|C الكربون|N النيتروجين|O الأكسجين|F الفلور|Ne النيون|Na الصوديوم|Mg المغنيسيوم|Al الألومنيوم|Si السيليكون|P الفوسفور|S الكبريت|Cl الكلور|Ar الأرجون|K البوتاسيوم|Ca الكالسيوم|Sc السكانديوم|Ti التيتانيوم|V الفاناديوم|Cr الكروم|Mn المنغنيز|Fe الحديد|Co الكوبالت|Ni النيكل|Cu النحاس|Zn الزنك|Ga الغاليوم|Ge الجرمانيوم|As الزرنيخ|Se السيلينيوم|Br البروم|Kr الكريبتون|Rb الروبيديوم|Sr السترونتيوم|Y الإيتريوم|Zr الزركونيوم|Nb النيوبيوم|Mo الموليبدينوم|Tc التكنيشيوم|Ru الروثينيوم|Rh الروديوم|Pd البلاديوم|Ag الفضة|Cd الكادميوم|In الإنديوم|Sn القصدير|Sb الأنتيمون|Te التيلوريوم|I اليود|Xe الزينون|Cs السيزيوم|Ba الباريوم|La اللانثانوم|Ce السيريوم|Pr البراسيوديميوم|Nd النيوديميوم|Pm البروميثيوم|Sm الساماريوم|Eu اليوروبيوم|Gd الغادولينيوم|Tb التيربيوم|Dy الديسبروسيوم|Ho الهولميوم|Er الإربيوم|Tm الثوليوم|Yb الإيتربيوم|Lu اللوتيتيوم|Hf الهافنيوم|Ta التنتالوم|W التنغستن|Re الرينيوم|Os الأوزميوم|Ir الإيريديوم|Pt البلاتين|Au الذهب|Hg الزئبق|Tl الثاليوم|Pb الرصاص|Bi البزموت|Po البولونيوم|At الأستاتين|Rn الرادون|Fr الفرانسيوم|Ra الراديوم|Ac الأكتينيوم|Th الثوريوم|Pa البروتكتينيوم|U اليورانيوم"""
 ELEMENTS=[tuple(x.split(" ",1)) for x in ELEMENTS.split("|")]
 
-def build():
+
+# Stable questions across several topics; answer options are independently shuffled.
+VARIETY = (
+    (0,"language","ما ضد كلمة قريب؟","بعيد","سريع","طويل","ثقيل"),
+    (0,"nature","ما اسم صغير الخروف؟","حَمَل","عجل","مهر","جرو"),
+    (0,"geography","ما البحر الواقع غرب المملكة العربية السعودية؟","البحر الأحمر","بحر العرب","الخليج العربي","البحر الأسود"),
+    (0,"sport","من اللاعب المسموح له بإمساك الكرة بيديه داخل منطقة جزاء فريقه؟","حارس المرمى","المهاجم","الظهير","لاعب الوسط"),
+    (1,"language","ما مفرد كلمة مفاتيح؟","مفتاح","قفل","مفتوح","فاتح"),
+    (1,"nature","أي هذه الحيوانات من الثدييات البحرية؟","الدلفين","القرش","الأخطبوط","قنديل البحر"),
+    (1,"geography","ما النهر الذي يمر في مدينة القاهرة؟","النيل","الفرات","دجلة","الأردن"),
+    (1,"sport","كم دقيقة في الشوط الأصلي الواحد لكرة القدم دون الوقت المحتسب بدل الضائع؟","٤٥ دقيقة","٣٠ دقيقة","٦٠ دقيقة","٩٠ دقيقة"),
+    (2,"language","ما وزن كلمة مكتوب؟","مفعول","فاعل","فعّال","مفعال"),
+    (2,"nature","أي جزء من النبات يمتص معظم الماء من التربة؟","الجذور","الأزهار","الثمار","البذور"),
+    (2,"geography","في أي دولة تقع مدينة قرطبة الأندلسية؟","إسبانيا","البرتغال","المغرب","إيطاليا"),
+    (2,"sport","ما أطول سباق في هذه القائمة؟","الماراثون","خمسة آلاف متر","عشرة آلاف متر","سباق ١٥٠٠ متر"),
+    (2,"science","عند أي حرارة تتساوى درجة مئوية وفهرنهايت؟","سالب ٤٠","صفر","٤٠","١٠٠"),
+    (3,"language","أي كلمة من الآتية جمع تكسير؟","بيوت","معلمون","باحثات","مسافرون"),
+    (3,"geography","على ضفاف أي نهر تقع بودابست؟","الدانوب","الراين","السين","التايمز"),
+    (3,"science","ما نوع العدسة التي تصحّح قصر النظر؟","مقعّرة","محدّبة","مستوية","أسطوانية فقط"),
+    (3,"nature","ما الوظيفة الرئيسية للثغور في أوراق النبات؟","تبادل الغازات","امتصاص الأملاح من التربة","تثبيت الجذور","نقل البذور"),
+    (3,"sport","في الشطرنج، كم نقطة عادة يُحسب الفيل في التقييم التقريبي للقطع؟","٣ نقاط","نقطة واحدة","٥ نقاط","٩ نقاط"),
+    (3,"math","كم قطرًا يمكن رسمه داخل مضلع خماسي؟","٥","٣","٧","١٠"),
+    (4,"science","عند انتقال موجة صوتية من الهواء إلى الماء، ما الكمية التي تبقى ثابتة؟","التردد","سرعة الانتشار","الطول الموجي","الممانعة الصوتية للوسط"),
+    (4,"math","كم قطرًا يمكن رسمه في مضلع ذي ثمانية أضلاع؟","٢٠","١٦","٢٤","٢٨"),
+    (4,"geography","أي مدينة من هذه المدن تقع جنوب خط الاستواء؟","نيروبي","أديس أبابا","الخرطوم","القاهرة"),
+    (4,"language","أي كلمة على وزن افتعال؟","اجتماع","انكسار","استقبال","إكرام"),
+    (4,"science","كم نيوترونًا في نواة الكربون-١٤؟","٨","٦","١٤","٢٠"),
+    (4,"math","إذا رميت حجرَي نرد عادلين، فما احتمال أن يكون مجموعهما ٧؟","١ من ٦","١ من ١٢","١ من ٣٦","١ من ٣"),
+    (4,"nature","ما الجزء الذي يتحول إلى ثمرة بعد الإخصاب في معظم النباتات الزهرية؟","مبيض الزهرة","بتلة الزهرة","رأس السداة","ساق الزهرة"),
+)
+
+def build(topics=None):
     rng=random.Random(162027)
     levels=[[] for _ in range(5)];used=set()
-    def put(l,p,a,wrong):
+    def put(l,p,a,wrong,topic="culture"):
         a=str(a);wrong=tuple(str(x) for x in wrong)
         key=norm(p)
         if key in used or len(wrong)!=3 or len({norm(x) for x in (a,*wrong)})!=4:return
         if len(levels[l])>=200:return
         used.add(key);levels[l].append(q(p,a,wrong))
+        if topics is not None:topics[p]=topic
     def fact(l,rows):
         for p,a,*w in rows:put(l,p,a,w)
+    for l,topic,p,a,*w in VARIETY:put(l,p,a,w,topic)
     fact(0,FACTS);fact(0,CULTURE[:32]);fact(1,CULTURE[32:45]);fact(2,CULTURE[45:])
     for idx,(country,cap) in enumerate(CAPITALS):
         l=0 if idx<20 else 1 if idx<55 else 2 if idx<80 else 3
-        put(l,f"ما عاصمة {country}؟",cap,rng.sample(list(dict.fromkeys(b for a,b in CAPITALS if norm(b)!=norm(cap))),3))
+        put(l,f"ما عاصمة {country}؟",cap,rng.sample(list(dict.fromkeys(b for a,b in CAPITALS if norm(b)!=norm(cap))),3),"geography")
         if idx>=20:
-            put(min(l+1,4),f"أي دولة عاصمتها {cap}؟",country,rng.sample([a for a,b in CAPITALS if norm(a)!=norm(country)],3))
+            put(min(l+1,4),f"أي دولة عاصمتها {cap}؟",country,rng.sample([a for a,b in CAPITALS if norm(a)!=norm(country)],3),"geography")
     # Existing factual biographical questions, distributed by complexity rather than current events.
     people=list(GROUP_BANKS["whoami"]);rng.shuffle(people)
     for i,item in enumerate(people):
         if any(t in item.prompt for t in ("مجرم","قتل","قاتل","جرائم")):continue
-        put(2 if i<65 else 3 if i<145 else 4,item.prompt,item.answer,item.wrong)
+        put(2 if i<65 else 3 if i<145 else 4,item.prompt,item.answer,item.wrong,"people")
     for i,(symbol,name) in enumerate(ELEMENTS):
         others=[n for sym,n in ELEMENTS if n!=name]
-        put(1 if i<20 else 3 if i<55 else 4,f"ما اسم العنصر الذي رمزه {symbol}؟",name,rng.sample(others,3))
-        put(2 if i<30 else 4,f"ما الرمز الكيميائي لعنصر {name}؟",symbol,rng.sample([sym for sym,n in ELEMENTS if sym!=symbol],3))
+        put(1 if i<20 else 3 if i<55 else 4,f"ما اسم العنصر الذي رمزه {symbol}؟",name,rng.sample(others,3),"science")
+        put(2 if i<30 else 4,f"ما الرمز الكيميائي لعنصر {name}؟",symbol,rng.sample([sym for sym,n in ELEMENTS if sym!=symbol],3),"science")
     # Distinct generated numerical problems fill each level to exactly 200.
     for l,arr in enumerate(levels):
         i=0
@@ -113,10 +146,11 @@ def build():
             else:
                 pct=(10,20,25,40,50)[i%5];base=(a+1)*20
                 p=f"ما قيمة {pct}٪ من {base} ثم إضافة {b}؟";ans=base*pct//100+b
-            put(l,p,ans,[ans-1,ans+2,ans+5])
+            put(l,p,ans,[ans-1,ans+2,ans+5],"math")
             if i>10000:raise RuntimeError("bank generation failed")
         rng.shuffle(arr)
     assert sum(map(len,levels))==1000 and len(used)==1000
     return levels
-LEVELS=build()
+TOPICS={}
+LEVELS=build(TOPICS)
 LOOKUP=[{hashlib.sha256((item.prompt+"\0"+item.answer).encode()).hexdigest()[:20]:item for item in level} for level in LEVELS]

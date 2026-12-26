@@ -1,0 +1,69 @@
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict')
+const events=[],nodes=new Map()
+const el=id=>{
+ if(!nodes.has(id))nodes.set(id,{classList:{toggle(){}},setAttribute(){},addEventListener(){},querySelector(){return null}})
+ return nodes.get(id)
+}
+const overlays=[]
+const make=()=>({children:[],setAttribute(){},append(x){this.children.push(x)},remove(){}})
+const document={hidden:false,getElementById:el,addEventListener(){},createElement:make,body:{append(x){overlays.push(x)}}}
+let t=1
+class Audio{
+ constructor(){this.state='running';this.destination={};this.currentTime=1}
+ resume(){this.state='running';return Promise.resolve()}
+ suspend(){this.state='suspended';return Promise.resolve()}
+ decodeAudioData(){events.push('decode');return Promise.resolve({duration:20})}
+ createGain(){return {gain:{setValueAtTime(){},setTargetAtTime(){},cancelScheduledValues(){}},connect(){},disconnect(){}}}
+ createBufferSource(){
+  const node={loop:false,connect(){},disconnect(){},start(){events.push(node.loop?'loop':'start')},stop(){events.push('stop')}}
+  return node
+ }
+}
+const context={window:{AudioContext:Audio,addEventListener(){},Telegram:{WebApp:{initData:'test'}}},document,location:{search:''},URLSearchParams,AbortSignal,Uint8Array,atob,
+ performance:{now:()=>t},Voice:{device:"test"},localStorage:{},setInterval(){},clearTimeout,setTimeout:(fn,ms)=>setTimeout(fn,Math.min(ms,10)),celebrateEffects:[],
+ fetch:async (url,opts)=>{
+ if(url==='/api/arena'){assert.equal(JSON.parse(opts.body).action,'quiz_prompt_audio');events.push('voice_fetch');return {ok:true,json:async()=>({wav:'AA==',startsIn:.6})}}
+ assert.equal(url,'/arena/quiz-score-v1.mp3');events.push('fetch');return {ok:true,arrayBuffer:async()=>new ArrayBuffer(1)}
+}};
+vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(__dirname,'arena.js'),'utf8'),context)
+const run=(code)=>vm.runInContext(code,context)
+const idle=()=>new Promise(r=>setImmediate(r))
+;(async()=>{
+ run("unlock(); previous={kind:'xo',phase:'open'}; deadline=31000; syncQuizMusic()")
+ assert.deepEqual(events,[])
+ run("previous={kind:'million',phase:'open'}; syncQuizMusic(); syncQuizMusic()")
+ await idle()
+ assert.deepEqual(events,['fetch','decode','loop'])
+ run("previous.phase='between'; syncQuizMusic()")
+ assert.deepEqual(events,['fetch','decode','loop','stop'])
+ run("previous.phase='open'; syncQuizMusic()")
+ assert.equal(events.at(-1),'loop')
+ run("sound=false;syncQuizMusic()")
+ assert.equal(events.at(-1),'stop')
+ run("sound=true;syncQuizMusic()")
+ document.hidden=true
+ run("syncQuizMusic()")
+ assert.equal(events.at(-1),'stop')
+ document.hidden=false
+ t=31000
+ run("syncQuizMusic()")
+ assert.equal(events.at(-1),'stop')
+ assert.equal(events.filter(e=>e==='fetch').length,1)
+ run("effect=kind=>celebrateEffects.push(kind)")
+ run("previous={kind:'million',phase:'reading',stamp:'q1'}; deadline=35000; syncQuestionVoice();syncQuizMusic()")
+ await idle();await idle()
+ assert.equal(events.filter(e=>e==='voice_fetch').length,1)
+ assert.equal(events.at(-1),'start')
+ run("previous={kind:'million',phase:'open',stamp:'q1'}; deadline=61000;syncQuestionVoice();syncQuizMusic();tick()")
+ t=32000;run('tick();tick()')
+ t=56000;run('tick();tick()')
+ t=61000;run('tick();tick()')
+ assert.deepEqual(context.celebrateEffects.splice(0),['quiz_tick','tick','quiz_time'])
+
+ run("celebrateQuiz({kind:'million',phase:'open',hasWinner:true});celebrateQuiz({kind:'million',phase:'finished',hasWinner:false});celebrateQuiz({kind:'xo',phase:'finished',hasWinner:true})")
+ assert.equal(overlays.length,0)
+ run("celebrateQuiz({kind:'million',phase:'finished',hasWinner:true});celebrateQuiz({kind:'million',phase:'finished',hasWinner:true})")
+ assert.equal(overlays.length,1);assert.equal(overlays[0].children.length,14)
+ assert.deepEqual(context.celebrateEffects,['applause'])
+ console.log('PASS Million-only looping music and once-per-win banknotes and applause')
+})().catch(e=>{console.error(e);process.exitCode=1})

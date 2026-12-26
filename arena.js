@@ -6,8 +6,83 @@ const esc = value => String(value??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':
 const num = n => n.toLocaleString('ar-SA')
 let sound=true, audio, lastTick, previous, deadline=0, pollTimer, viewKey='', chatKey='', busy=false, running=true
 const queued=[]
+let quizSource, quizGain, quizMusic, quizLoading=false, quizRetryAfter=0
+const QUIZ_VOLUME=.38
+function quizPlaying(){
+ return !!(sound&&audio?.state==='running'&&!document.hidden&&previous?.kind==='million'&&
+           previous.phase==='open'&&!previous.reveal&&performance.now()<deadline)
+}
+function stopQuizMusic(immediate=false){
+ if(!quizSource)return
+ const source=quizSource, gain=quizGain, t=audio.currentTime
+ quizSource=null;quizGain=null
+ try{
+  if(immediate){source.stop();source.disconnect();gain.disconnect();return}
+  gain.gain.cancelScheduledValues(t)
+  gain.gain.setTargetAtTime(0,t,.035)
+  source.stop(t+.16)
+ }catch{}
+}
+function syncQuizMusic(){
+ if(!quizPlaying()){stopQuizMusic();return}
+ if(quizSource)return
+ if(!quizMusic){
+  if(quizLoading||performance.now()<quizRetryAfter)return
+  quizLoading=true
+  fetch('/arena/quiz-score-v1.mp3',{credentials:'omit',signal:AbortSignal.timeout?.(6500)})
+   .then(res=>{if(!res.ok)throw Error('quiz music unavailable');return res.arrayBuffer()})
+   .then(bytes=>audio.decodeAudioData(bytes))
+   .then(buffer=>{quizMusic=buffer})
+   .catch(()=>{quizRetryAfter=performance.now()+12000})
+   .finally(()=>{quizLoading=false;if(quizMusic)syncQuizMusic()})
+  return
+ }
+ const player=audio.createBufferSource(), gain=audio.createGain(), t=audio.currentTime
+ player.buffer=quizMusic;player.loop=true
+ gain.gain.setValueAtTime(0,t);gain.gain.setTargetAtTime(QUIZ_VOLUME,t,.13)
+ player.connect(gain);gain.connect(audio.destination)
+ player.onended=()=>{player.disconnect();gain.disconnect()}
+ quizSource=player;quizGain=gain;player.start(t)
+}
 try{tg?.ready();tg?.expand();tg?.setHeaderColor?.('#092b32');tg?.setBackgroundColor?.('#092b32')}catch{}
 try{sound=localStorage.arenaAudio!=='off'}catch{}
+let questionSource, questionRequest, questionHeard=''
+function stopQuestionVoice(retry=false){
+ questionRequest=null
+ if(retry)questionHeard=''
+ if(!questionSource)return
+ const source=questionSource;questionSource=null
+ try{source.stop();source.disconnect()}catch{}
+}
+function syncQuestionVoice(){
+ const s=previous
+ if(!sound||audio?.state!=='running'||document.hidden||s?.kind!=='million'||s.phase!=='reading'){
+  stopQuestionVoice();return
+ }
+ if(questionRequest||questionSource||questionHeard===s.stamp)return
+ const job={stamp:s.stamp}, requested=performance.now()
+ questionRequest=job
+ postArena('quiz_prompt_audio',{stamp:job.stamp})
+  .then(r=>r.ok?r.json():null)
+  .then(async data=>{
+   if(!data?.wav||questionRequest!==job)return
+   const arrived=performance.now()
+   const clip=await audio.decodeAudioData(Uint8Array.from(atob(data.wav),c=>c.charCodeAt(0)).buffer)
+   if(questionRequest!==job||previous?.stamp!==job.stamp||previous.phase!=='reading'||!sound||document.hidden)return
+   const transport=Math.min(.28,(arrived-requested)/2000)
+   const starts=data.startsIn-transport-(performance.now()-arrived)/1000
+   const offset=Math.max(0,-starts)
+   if(offset>=clip.duration)return
+   const source=audio.createBufferSource(), gain=audio.createGain()
+   gain.gain.value=.78;source.buffer=clip
+   source.connect(gain);gain.connect(audio.destination)
+   questionSource=source;questionHeard=job.stamp
+   source.onended=()=>{source.disconnect();gain.disconnect();if(questionSource===source)questionSource=null}
+   source.start(audio.currentTime+Math.max(0,starts),offset)
+  })
+  .catch(()=>{})
+  .finally(()=>{if(questionRequest===job)questionRequest=null})
+}
 function labelSound(){
  $('audio').textContent=sound?'🔊 المؤثرات':'🔇 المؤثرات'
  $('audio').setAttribute('aria-pressed',String(sound))
@@ -19,7 +94,8 @@ function unlock(){
  if(!sound)return
  try{
   audio??=new (window.AudioContext||window.webkitAudioContext)()
-  if(audio.state!=='running')audio.resume().catch(()=>{})
+  if(audio.state!=='running')audio.resume().then(()=>{syncQuestionVoice();syncQuizMusic()}).catch(()=>{})
+  else{syncQuestionVoice();syncQuizMusic()}
  }catch{}
 }
 function effect(type){
@@ -55,6 +131,10 @@ function effect(type){
   for(let i=0;i<54;i++)strike(740+Math.random()*2400,.075,.085*(1-i/62),Math.random()*.04+i*.019,true)
  }else if(type==='wrong'){
   strike(116,.32,.14);strike(127,.28,.07);strike(480,.19,.18,0,true)
+ }else if(type==='quiz_tick'){
+  strike(1160,.042,.066);strike(2150,.029,.043,0,true)
+ }else if(type==='quiz_time'){
+  strike(650,.26,.095);strike(1053,.21,.041,.015)
  }else if(type==='tick'){
   strike(2550,.033,.11,0,true);strike(930,.035,.045,.009)
  }else if(type==='chat'){
@@ -131,7 +211,7 @@ async function playFinish(s, manual=false){
 $('audio').onclick=()=>{
  sound=!sound
  try{localStorage.arenaAudio=sound?'on':'off'}catch{}
- if(!sound){stopFinish();audio?.suspend().catch(()=>{})}
+ if(!sound){stopFinish();stopQuestionVoice(true);stopQuizMusic(true);audio?.suspend().catch(()=>{})}
  unlock();labelSound();effect('tap')
 }
 const mark=k=>'<svg class="mark '+k+'" viewBox="0 0 100 100" aria-hidden="true">'+(k==='X'?'<path d="M19 19L81 81M81 19L19 81"/>':'<circle cx="50" cy="50" r="34"/>')+'</svg>'
@@ -139,12 +219,17 @@ const clock='<span class="clock" id="clock"></span>'
 function button(action,label,cls='primary',disabled=false){
  return '<button class="'+cls+'" data-act="'+action+'" '+(disabled?'disabled':'')+'>'+label+'</button>'
 }
+let quizClockStamp,quizLastTick
 function tick(){
  if(!$('clock'))return
  const left=Math.max(0,Math.ceil((deadline-performance.now())/1000))
  $('clock').textContent=left>59?Math.floor(left/60)+':'+String(left%60).padStart(2,'0'):num(left)+' ث'
  $('clock').classList.toggle('urgent',left<=5)
- if(left>0&&left<=5&&left!==lastTick&&previous?.phase!=='finished')effect('tick')
+ if(previous?.kind==='million'&&previous.phase==='open'){
+  if(quizClockStamp===previous.stamp&&quizLastTick>left)effect(left===0?'quiz_time':left<=5?'tick':'quiz_tick')
+  quizClockStamp=previous.stamp;quizLastTick=left
+ }else if(left>0&&left<=5&&left!==lastTick&&['open','board','invite','lobby'].includes(previous?.phase))effect('tick')
+ if(left===0&&quizSource)stopQuizMusic()
  lastTick=left
 }
 setInterval(tick,200)
@@ -193,6 +278,12 @@ function million(s){
    (joined?'<strong>تم تسجيل موافقتك</strong>'+button('decline','انسحاب من التسجيل','secondary'):button('join','أوافق على القسم والشروط'))+
    (s.host?button('begin','بدء المسابقة','primary',!s.count):'')+stop+'</div></div>'
  }
+ if(s.phase==='reading'||s.phase==='publishing'){
+  const reading=s.phase==='reading'
+  return '<div class="panel presenter"><small>السؤال '+num(s.stage)+' من ١٥</small><h2>'+
+   (reading?'🎙️ المقدّم يقرأ السؤال':'جارٍ تجهيز السؤال…')+'</h2>'+
+   '<p>يظهر السؤال والخيارات بعد القراءة، ثم يبدأ وقت الإجابة للجميع.</p></div>'+stop
+ }
  const end=s.phase==='finished',aud=s.status==='audience',done=s.choice!=null
  let html=end?'<div class="result"><h2>'+(s.status==='winner'?'🏆 فزت بالمليون!':'انتهت المسابقة')+'</h2>'+esc(s.result)+
   (aud?'':'<p>'+num(s.solved)+' إجابة صحيحة · '+num(s.points)+' نقطة</p>')+'<small>الجوائز افتراضية فقط</small></div>':''
@@ -232,6 +323,19 @@ function showChat(items){
  }))
  log.scrollTop=log.scrollHeight
 }
+let quizCelebrated=false
+function celebrateQuiz(s){
+ if(quizCelebrated||s.kind!=='million'||s.phase!=='finished'||!s.hasWinner||document.hidden)return
+ quizCelebrated=true
+ effect('applause')
+ const shower=document.createElement('div')
+ shower.className='quiz-banknote-shower';shower.setAttribute('aria-hidden','true')
+ for(let i=0;i<14;i++){
+  const note=document.createElement('span');note.className='quiz-banknote';shower.append(note)
+ }
+ document.body.append(shower)
+ setTimeout(()=>shower.remove(),4700)
+}
 function render(s){
  const {left,chat,note,voice,...state}=s
  const key=JSON.stringify(state)
@@ -240,7 +344,7 @@ function render(s){
  const announce=isXO&&end&&previous?.stamp===s.stamp&&previous.phase!=='finished'&&s.announcement
  if(previous){
   if(end&&previous.phase!=='finished'){
-   if(!isXO&&s.status!=='audience')effect(s.status==='winner'?'win':'wrong')
+   if(!isXO&&!s.hasWinner&&s.status!=='audience')effect('wrong')
   }else if(s.rematch==='incoming'&&s.offer!==previous.offer)effect('chat')
   else if(isXO&&s.seq>previous.seq)effect(previous.turn)
   else if(!isXO&&s.reveal&&!previous.reveal&&s.status!=='audience')effect(s.choice===s.reveal.answer?'correct':'wrong')
@@ -248,6 +352,9 @@ function render(s){
  const changedRound=previous?.phase!==s.phase||previous?.stage!==s.stage
  if(previous&&previous.stamp!==s.stamp)stopFinish()
  previous=state
+ syncQuestionVoice()
+ syncQuizMusic()
+ celebrateQuiz(s)
  if(announce)void playFinish(s)
  if(key!==viewKey){
   viewKey=key
@@ -269,7 +376,7 @@ function notice(text){
  noteTimer=setTimeout(()=>{$('notice').textContent=''},3500)
 }
 function fail(message,terminal=false){
- running=false;stopFinish();clearChat();Voice.leave();previous=null;viewKey='';queued.length=0
+ running=false;stopFinish();stopQuestionVoice(true);stopQuizMusic(true);clearChat();Voice.leave();previous=null;viewKey='';queued.length=0
  const action=terminal?button('exit','العودة إلى تيليجرام'):button('retry','إعادة المحاولة')
  $('stage').innerHTML='<div class="panel">'+esc(message)+'<div class="stack">'+action+'</div></div>'
 }
@@ -318,9 +425,10 @@ async function request(action='state',extra={}){
   busy=false
   const next=queued.shift()
   if(next&&running)request(...next)
-  else if(running&&!document.hidden)pollTimer=setTimeout(()=>request(),previous?.phase==='open'?850:1200)
+  else if(running&&!document.hidden)pollTimer=setTimeout(()=>request(),previous?.phase==='reading'?510:previous?.phase==='open'?850:1200)
  }
 }
+$('stage').addEventListener('click',unlock,{capture:true,once:true})
 $('stage').onclick=e=>{
  const b=e.target.closest('button')
  if(!b||b.disabled)return
@@ -363,7 +471,10 @@ $('send').onclick=()=>{
 }
 $('message').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$('send').click()}
 function leavePage(){
+ quizClockStamp=undefined;quizLastTick=undefined
  stopFinish()
+ stopQuestionVoice(true)
+ stopQuizMusic(true)
  if(previous?.rematch==='waiting')postArena('rematch_cancel',{offer:previous.offer},true).catch(()=>{})
  clearTimeout(pollTimer);clearChat();Voice.leave();audio?.suspend().catch(()=>{})
  for(let i=queued.length-1;i>=0;i--)if(/^(voice_|rematch)/.test(queued[i][0]))queued.splice(i,1)

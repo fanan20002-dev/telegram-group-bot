@@ -1,19 +1,22 @@
 """Original group Million Challenge; virtual prizes, verified consent, durable records."""
 import arcade_live as live
+import arena_finish
 import asyncio, io, json, logging, math, random, time, uuid
 from PIL import Image, ImageDraw, ImageFont, features
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import BadRequest
-from arcade_million_bank import LOOKUP
+from arcade_million_bank import LOOKUP, TOPICS
 log=logging.getLogger("groupbot.million")
 CORE=None; A=None
 SESSIONS={};TIMERS={};ART={};BOARDS={};REFRESH={}
 PRIZES=(50000,150000,350000,650000,1000000)
+QUESTION_SECONDS=30
+READ_LEAD=1.5
 STAGES=("البداية","التحدي","الاحتراف","النخبة","المليون")
 COLORS=("#40bba5","#62a6ff","#bd94ff","#eca95a","#efc76a")
-RULES="""💰 مسابقة المليون
+RULES=f"""💰 مسابقة المليون
 ━━━━━━━━━━━━━━━━━━
-15 سؤالًا في 5 مراحل؛ 15 ثانية فقط لكل سؤال.
+15 سؤالًا في 5 مراحل؛ يقرأ المقدّم السؤال ثم يبدأ عدّاد {QUESTION_SECONDS} ثانية للإجابة.
 3 إجابات صحيحة: 50,000 ر.س افتراضي
 6: 150,000 | 9: 350,000 | 12: 650,000 | 15: 1,000,000.
 لكل سؤال اختيار واحد نهائي. أول إجابة صحيحة تفوز بنقاط السرعة، وكل من أجاب صحيحًا يتأهل للمرحلة التالية. الخطأ أو انتهاء مهلة الإجابة = إقصاء وفقدان الرصيد المؤقت لهذه المسابقة فقط.
@@ -38,6 +41,9 @@ def install(a,g):
       chat_id INTEGER NOT NULL,level INTEGER NOT NULL,remaining TEXT NOT NULL,cycle INTEGER NOT NULL DEFAULT 1,
       PRIMARY KEY(chat_id,level)
     );
+    CREATE TABLE IF NOT EXISTS tg_million_deck_recent(
+      chat_id INTEGER NOT NULL,level INTEGER NOT NULL,seen TEXT NOT NULL,PRIMARY KEY(chat_id,level)
+    );
     CREATE TABLE IF NOT EXISTS tg_million_games(
       chat_id INTEGER NOT NULL,session TEXT NOT NULL,started_at TEXT NOT NULL,ended_at TEXT,
       status TEXT NOT NULL,round INTEGER NOT NULL DEFAULT 0,starter INTEGER NOT NULL,
@@ -57,14 +63,28 @@ def install(a,g):
     db().execute("UPDATE tg_million_players SET status='cancelled',provisional=0 WHERE status='active'")
     db().execute("UPDATE tg_million_games SET status='interrupted',ended_at=? WHERE status IN ('lobby','playing')",(now(),))
     db().commit()
-def draw(cid,l):
-    pool=LOOKUP[l];row=db().execute("SELECT remaining,cycle FROM tg_million_decks WHERE chat_id=? AND level=?",(cid,l)).fetchone()
-    try:remaining=[k for k in dict.fromkeys(json.loads(row[0])) if k in pool] if row else []
-    except Exception:remaining=[]
+def draw(cid,l,avoid_topics=()):
+    pool=LOOKUP[l];dbi=db()
+    row=dbi.execute("SELECT remaining,cycle FROM tg_million_decks WHERE chat_id=? AND level=?",(cid,l)).fetchone()
+    previous=dbi.execute("SELECT seen FROM tg_million_deck_recent WHERE chat_id=? AND level=?",(cid,l)).fetchone()
+    def valid_keys(raw):
+        try:return [k for k in dict.fromkeys(json.loads(raw)) if k in pool]
+        except (ValueError,TypeError):return []
+    remaining=valid_keys(row[0]) if row else []
+    recent=valid_keys(previous[0]) if previous else []
     cycle=row[1] if row else 0
     if not remaining:remaining=list(pool);cycle+=1
-    pos=random.randrange(len(remaining));key=remaining.pop(pos)
-    db().execute("INSERT INTO tg_million_decks VALUES(?,?,?,?) ON CONFLICT(chat_id,level) DO UPDATE SET remaining=excluded.remaining,cycle=excluded.cycle",(cid,l,json.dumps(remaining),cycle));db().commit()
+    eligible=[k for k in remaining if k not in recent] or remaining
+    varied=[k for k in eligible if TOPICS.get(pool[k].prompt,"culture") not in avoid_topics]
+    by_topic={}
+    for candidate in varied or eligible:
+        topic=TOPICS.get(pool[candidate].prompt,"culture")
+        by_topic.setdefault(topic,[]).append(candidate)
+    key=random.choice(random.choice(list(by_topic.values())))
+    remaining.remove(key)
+    dbi.execute("INSERT INTO tg_million_decks VALUES(?,?,?,?) ON CONFLICT(chat_id,level) DO UPDATE SET remaining=excluded.remaining,cycle=excluded.cycle",(cid,l,json.dumps(remaining),cycle))
+    dbi.execute("INSERT INTO tg_million_deck_recent VALUES(?,?,?) ON CONFLICT(chat_id,level) DO UPDATE SET seen=excluded.seen",(cid,l,json.dumps([k for k in recent if k!=key][-2:]+[key])))
+    dbi.commit()
     return key,pool[key]
 def font(size,bold=False):
     try:return ImageFont.truetype("DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf",size)
@@ -119,7 +139,7 @@ def art(mode,round_=0):
         d.rounded_rectangle((x,500,x+156,532),radius=8,fill=fill)
         d.text((x+78,516),f"{i+1}",font=font(20,True),anchor="mm",fill="#10223a" if fill!="#354e70" else "#d2e1f0")
         d.text((x+78,551),money(v),font=font(19,True),anchor="mm",fill="#edf2f9")
-    if mode=="question":d.text((540,576),f"QUESTION {round_:02d} / 15     •     15 SECONDS",font=font(20,True),anchor="mm",fill=accent)
+    if mode=="question":d.text((540,576),f"QUESTION {round_:02d} / 15     •     {QUESTION_SECONDS} SECONDS",font=font(20,True),anchor="mm",fill=accent)
     else:d.text((540,576),"PLAY FAIR  •  ONE ANSWER",font=font(20),anchor="mm",fill="#b7cadb")
     buf=io.BytesIO();im.save(buf,"JPEG",quality=88);data=buf.getvalue();ART[key]=data;buf.seek(0);buf.name="million.jpg";return buf
 def running(s):return SESSIONS.get(s["cid"]) is s and A.enabled(s["cid"])
@@ -142,6 +162,7 @@ def drop(cid,status="cancelled"):
     s=SESSIONS.pop(cid,None)
     if not s:return
     cancel_timer(s)
+    s.pop("reading_audio",None);s.pop("read_start",None)
     live.close(s,s.get("reason","أُلغيت المسابقة."))
     db().execute("UPDATE tg_million_players SET status='cancelled',provisional=0 WHERE chat_id=? AND session=? AND status='active'",(cid,s["id"]))
     db().execute("UPDATE tg_million_games SET status=?,ended_at=? WHERE chat_id=? AND session=? AND status IN ('lobby','playing')",(status,now(),cid,s["id"]));db().commit()
@@ -188,11 +209,35 @@ def active_players(s):return {uid:p for uid,p in s["players"].items() if p["stat
 async def show(s):
     if not running(s):return
     if not active_players(s):return await finish(s,"لم يتبق أي متسابق مؤهل.")
-    r=s["round"];level=(r-1)//3;key,item=draw(s["cid"],level)
+    r=s["round"];level=(r-1)//3
+    recent=s.get("recent_topics",[])
+    key,item=draw(s["cid"],level,recent)
+    s["recent_topics"]=(recent+[TOPICS.get(item.prompt,"culture")])[-2:]
     opts=[item.answer,*item.wrong];random.shuffle(opts)
     s.update(phase="publishing",stamp=token(),item=item,options=opts,correct=opts.index(item.answer),answers={},audience={},first=None)
     db().execute("UPDATE tg_million_games SET round=? WHERE chat_id=? AND session=?",(r,s["cid"],s["id"]));db().commit()
-    s["phase"]="open";s["deadline"]=time.monotonic()+15;arm(s,15,resolve)
+    stamp=s["stamp"]
+    s["deadline"]=time.monotonic()+2.5
+    try:
+        clip=await asyncio.wait_for(asyncio.to_thread(arena_finish.quiz_prompt,item.prompt),timeout=2.4)
+    except (TimeoutError,ValueError):
+        clip=None
+    if not running(s) or stamp!=s["stamp"] or s["phase"]!="publishing":
+        return
+    if clip:
+        s["reading_audio"], duration=clip
+        s["read_start"]=time.monotonic()+READ_LEAD
+        s["phase"]="reading";s["deadline"]=s["read_start"]+duration+.25
+        arm(s,READ_LEAD+duration+.25,open_question)
+    else:
+        await open_question(s)
+
+
+async def open_question(s):
+    if not running(s) or s["phase"] not in ("publishing","reading"):
+        return
+    s.pop("reading_audio",None);s.pop("read_start",None)
+    s["phase"]="open";s["deadline"]=time.monotonic()+QUESTION_SECONDS;arm(s,QUESTION_SECONDS,resolve)
 
 async def resolve(s):
     if not running(s) or s["phase"]!="open":return
@@ -295,6 +340,7 @@ def view(s,uid,note=""):
     if phase=="finished":
         data["result"]=s["ended"]
         data["left"]=0
+        data["hasWinner"]=any(player["status"]=="winner" for player in s["players"].values())
         if status!="winner":data["prize"]=0
     if phase in ("open","between") or s.get("reveal"):
         level=(s["round"]-1)//3
@@ -310,6 +356,11 @@ def view(s,uid,note=""):
 
 async def play(s,user,act,stamp):
     uid=user.id
+    if act=="quiz_prompt_audio":
+        if (running(s) and stamp==s["stamp"] and s["phase"]=="reading"
+                and s.get("reading_audio") and s["deadline"]>time.monotonic()):
+            return {"wav":s["reading_audio"],"startsIn":s["read_start"]-time.monotonic()}
+        return {"wav":None}
     if act=="state" or "ended" in s:return view(s,uid)
     if not running(s) or s["stamp"]!=stamp:return view(s,uid,"تغيّرت المرحلة.")
     if act=="stop" and uid==s["starter"]:
