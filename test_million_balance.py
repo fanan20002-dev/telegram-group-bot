@@ -83,17 +83,18 @@ class WalletSession(unittest.IsolatedAsyncioTestCase):
         await million.begin(self.s)
 
     async def asyncTearDown(self):
-        for s in tuple(million.SESSIONS.values()):million.cancel_timer(s)
+        for s in tuple(million.SESSIONS.values()):
+            million.cancel_timer(s);million.cancel_computer(s)
 
     async def answer(self,s,choices):
         await million.open_question(s)
-        first=True
-        for i,correct in enumerate(choices,1):
+        # Exercise the real arrival-order scoring path, not parallel correct submissions.
+        for i,correct in sorted(enumerate(choices,1),key=lambda row:row[1]):
+            if s["phase"]!="open":break
             p=s["players"][i]
             if p["status"]!="active":continue
-            s["answers"][i]=s["correct"] if correct else (s["correct"]+1)%4
-            if correct and first:s["first"]=i;first=False
-        await million.resolve(s)
+            option=s["correct"] if correct else (s["correct"]+1)%4
+            await million.play(s,self.u[i-1],str(option),s["stamp"])
 
     async def test_wallet_deduction_and_final_earnings_are_independent(self):
         for n in range(25):
@@ -107,10 +108,10 @@ class WalletSession(unittest.IsolatedAsyncioTestCase):
                         await million.play(self.s,self.u[i-1],"keep_playing",self.s["stamp"])
             if self.s["phase"]=="between":await million.advance(self.s)
         self.assertEqual(million.view(self.s,1)["prize"],1000000)
-        self.assertEqual(million.view(self.s,2)["prize"],925000)
+        self.assertEqual(million.view(self.s,2)["prize"],25000)
         self.assertTrue(million.view(self.s,2)["canReplay"])
         self.assertEqual(self.s["phase"],"finished")
-        self.assertEqual(self.db.execute("SELECT earned FROM tg_million_players WHERE session='original' ORDER BY user_id").fetchall(),[(1000000,),(925000,)])
+        self.assertEqual(self.db.execute("SELECT earned FROM tg_million_players WHERE session='original' ORDER BY user_id").fetchall(),[(1000000,),(25000,)])
 
     async def test_take_checkpoint_then_replay_immediately_without_group_post(self):
         for n in range(15):
@@ -124,10 +125,94 @@ class WalletSession(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.s["phase"],"finished")
         self.assertNotIn("go",await million.replay(self.s,self.u[2]))
         result=await million.replay(self.s,self.u[0])
-        self.assertEqual(result["state"]["phase"],"reading")
+        self.assertEqual(result["state"]["phase"],"lobby")
         self.assertEqual(result["state"]["prize"],50000)
         self.assertNotEqual(result["go"],"original")
         other=await million.replay(self.s,self.u[1])
         self.assertEqual(other["go"],result["go"])
         self.assertEqual(other["state"]["count"],2)
+        self.assertEqual(other["state"]["phase"],"reading")
         self.bot.send_message.assert_not_awaited()
+
+
+    async def test_wrong_first_leaves_second_a_chance(self):
+        await million.open_question(self.s)
+        stamp=self.s["stamp"]
+        wrong=str((self.s["correct"]+1)%4)
+        await million.play(self.s,self.u[0],wrong,stamp)
+        self.assertEqual(self.s["phase"],"open")
+        await million.play(self.s,self.u[1],str(self.s["correct"]),stamp)
+        self.assertEqual(self.s["phase"],"between")
+        self.assertEqual(million.view(self.s,1)["prize"],25000)
+        self.assertEqual(million.view(self.s,2)["answerOutcome"],"correct")
+        self.assertEqual(self.s["first"],2)
+
+    async def test_first_correct_preserves_slower_opponents_balance(self):
+        await million.open_question(self.s)
+        stamp=self.s["stamp"]; correct=str(self.s["correct"])
+        await million.play(self.s,self.u[0],correct,stamp)
+        await million.play(self.s,self.u[1],correct,stamp)
+        self.assertEqual(self.s["phase"],"between")
+        self.assertEqual(self.s["answers"],{1:int(correct)})
+        self.assertEqual(million.view(self.s,2)["prize"],50000)
+        self.assertTrue(million.view(self.s,2)["duelSkipped"])
+
+    async def test_best_balance_wins_below_million_and_ties_are_not_wins(self):
+        self.s["players"][1]["provisional"]=305000
+        self.s["players"][2]["provisional"]=200000
+        await million.finish(self.s,"انتهت الأسئلة.")
+        self.assertTrue(million.view(self.s,1)["duelWon"])
+        self.assertFalse(million.view(self.s,2)["duelWon"])
+        self.assertEqual(million.view(self.s,1)["status"],"duel_winner")
+        self.assertEqual([p["balance"] for p in million.view(self.s,1)["results"]],[305000,200000])
+        self.assertIn("الفائز:",self.s["ended"])
+
+    async def test_equal_balance_announces_tie(self):
+        await million.finish(self.s,"انتهت الأسئلة.")
+        self.assertTrue(million.view(self.s,1)["duelTie"])
+        self.assertFalse(million.view(self.s,1)["hasWinner"])
+        self.assertIn("تعادل",self.s["ended"])
+
+    async def test_messages_private_to_two_humans_and_deleted_at_finish(self):
+        with self.assertRaises(live.Denied):million.chat(self.s,3,self.s["id"],"ممنوع")
+        with self.assertRaises(live.Denied):million.chat(self.s,1,"other-room","ممنوع")
+        sent=million.chat(self.s,1,self.s["id"],"  بالتوفيق  ")
+        self.assertEqual(sent["chat"],[{"mine":True,"text":"بالتوفيق"}])
+        self.assertEqual(million.view(self.s,2)["chat"],[{"mine":False,"text":"بالتوفيق"}])
+        self.assertNotIn("chat",million.view(self.s,3))
+        with self.assertRaises(live.Denied):million.chat(self.s,1,self.s["id"],"بسرعة")
+        await million.finish(self.s,"انتهت الأسئلة.")
+        self.assertNotIn("chat",million.view(self.s,1))
+        self.assertEqual(len(self.s["messages"]),0)
+
+    async def test_creator_can_choose_computer_and_no_fake_user_is_saved(self):
+        million.cancel_timer(self.s)
+        self.s.update(phase="lobby",round=0,mode=None,deadline=time.monotonic()+60)
+        self.s["players"].pop(2)
+        self.db.execute("DELETE FROM tg_million_players WHERE user_id=2")
+        self.db.commit()
+        self.assertTrue(million.view(self.s,1)["canChooseComputer"])
+        other=await million.play(self.s,self.u[1],"join",self.s["stamp"])
+        self.assertEqual(other["count"],1)
+        response=await million.play(self.s,self.u[0],"computer",self.s["stamp"])
+        self.assertEqual(response["phase"],"reading")
+        self.assertEqual(response["rival"]["name"],"الكمبيوتر")
+        self.assertNotIn("chat",response)
+        await million.open_question(self.s)
+        self.assertIn("computer_task",self.s)
+        self.assertTrue(await million.submit_answer(self.s,million.COMPUTER_ID,self.s["correct"]))
+        self.assertEqual(self.s["phase"],"between")
+        self.assertEqual(self.s["players"][million.COMPUTER_ID]["solved"],1)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM tg_million_players WHERE user_id<0").fetchone()[0],0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM tg_arcade_v2_score_events WHERE user_id<0").fetchone()[0],0)
+
+    async def test_human_mode_starts_on_second_seat_and_refuses_third(self):
+        million.cancel_timer(self.s)
+        self.s.update(phase="lobby",round=0,mode=None,deadline=time.monotonic()+60)
+        self.s["players"].pop(2)
+        self.db.execute("DELETE FROM tg_million_players WHERE user_id=2");self.db.commit()
+        await million.play(self.s,self.u[0],"human",self.s["stamp"])
+        response=await million.play(self.s,self.u[1],"join",self.s["stamp"])
+        self.assertEqual(response["phase"],"reading")
+        await million.play(self.s,self.u[2],"join",self.s["stamp"])
+        self.assertEqual(len(self.s["players"]),2)

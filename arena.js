@@ -290,34 +290,43 @@ function questionHUD(s,reading=false){
  return '<div class="question-hud">'+(hasValue?'<div class="question-value"><small>مبلغ السؤال · افتراضي</small><strong>'+num(s.questionValue)+' <small>ريال</small></strong></div>':'')+
   '<div class="question-time"><small>'+ (reading?'وقت الإجابة':'الوقت المتبقي')+'</small>'+secs+'</div></div>'
 }
+function duelBalances(s){
+ if(!s.rival)return ''
+ return '<div class="duel-rival"><span>المنافس: <bdi>'+esc(s.rival.name)+'</bdi></span><strong>'+num(s.rival.balance)+' ريال</strong></div>'
+}
+function duelFinal(s){
+ if(!s.results?.length)return ''
+ return '<ul class="duel-final">'+s.results.map(p=>'<li><bdi>'+(p.won?'🏆 ':'')+esc(p.name)+'</bdi><strong>'+num(p.balance)+' ريال افتراضي</strong></li>').join('')+'</ul>'
+}
 function million(s){
  const stop=s.host?button('stop','إيقاف المسابقة','secondary action'):''
  if(s.phase==='lobby'){
   const joined=s.status==='active'
   return walletHUD(s)+'<div class="panel"><div class="beams"><small>الجائزة الكبرى · ريال افتراضي</small><b class="prize">١٬٠٠٠٬٠٠٠</b></div>'+
-   '<div class="row status"><span>المتسابقون · '+num(s.count)+'</span>'+clock+'</div>'+
+   '<div class="row status"><span>المتسابقون · '+num(s.count)+' / '+num(s.seats||2)+'</span>'+clock+'</div>'+
    '<div class="rules">'+esc(s.rules.split('\n').slice(2).join('\n'))+'</div><div class="stack">'+
-   (joined?'<strong>تم تسجيل موافقتك</strong>'+button('decline','انسحاب من التسجيل','secondary'):button('join','أوافق على القسم والشروط'))+
-   (s.host?button('begin','بدء المسابقة','primary',!s.count):'')+stop+'</div></div>'
+   (s.replayLobby?'<strong>بانتظار قبول منافسك للإعادة من شاشة النتيجة</strong>':joined?'<strong>'+(s.canChooseComputer&&!s.mode?'اختر الخصم':'بانتظار المتسابق الثاني')+'</strong>'+button('decline','انسحاب من التسجيل','secondary'):!s.host&&!s.mode?'<strong>بانتظار اختيار منشئ المباراة</strong>':s.count<(s.seats||2)?button('join','أوافق على القسم والشروط'):'<strong>المقعدان ممتلئان</strong>')+
+   (s.canChooseComputer?'<div class="help">'+button('human','👥 ضد لاعب من القروب','secondary')+button('computer','💻 ضد الكمبيوتر')+'</div>':'')+
+   (s.host?button('begin','بدء المسابقة','primary',s.count<(s.seats||2)):'')+stop+'</div></div>'
  }
  if(s.phase==='reading'||s.phase==='publishing'){
   const reading=s.phase==='reading'
-  return walletHUD(s)+questionHUD(s,true)+'<div class="panel presenter"><small>استوديو المليون · السؤال '+num(s.stage)+' من '+num(s.rounds||25)+'</small><h2>'+
+  return walletHUD(s)+duelBalances(s)+questionHUD(s,true)+'<div class="panel presenter"><small>استوديو المليون · السؤال '+num(s.stage)+' من '+num(s.rounds||25)+'</small><h2>'+
    (reading?'🎙️ المقدّم يقرأ السؤال':'جارٍ تجهيز السؤال…')+'</h2>'+
    '<p>يظهر السؤال والخيارات بعد القراءة، ثم يبدأ وقت الإجابة للجميع.</p></div>'+stop
  }
  const end=s.phase==='finished',aud=s.status==='audience',done=s.choice!=null
  const leave=button('exit','خروج','secondary')
- if(end)return walletHUD(s)+'<div class="result"><h2>'+(s.status==='winner'?'🏆 فزت بالمليون!':s.status==='cashed'?'💰 حفظت رصيدك':'انتهت المسابقة')+'</h2>'+esc(s.result)+
+ if(end)return walletHUD(s)+'<div class="result"><h2>'+(s.status==='winner'?'🏆 فزت بالمليون!':s.duelWon?'🏆 فزت بالمواجهة!':s.duelTie?'🤝 تعادل في الرصيد':s.status==='cashed'?'💰 حفظت رصيدك':'انتهت المسابقة')+'</h2>'+esc(s.result)+duelFinal(s)+
   (aud?'':'<p>'+num(s.solved)+' إجابة صحيحة · '+num(s.points)+' نقطة</p>')+'<small>الجوائز افتراضية فقط</small><div class="stack">'+
   (s.canReplay?button('million_replay','🔄 إعادة اللعبة'):'')+leave+'</div></div>'
  if(s.status==='cashed')return walletHUD(s)+'<div class="result"><h2>💰 حفظت رصيدك الافتراضي</h2><div class="stack">'+leave+'</div></div>'
  if(s.phase==='decision'){
-  return walletHUD(s)+'<div class="panel presenter"><div class="row"><h2>'+ (s.cashout?'وصلت إلى خيار حفظ الرصيد':'بانتظار قرار اللاعبين')+'</h2>'+clock+'</div>'+
+  return walletHUD(s)+duelBalances(s)+'<div class="panel presenter"><div class="row"><h2>'+ (s.cashout?'وصلت إلى خيار حفظ الرصيد':'بانتظار قرار اللاعبين')+'</h2>'+clock+'</div>'+
    (s.cashout?'<p>تحفظ رصيدك الافتراضي الآن أو تكمل نحو المليون. إذا انتهت المهلة يُحفظ رصيدك.</p><div class="stack">'+
     button('cashout','💰 احفظ رصيدي وانسحب')+button('keep_playing','أكمل اللعب','secondary')+'</div>':'')+'</div>'+stop
  }
- let html=walletHUD(s)
+ let html=walletHUD(s)+duelBalances(s)
  if(!s.options)return html
  const locked=end||s.phase!=='open'||done||s.status==='eliminated'
  html+='<div class="row"><strong>'+esc(s.title)+' · '+num(s.stage)+' / '+num(s.rounds||25)+'</strong></div>'+(s.phase==='open'?questionHUD(s):'')+
@@ -330,7 +339,7 @@ function million(s){
   return button(i,'<b>'+'أبجد'[i]+'</b>'+(removed?'مستبعد':esc(v))+(s.votes?'<small>'+num(s.votes[i])+'٪</small>':''),'choice '+style,locked||removed)
  }).join('')+'</div>'
  if(s.reveal){
-  const status=aud?'الإجابة الصحيحة':s.choice===s.reveal.answer?'إجابة صحيحة':s.choice==null?'انتهى الوقت':'الإجابة الصحيحة'
+  const status=aud?'الإجابة الصحيحة':s.duelSkipped?'سبقك المنافس · رصيدك ما تغيّر':s.choice===s.reveal.answer?'إجابة صحيحة':s.choice==null?'انتهى الوقت':'إجابة خاطئة'
   html+='<div class="feedback">'+status+' · '+esc(s.options[s.reveal.answer])+
    (s.reveal.first?'<br>الأسرع · '+esc(s.reveal.first):'')+'</div>'
  }else if(done)html+='<div class="feedback">'+(aud?'تم تسجيل تصويتك':'تم تثبيت إجابتك · بانتظار النتيجة')+'</div>'
@@ -595,7 +604,7 @@ $('stage').onclick=e=>{
 $('send').onclick=()=>{
  unlock()
  const text=$('message').value
- if(text.trim())request('chat',{text})
+ if(text.trim())request('chat',{text,stamp:previous?.chatStamp||previous?.stamp})
 }
 $('message').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$('send').click()}
 function leavePage(){

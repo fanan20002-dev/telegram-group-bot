@@ -200,6 +200,19 @@ def xo_view(s, uid):
     return data
 
 
+def store_chat(s, uid, text):
+    if not isinstance(text,str):
+        raise Denied("اكتب من حرف إلى ٣٠٠ حرف.")
+    text=text.strip()
+    if not 1<=len(text)<=300:
+        raise Denied("اكتب من حرف إلى ٣٠٠ حرف.")
+    now=time.monotonic()
+    if now-s["sent"].get(uid,-10)<.65:
+        raise Denied("انتظر لحظة قبل إرسال رسالة أخرى.")
+    s["sent"][uid]=now
+    s["messages"].append((uid,text))
+
+
 async def xo(s, user, action, body):
     uid, cid = user.id, s["cid"]
     now = time.monotonic()
@@ -265,13 +278,7 @@ async def xo(s, user, action, body):
     elif action == "resign":
         await A.board_finish(s, "انسحب أحد اللاعبين من المباراة.", A.other(s, uid))
     elif action == "chat":
-        text = body.get("text")
-        if not isinstance(text,str) or not 1 <= len(text.strip()) <= 300:
-            raise Denied("اكتب من حرف إلى ٣٠٠ حرف.")
-        if now - s["sent"].get(uid, -10) < .65:
-            raise Denied("انتظر لحظة قبل إرسال رسالة أخرى.")
-        s["sent"][uid] = now
-        s["messages"].append((uid, text.strip()))
+        store_chat(s,uid,body.get("text"))
     elif action != "state" and not action.startswith("voice_"):
         raise Denied("تغيّرت حالة المباراة.")
     data = xo_view(s, uid)
@@ -326,6 +333,7 @@ async def dispatch(uid, body):
         return {"wav": s.get("finish_wav")}
     if s["kind"] == "xo":
         return await xo(s,user,action,body)
+    if action=="chat":return A.million.chat(s,uid,body.get("stamp"),body.get("text"))
     return await A.million.play(s,user,action,body.get("stamp"))
 
 
