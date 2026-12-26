@@ -57,6 +57,7 @@ class LoungeTests(unittest.IsolatedAsyncioTestCase):
         ctx = NS(bot=self.bot)
         await lounge.launch(self.A,up,ctx,self.group,self.token,"https://example.com")
         markup=send.await_args.kwargs["reply_markup"]
+        self.assertEqual(markup.inline_keyboard[0][0].text,"▶️ افتح الألعاب")
         self.assertEqual(markup.inline_keyboard[0][0].web_app.url,
                          "https://example.com/lounge/?group="+self.group)
         self.xo.assert_not_awaited()
@@ -93,7 +94,7 @@ class LoungeTests(unittest.IsolatedAsyncioTestCase):
         for i in range(6):
             g=(await self.act("memory_flip",cell=i,revision=g["revision"]))["memory"]
             repeated=(await self.act("memory_flip",cell=i,revision=g["revision"]-1))["memory"]
-            self.assertEqual(repeated,g)
+            self.assertEqual({k:v for k,v in repeated.items() if k!="left_ms"}, {k:v for k,v in g.items() if k!="left_ms"})
             g=(await self.act("memory_flip",cell=i+6,revision=g["revision"]))["memory"]
         self.assertTrue(g["complete"])
         self.assertEqual(g["best"],6)

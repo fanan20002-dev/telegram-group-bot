@@ -52,13 +52,13 @@ async def launch(A, up, ctx, key, token, base):
         try:
             chat = await ctx.bot.get_chat(cid)
             if await A.valid(ctx.bot, chat, user):
-                markup = InlineKeyboardMarkup([[InlineKeyboardButton("🕹️ الألعاب التفاعلية", web_app=WebAppInfo(url=f"{base}/lounge/?group={key}"))]])
+                markup = InlineKeyboardMarkup([[InlineKeyboardButton("▶️ افتح الألعاب", web_app=WebAppInfo(url=f"{base}/lounge/?group={key}"))]])
                 if hasattr(msg, "reply_photo"):
                     try:
-                        return await msg.reply_photo(photo=A.group.banner(), caption="🕹️ الألعاب التفاعلية", reply_markup=markup)
+                        return await msg.reply_photo(photo=A.group.banner(), reply_markup=markup)
                     except Exception:
                         pass
-                return await msg.reply_text("🕹️ الألعاب التفاعلية لقروبك.", reply_markup=markup)
+                return await msg.reply_text("اختر اللعبة بعد فتح الصالة.", reply_markup=markup)
         except Exception:
             pass
     await msg.reply_text("صالة الألعاب متاحة لأعضاء القروب المفعّل فقط. افتح /games من داخل قروبك.")

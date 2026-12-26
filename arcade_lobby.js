@@ -26,7 +26,7 @@ function unlock() {
   if (!enabled) return;
   try {
     audio ??= new (window.AudioContext||window.webkitAudioContext)();
-    if (audio.state!=='running') audio.resume().catch(()=>{});
+    if (audio.state!=='running') return audio.resume().catch(()=>{});
   } catch {}
 }
 $('sound').onclick=()=>{
@@ -41,7 +41,7 @@ function effect(kind) {
   if (!enabled||document.hidden||audio?.state!=='running') return;
   const notes = {
     correct:[[750,.12,0],[1020,.19,.11]], wrong:[[240,.14,0],[165,.22,.12]],
-    tick:[[1040,.065,0]], end:[[510,.19,0],[390,.29,.24]],
+    enter:[[580,.12,0],[820,.13,.08]], tick:[[1040,.065,0]], end:[[510,.19,0],[390,.29,.24]],
   }[kind]||[];
   for (const [hz,duration,offset] of notes) {
     const t=audio.currentTime+offset, source=audio.createOscillator(), gain=audio.createGain();
@@ -140,7 +140,11 @@ async function request(action='state', data={}) {
     render();
   }
 }
-document.querySelectorAll('[data-game]').forEach(b => b.onclick = () => { if(b.dataset.game==='memory_start') unlock(); request(b.dataset.game); });
+document.querySelectorAll('[data-game]').forEach(b => b.onclick = () => {
+  if (busy||denied) return;
+  Promise.resolve(unlock()).then(()=>effect('enter'));
+  request(b.dataset.game);
+});
 document.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => {
   document.querySelectorAll('[data-filter]').forEach(f => f.setAttribute('aria-pressed', String(f === b)));
   document.querySelectorAll('[data-kind]').forEach(c => { c.hidden = b.dataset.filter !== 'all' && c.dataset.kind !== b.dataset.filter; });

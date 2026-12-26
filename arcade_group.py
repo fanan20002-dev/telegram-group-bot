@@ -55,7 +55,7 @@ def banner():
     d.rounded_rectangle((435,147,454,208),radius=6,fill="#232323")
     for (x,y,c) in [(560,163,"#cc9950"),(584,187,"#5c96b8"),(560,211,"#cc9950"),(536,187,"#5c96b8")]:d.ellipse((x-10,y-10,x+10,y+10),fill=c)
     d.rounded_rectangle((486,220,514,228),radius=4,fill="#232323")
-    fit(d,"الألعاب التفاعلية",(70,360,930,450),80,"#f3d796")
+    fit(d,"مركز الألعاب",(70,360,930,450),80,"#f3d796")
     fit(d,"اختر لعبتك وابدأ التحدي",(90,450,910,507),40,"#f2f2f2")
     bio=io.BytesIO();im.save(bio,"JPEG",quality=86);bio.seek(0);bio.name="game_center.jpg";return bio
 async def start_banner(cid,bot):
@@ -64,7 +64,7 @@ async def start_banner(cid,bot):
     key=(cid,"banner");now=time.monotonic()
     if now-LAST.get(key,-1e9)>600:
         LAST[key]=now
-        try:await bot.send_photo(chat_id=cid,photo=banner(),caption="🕹️ الألعاب التفاعلية")
+        try:await bot.send_photo(chat_id=cid,photo=banner())
         except Exception:log.debug("Game center banner unavailable")
 async def show_menu(up,ctx,edit=False):
     q=up.callback_query;cid=up.effective_chat.id

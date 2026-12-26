@@ -4199,8 +4199,6 @@ async def start(update, context):
         rows.extend(member_services.public_rows(update.effective_chat.type == ChatType.PRIVATE, context.bot.username))
         if await arcade_v3.moderation.allowed(context.bot,update.effective_user.id,chat.id,"id"):
             rows.append([InlineKeyboardButton("🆔 استخراج ID عضو",callback_data=f"ax:mod:id:{chat.id}")])
-        if game_enabled(chat.id):
-            await arcade_v3.group.start_banner(chat.id,context.bot)
         await update.effective_message.reply_text("✅",reply_markup=InlineKeyboardMarkup(rows),do_quote=False)
 
 
