@@ -313,7 +313,7 @@ document.addEventListener('visibilitychange',()=>{
  if(document.hidden){stopAudio();parkFarm()}
  else {if(sound&&audio)unlock();void call('state',{},true)}
 });
-if(!tg?.initData||!group)say('افتح مزرعة القروب من زر الألعاب في تيليجرام.',true);
+if(!tg?.initData||!group)say('افتح مزرعتي من زر الألعاب في تيليجرام.',true);
 else{
  call('state');
  setInterval(()=>{if(!document.hidden&&!busy&&(!modal.open||visiting))void call('state',{},true)},10000);
