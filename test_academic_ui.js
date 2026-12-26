@@ -13,12 +13,12 @@ class Element {
  focus(){}
 }
 class Option extends Element { constructor(text,value){super('option');this.textContent=text;this.value=value;}}
-const code=readFileSync('/tmp/calendar-ui/academic_ui.js','utf8');
-const source={id:'del',label:'التعليم عن بعد',url:'https://www.kfu.edu.sa/calendar',checkedAt:1798310000};
+const code=readFileSync(require('node:path').join(__dirname,'academic_ui.js'),'utf8');
+const source={id:'distance',label:'التعليم عن بعد',url:'https://www.kfu.edu.sa/calendar',checkedAt:1798310000};
 let now=1798314000;
 class FakeDate extends Date {static now(){return now*1000;}}
 function event(id,title,start,end,url='https://www.kfu.edu.sa/calendar'){
- return {id,source:'del',title,start,end,startDate:'2026-12-28',endDate:'2026-12-29',url,startTimed:false,endTimed:false};
+ return {id,source:'distance',title,start,end,startDate:'2026-12-28',endDate:'2026-12-29',url,startTimed:false,endTimed:false};
 }
 async function test(signed) {
  const elements=Object.fromEntries(['back','events','status','program','filter','retry','sources','footer','freshness'].map(id=>[id,new Element('div')]));
@@ -26,13 +26,14 @@ async function test(signed) {
  const ticks=[];
  const sent=[];
  const subscriptions={};
- const events=[event('later','تسجيل المقررات',now+3600,now+86400),event('active','نتائج القبول',now-120,now+30),event('past','اختبار قديم',now-3600,now-1,'javascript:alert(1)')];
+ const otherSource={...source,id:'general',label:'التقويم الأكاديمي العام'};
+ const events=[{...event('other','موعد الانتظام',now+3600,now+86400),source:'general'},event('later','تسجيل المقررات',now+3600,now+86400),event('active','نتائج القبول',now-120,now+30),event('past','اختبار قديم',now-3600,now-1,'javascript:alert(1)')];
  const window={location:{hash:''},Telegram:{WebApp:{initData:signed?'fixture':''}}};
  const fetch=async(path,{body})=>{
   assert.equal(path,'/api/academic');
   const p=JSON.parse(body);sent.push(p);
   if(p.action==='set')subscriptions[p.eventId]=p.leads;
-  return {ok:true,json:async()=>({ok:true,now,sources:[source],events,subscriptions,subscriptionsTargets:{later:'start'}})};
+  return {ok:true,json:async()=>({ok:true,now,sources:[otherSource,source],events,subscriptions,subscriptionsTargets:{later:'start'}})};
  };
  const ctx={document,window,setInterval:(f)=>ticks.push(f),setTimeout,clearTimeout,AbortController,URL,Intl,Date:FakeDate,Option,fetch};
  vm.runInNewContext(code,ctx);
@@ -40,6 +41,10 @@ async function test(signed) {
  await idle();
  const el=elements.events;
  assert.match(el.text,/تسجيل المقررات/);
+ assert.doesNotMatch(el.text,/موعد الانتظام/);
+ elements.program.value='general';elements.program.handlers.change();
+ assert.match(el.text,/موعد الانتظام/);assert.doesNotMatch(el.text,/تسجيل المقررات/);
+ elements.program.value='distance';elements.program.handlers.change();
  assert.match(el.text,/نتائج القبول/);
  assert.match(el.text,/يبدأ بعد/);
  assert.doesNotMatch(el.text,/اختبار قديم/);

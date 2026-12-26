@@ -41,11 +41,12 @@ function dateText(e,end){
 function setStatus(text,error){status.textContent=text;status.dataset.error=String(Boolean(error));}
 function renderSources(){
  const chosen=program.value;
- const options=[new Option('كل التقويمات','')].concat(model.sources.map(s=>new Option(s.label,s.id)));
+ const options=model.sources.map(s=>new Option(s.id==='general'?'الانتظام':s.id==='distance'?'التعليم عن بُعد':s.label,s.id));
  program.replaceChildren(...options);
- program.value=model.sources.some(s=>s.id===chosen)?chosen:'';
+ program.value=model.sources.some(s=>s.id===chosen)?chosen:
+  (model.sources.find(s=>s.id==='distance')||model.sources[0])?.id||'';
  const list=$('sources');list.replaceChildren();
- model.sources.forEach(s=>{
+ model.sources.filter(s=>!program.value||s.id===program.value).forEach(s=>{
   const li=node('li'); const a=link(s.url,s.label);li.append(a||node('span','',s.label));
   if(s.checkedAt)li.append(document.createTextNode(' · آخر تحقق: '+dateFmt.format(new Date(s.checkedAt*1000))+'، '+timeFmt.format(new Date(s.checkedAt*1000))+(currentTime()-s.checkedAt>MAX_AGE?' (قديم)':'')));
   else li.append(document.createTextNode(' · التحقق غير متاح بعد'));
@@ -94,7 +95,7 @@ function render(){
   return order[sa]-order[sb]||(sa==='active'?a.end-b.end:sa==='ended'?b.end-a.end:a.start-b.start)||a.title.localeCompare(b.title,'ar');
  });
  cards=[];
- results.replaceChildren(...(visible.length?visible.map(e=>eventCard(e,t)):[node('p','empty','ما فيه مواعيد ضمن هذا الاختيار. جرّب تقويمًا أو حالة أخرى.')]));
+ results.replaceChildren(...(visible.length?visible.map(e=>eventCard(e,t)):[node('p','empty',selected==='distance'&&scope==='current'?'لا توجد مواعيد جارية أو قادمة في آخر تقويم منشور للتعليم عن بُعد. تقدر تعرض المواعيد المنتهية أو تراجع المصدر الرسمي أدناه.':'ما فيه مواعيد ضمن الحالة المختارة.')]));
  paint();
 }
 function paint(){
