@@ -174,16 +174,15 @@ def hub_button():
     from telegram import WebAppInfo
     from urllib.parse import urljoin
     url=urljoin(student_services.mini_button("hub").web_app.url,"/apps/")
-    return InlineKeyboardButton("📱 افتح تطبيق يومي",web_app=WebAppInfo(url=url))
+    return InlineKeyboardButton("التطبيقات التفاعلية",web_app=WebAppInfo(url=url))
 
-def public_rows():
-    return [[btn("📱 مركز التطبيقات التفاعلي","svc:hub")]]+service_rows()
+def public_rows(private=False, username=None):
+    if private:
+        return [[hub_button()]]
+    if username:
+        return [[InlineKeyboardButton("التطبيقات التفاعلية",url=f"https://t.me/{username}?start=apps")]]
+    return [[btn("التطبيقات التفاعلية","svc:hub")]]
 
-def service_rows():
-    return [[btn("🕰️ الساعة الرقمية","svc:open:clock"),btn("📅 التقويم الهجري والميلادي","svc:open:calendar")],
-            [btn("☀️ أذكار الصباح","svc:open:morning"),btn("🌙 أذكار المساء","svc:open:evening")],
-            [btn("🕋 مواقيت الصلاة","svc:p:menu"),btn("📒 دفتر ملاحظاتي","svc:student:notes")],
-            [btn("🎓 حاسبة المعدل","svc:student:gpa"),btn("📋 جدول المتابعة","svc:student:study")]]
 def cb(v,act):return f"svc:v:{v['id']}:{act}"
 def nav(v):
     buttons={"clock":"🕰️ الساعة","calendar":"📅 التقويم","morning":"☀️ أذكار الصباح","evening":"🌙 أذكار المساء"}
@@ -305,12 +304,9 @@ async def ack(q,*args,**kw):
     try:await q.answer(*args,**kw)
     except Exception:pass
 async def show_hub(up,ctx):
-    if student_services.private(up):
-        rows=[[hub_button()]]
-        text="يومي • افتح التطبيق لاستخدام الساعة والتقويم والأذكار والصلاة وأدوات الدراسة."
-    else:
-        rows=[[InlineKeyboardButton("📱 فتح الخاص",url=f"https://t.me/{ctx.bot.username}?start=apps")]]+service_rows()
-        text="افتح الخاص ثم أرسل /apps لتشغيل تطبيق يومي، أو اختر خدمة هنا."
+    private=student_services.private(up)
+    rows=public_rows(private,ctx.bot.username)
+    text="الساعة والتقويم والأذكار والصلاة وأدوات الدراسة" if private else "افتح التطبيقات في المحادثة الخاصة مع البوت."
     return await up.effective_message.reply_text(text,reply_markup=kb(rows))
 
 async def command(up,ctx):
