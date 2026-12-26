@@ -1,19 +1,39 @@
-<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>كيرم · ألعاب القروب</title><link rel="stylesheet" href="/carrom/style.css?v=1"><link rel="stylesheet" href="/arena/invite.css?v=1">
-<script defer src="https://telegram.org/js/telegram-web-app.js"></script><script defer src="/arena/invite.js?v=1"></script><script defer src="/carrom/main.js?v=1"></script></head>
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>كيرم · ألعاب القروب</title><link rel="stylesheet" href="/carrom/style.css?v=aim2"><link rel="stylesheet" href="/arena/invite.css?v=1">
+<script defer src="https://telegram.org/js/telegram-web-app.js"></script><script defer src="/arena/invite.js?v=1"></script><link rel="stylesheet" href="/carrom/voice.css?v=1"><script defer src="/carrom/voice.js?v=1"></script><script defer src="/carrom/main.js?v=aimvoice1"></script></head>
 <body><main><header><div><small>مركز ألعاب القروب</small><h1>كيرم</h1></div><div class="tools"><button type="button" id="rulesOpen">القواعد</button><button type="button" id="audioToggle" aria-pressed="true">🔊 الصوت</button></div></header>
 <p id="notice" role="status">جارٍ فتح اللوح…</p>
-<div id="watchBar" class="watch" hidden><span id="watchStatus"></span><button id="share" type="button" hidden>مشاركة رابط المباراة</button></div>
+<div id="watchBar" class="watch" hidden><span id="watchStatus"></span><button id="share" type="button" hidden>مشاركة رابط المباراة</button><button id="entryToggle" type="button" hidden>قفل الدخول</button></div>
 <section id="lobby" class="card" hidden><h2>اختر طريقة اللعب</h2><p id="seatCount"></p><div class="options"><button id="human" data-action="human">لاعبان</button><button id="doubles" data-action="doubles">٤ لاعبين</button><button id="computer" data-action="computer">ضد الكمبيوتر</button><button id="join" data-action="join" class="primary" hidden>انضم للمباراة</button><button id="invite" data-action="invite" hidden>أرسل دعوة للقروب</button><button id="cancel" data-action="cancel">إلغاء</button></div><section id="roundInvite" class="round-invite" hidden aria-label="دعوة لاعب"></section></section>
 <section id="game" hidden>
 <div class="stats"><strong id="turn" role="status"></strong><span id="boardNo"></span><time id="clock" role="timer"></time></div>
 <div class="scores" aria-label="القطع والنقاط"><div><span>⚪ الأبيض</span><b id="white"></b></div><div><span>⚫ الأسود</span><b id="black"></b></div></div>
 <div id="roster" class="roster" aria-label="أسماء اللاعبين"></div><div class="table"><canvas id="board" width="720" height="720" aria-label="لوح الكيرم. المس اللوح لتحديد اتجاه الضربة."></canvas></div>
-<p id="queen" class="queen" role="status"></p>
-<section id="controls" class="card controls" hidden><p>المس اللوح للتصويب، أو استخدم ضبط الاتجاه.</p><details><summary>ضبط موضع الضارب واتجاهه</summary><div class="ranges"><label>موضع الضارب<input id="offset" type="range" min="-1" max="1" step=".01" value="0" dir="ltr"></label><label>اتجاه الضربة<input id="aim" type="range" min="-85" max="85" value="0" step="1" dir="ltr"></label></div></details><div class="strike"><label>القوة <output id="powerValue">٥٠٪</output><input id="power" type="range" min="12" max="100" value="50" step="1" dir="ltr"></label><button id="shoot" class="primary">اضرب</button></div></section>
+<div class="board-toolbar" aria-label="عرض اللوح">
+ <p id="queen" class="queen" role="status"></p>
+ <div class="view-buttons">
+  <button id="viewZoomOut" type="button" aria-label="تصغير اللوح">−</button>
+  <button id="viewZoomIn" type="button" aria-label="تكبير اللوح">+</button>
+  <button id="viewFlip" type="button" aria-pressed="false" aria-label="تدوير عرض اللوح مئة وثمانين درجة">↻ ١٨٠°</button>
+  <button id="viewReset" type="button" aria-label="إعادة اللوح للحجم والاتجاه الطبيعي">عرض كامل</button>
+ </div>
+</div>
+<section id="controls" class="card controls" hidden><p>المس جهة القطعة للتصويب، حتى تحت خط الضارب.</p><details><summary>ضبط موضع الضارب واتجاهه</summary><div class="ranges"><label>موضع الضارب<input id="offset" type="range" min="-1" max="1" step=".01" value="0" dir="ltr"></label><label>اتجاه الضربة<input id="aim" type="range" min="-180" max="180" value="0" step="1" dir="ltr"></label></div></details><div class="strike"><label>القوة <output id="powerValue">٥٠٪</output><input id="power" type="range" min="12" max="100" value="50" step="1" dir="ltr"></label><button id="shoot" class="primary">اضرب</button></div></section>
 <div class="options small"><button id="pause" data-action="pause">إيقاف مؤقت</button><button id="resume" data-action="resume" hidden>متابعة</button><button id="resign" data-action="resign">انسحاب</button></div>
 </section>
 <section id="result" class="card" hidden><h2 id="resultTitle"></h2><p id="resultBody"></p><button id="replay" data-action="replay" class="primary">العب مجددًا</button></section>
+<section id="carromVoice" class="card cv-card" aria-label="محادثة اللاعبين الصوتية" hidden>
+ <div class="cv-top"><h2>🎙️ صوت اللاعبين</h2><span id="cvRing" aria-hidden="true"></span></div>
+ <p id="cvStatus" role="status"></p>
+ <p id="cvHint" class="cv-hint"></p>
+ <div class="options cv-actions">
+  <button id="cvInvite" type="button" hidden>دعوة صوتية</button>
+  <button id="cvAccept" type="button" hidden>موافقة</button>
+  <button id="cvDecline" type="button" hidden>رفض</button>
+  <button id="cvMic" type="button" aria-pressed="false" hidden>تشغيل الميكروفون</button>
+  <button id="cvEnd" type="button" hidden>إنهاء الصوت</button>
+ </div>
+</section>
 <section id="chat" class="card" hidden><h2>دردشة المباراة</h2><div id="messages" role="log" aria-label="الرسائل"></div><form id="messageForm"><input id="message" maxlength="300" autocomplete="off" placeholder="اكتب رسالة" aria-label="نص الرسالة"><button type="submit">أرسل</button></form></section>
-<dialog id="rules"><div class="dialogBody"><h2>طريقة لعب الكيرم</h2><ul><li>تلعب فرديًا ضد لاعب أو الكمبيوتر، أو زوجيًا بأربعة لاعبين. الشريكان يقابل أحدهما الآخر.</li><li>حرّك الضارب على خطك، والمس اللوح لتصوّب، واضبط القوة ثم اضغط «اضرب».</li><li>إذا أدخلت قطعة من لون فريقك دون خطأ، تواصل دورك.</li><li>الملكة الحمراء تحتاج تغطية بقطعة من لون فريقك في الضربة نفسها أو التي تليها؛ إن لم تُغطَّ، تعود إلى وسط اللوح.</li><li>إدخال الضارب خطأ، وقد يعيد قطعة من لون فريقك إلى اللوح. انتبه للعدّاد: ٦٠ ثانية للضربة.</li></ul><p>قواعد رقمية مبسّطة للمباراة داخل البوت.</p><button id="rulesClose" class="primary">إغلاق</button></div></dialog>
+<dialog id="rules"><div class="dialogBody"><h2>طريقة لعب الكيرم</h2><ul><li>تلعب فرديًا ضد لاعب أو الكمبيوتر، أو زوجيًا بأربعة لاعبين. الشريكان يقابل أحدهما الآخر.</li><li>حرّك الضارب على خطك، والمس اللوح لتصوّب، واضبط القوة ثم اضغط «اضرب». يمكنك التسديد للخلف نحو القطع تحت خطك.</li><li>إذا أدخلت قطعة من لون فريقك دون خطأ، تواصل دورك.</li><li>الملكة الحمراء تحتاج تغطية بقطعة من لون فريقك في الضربة نفسها أو التي تليها؛ إن لم تُغطَّ، تعود إلى وسط اللوح.</li><li>إدخال الضارب خطأ، وقد يعيد قطعة من لون فريقك إلى اللوح. انتبه للعدّاد: ٦٠ ثانية للضربة.</li></ul><p>قواعد رقمية مبسّطة للمباراة داخل البوت.</p><button id="rulesClose" class="primary">إغلاق</button></div></dialog>
 </main></body></html>

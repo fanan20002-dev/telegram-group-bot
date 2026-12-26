@@ -71,22 +71,84 @@ function unlock(){
 function warn(){if(!sound||ac?.state!=='running'||document.hidden)return;const t=ac.currentTime,s=ac.createOscillator(),v=ac.createGain();s.frequency.value=940;v.gain.setValueAtTime(.08,t);v.gain.exponentialRampToValueAtTime(.0002,t+.105);s.connect(v);v.connect(ac.destination);s.start();s.stop(t+.108);s.onended=()=>{s.disconnect();v.disconnect()}}
 $('audioToggle').onclick=()=>{sound=!sound;$('audioToggle').setAttribute('aria-pressed',String(sound));$('audioToggle').textContent=sound?'🔊 الصوت':'🔇 الصوت';try{localStorage.carromSound=sound?'on':'off'}catch{}if(sound)unlock();else void ac?.suspend?.()};
 if(!sound){$('audioToggle').textContent='🔇 الصوت';$('audioToggle').setAttribute('aria-pressed','false')}
+const camera={zoom:1,flip:false,x:0,y:0};
+const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+function boardToView(x,y){
+ const k=camera.flip?-camera.zoom:camera.zoom;
+ return [P/2+camera.x+k*(x-W/2),P/2+camera.y+k*(y-W/2)];
+}
+function viewToBoard(x,y){
+ const k=camera.flip?-camera.zoom:camera.zoom;
+ return [(x-P/2-camera.x)/k+W/2,(y-P/2-camera.y)/k+W/2];
+}
+function positionCamera(){
+ const limit=(camera.zoom-1)*P/2;
+ camera.x=clamp(camera.x,-limit,limit);camera.y=clamp(camera.y,-limit,limit);
+ $('viewZoomOut').disabled=camera.zoom<=1;
+ $('viewZoomIn').disabled=camera.zoom>=2.2;
+ $('viewFlip').setAttribute('aria-pressed',String(camera.flip));
+}
+function resetCamera(){
+ Object.assign(camera,{zoom:1,flip:false,x:0,y:0});
+ positionCamera();
+}
+function zoomTo(z,x=P/2,y=P/2,atX=x,atY=y){
+ const [a,b]=viewToBoard(x,y);
+ camera.zoom=clamp(z,1,2.2);
+ const [cx,cy]=boardToView(a,b);
+ camera.x+=atX-cx;camera.y+=atY-cy;
+ positionCamera();
+}
+$('viewZoomOut').onclick=()=>zoomTo(camera.zoom-.25);
+$('viewZoomIn').onclick=()=>zoomTo(camera.zoom+.25);
+$('viewFlip').onclick=()=>{camera.flip=!camera.flip;camera.x=-camera.x;camera.y=-camera.y;positionCamera()};
+$('viewReset').onclick=resetCamera;
+resetCamera();
+function guideGeometry(x,y,a,rows){
+ const dx=Math.sin(a),dy=-Math.cos(a);
+ const edge=(at,delta)=>Math.abs(delta)<1e-7?Infinity:(delta>0?W-4-at:4-at)/delta;
+ const end=Math.max(20,Math.min(edge(x,dx),edge(y,dy)));
+ let collision=end;
+ for(const [id,xx,yy] of rows){
+  if(!id)continue;
+  const [u,v]=piv(xx,yy,zoomSide),ox=u-x,oy=v-y,forward=ox*dx+oy*dy,cross=ox*dy-oy*dx;
+  if(forward>0&&Math.abs(cross)<30.2)collision=Math.min(collision,Math.max(17.5,forward-Math.sqrt(30.2**2-cross**2)));
+ }
+ return {dx,dy,end,collision};
+}
+function drawGuide(rows){
+ const x=W/2+offset*HALF,y=BASE,{dx,dy,end,collision}=guideGeometry(x,y,localAngle,rows);
+ const path=(start,finish)=>{g.beginPath();g.moveTo(x+dx*start,y+dy*start);g.lineTo(x+dx*finish,y+dy*finish)};
+ g.save();g.lineCap='round';
+ if(end>collision+6){
+  path(collision,end);g.setLineDash([6,9]);g.lineWidth=4.5;g.strokeStyle='#3d271eb0';g.stroke();
+ }
+ if(collision>22){
+  path(20,collision);g.setLineDash([9,7]);g.lineWidth=8;g.strokeStyle='#3b241c';g.stroke();
+  g.lineWidth=3.5;g.strokeStyle='#fff8df';g.stroke();
+ }
+ g.setLineDash([]);g.fillStyle='#fff8df';g.strokeStyle='#3b241c';g.lineWidth=2.2;
+ g.beginPath();g.arc(x+dx*end,y+dy*end,5,0,Math.PI*2);g.fill();g.stroke();
+ if(end>collision+6){
+  g.beginPath();g.arc(x+dx*collision,y+dy*collision,6.5,0,Math.PI*2);g.strokeStyle='#3b241c';g.lineWidth=4.5;g.stroke();
+  g.strokeStyle='#fff8df';g.lineWidth=2;g.stroke();
+ }
+ g.restore();
+}
 function paint(t){
  if(state&&state.phase!=='lobby'&&!$('game').hidden){
   const roll=state.phase==='rolling'&&motion, rows=state.balls||[],t2=Math.max(0,(t-(roll?.start||0))/1000);
   const dpr=Math.min(2,devicePixelRatio||1), width=Math.max(1,Math.round(canvas.clientWidth*dpr));
-  const paintKey=[state.rev,zoomSide,offset,localAngle,power,width,roll?Math.floor(t2*65):0].join('/');
+  const paintKey=[state.rev,zoomSide,offset,localAngle,power,width,camera.zoom,camera.flip,camera.x,camera.y,roll?Math.floor(t2*65):0].join('/');
   if(lastDraw!==paintKey){
    lastDraw=paintKey;if(canvas.width!==width){canvas.width=width;canvas.height=width}
-   g.setTransform(width/P,0,0,width/P,0,0);g.drawImage(backdrop,0,0);
-   g.save();g.translate(M,M);
-   if(state.phase==='ready'&&state.turn){
-    const x=320+offset*HALF,y=BASE, dx=Math.sin(localAngle),dy=-Math.cos(localAngle);
-    let reach=310;
-    for(const [id,xx,yy] of rows){if(!id)continue;const [a,b]=piv(xx,yy,zoomSide), ox=a-x,oy=b-y,d=ox*dx+oy*dy,c=ox*dy-oy*dx;
-    if(d>0&&Math.abs(c)<31)reach=Math.min(reach,d-Math.sqrt(31*31-c*c));}
-    g.setLineDash([6,6]);g.strokeStyle='#502a2caa';g.lineWidth=2.5;g.beginPath();g.moveTo(x+dx*19,y+dy*19);g.lineTo(x+dx*Math.max(23,reach),y+dy*Math.max(23,reach));g.stroke();g.setLineDash([]);
-   }
+   g.setTransform(width/P,0,0,width/P,0,0);
+   g.fillStyle='#2a1a15';g.fillRect(0,0,P,P);
+   g.save();g.translate(P/2+camera.x,P/2+camera.y);
+   const k=camera.flip?-camera.zoom:camera.zoom;
+   g.scale(k,k);g.translate(-P/2,-P/2);
+   g.drawImage(backdrop,0,0);g.translate(M,M);
+   if(state.phase==='ready'&&state.turn)drawGuide(rows);
    if(roll){
     const f=roll.frames||[],at=t2/Math.max(.02,roll.duration)*(f.length-1),i=Math.min(f.length-1,Math.floor(at)),p=at-i;
     const a=f[i]||rows, after=new Map((f[i+1]||a).map(z=>[z[0],z]));
@@ -119,7 +181,7 @@ requestAnimationFrame(paint);
 function apply(s){
  if(!s||!s.phase)return;
  const prev=state;
- if(prev?.room!==s.room){room=s.room||room;seen=0;lastSound=0;lastPot=0;beforeKey='';lastDraw='';motion=null}
+ if(prev?.room!==s.room){room=s.room||room;seen=0;lastSound=0;lastPot=0;beforeKey='';lastDraw='';motion=null;resetCamera()}
  zoomSide=Number.isInteger(s.side)&&s.side>=0&&s.side<=3?s.side:0;
  if(s.motion&&s.shotSeq!==seen){motion={...s.motion,start:performance.now()-(s.elapsed||0)*1000,event:0};seen=s.shotSeq}
  if(s.phase!=='rolling')motion=null;
@@ -129,6 +191,7 @@ function apply(s){
  const key=[s.room,s.boardNo,s.shotSeq,s.turnName,s.turn].join('/');
  if(s.phase==='ready'&&key!==beforeKey){localAngle=0;offset=typeof s.offset==='number'?s.offset:0;$('aim').value='0';$('offset').value=String(offset);beforeKey=key}
  state=s;deadline=performance.now()+(s.leftMs??(s.left||0)*1000);render();
+ window.CarromVoice?.render(s.member&&!s.spectator?s.voice:null);
 }
 function render(){
  const s=state;if(!s)return;
@@ -136,15 +199,18 @@ function render(){
  $('lobby').hidden=!lobby;$('game').hidden=lobby||fin;$('result').hidden=!fin;document.body?.classList.toggle('playing',!lobby&&!fin);
  $('notice').textContent=s.note||'';
  const watcher=Boolean(s.spectator), canShare=!watcher&&s.member&&Boolean(shareURL(s.shareUrl))&&!fin, spectatorCount=Number(s.spectatorCount)||0;
- $('watchBar').hidden=(!canShare&&!watcher&&!spectatorCount)||fin;
+ const hostEntry=s.host&&s.member&&!watcher&&!fin;
+ $('watchBar').hidden=(!canShare&&!watcher&&!spectatorCount&&!hostEntry)||fin;
+ $('entryToggle').hidden=!hostEntry;
+ $('entryToggle').textContent=s.entryOpen===false?'فتح الدخول':'قفل الدخول';
  $('share').hidden=!canShare;
  $('share').textContent=lobby?'مشاركة رابط المباراة':'مشاركة رابط المشاهدة';
- $('watchStatus').textContent=(watcher?'👁 مشاهدة مباشرة':'')+(spectatorCount?(watcher?' · ':'')+num(spectatorCount)+' مشاهد':'');
+ $('watchStatus').textContent=(watcher?'👁 مشاهدة مباشرة':'')+(spectatorCount?(watcher?' · ':'')+num(spectatorCount)+' مشاهد':'')+(s.entryOpen===false?(watcher||spectatorCount?' · ':'')+'الدخول مقفل':'');
  window.ArcadeInvite?.show?.(s.invite);
  if(lobby){
   $('seatCount').textContent=s.mode?'اللاعبون المنضمون '+num(s.count||0)+' من '+num(s.capacity||2):'فردي، زوجي، أو تدريب ضد الكمبيوتر.';
   for(const k of ['human','doubles','computer'])$(k).hidden=!s.host||Boolean(s.mode);
-  $('join').hidden=!!s.member||!(s.mode==='human'||s.mode==='doubles')||(s.count>=s.capacity);
+  $('join').hidden=s.entryOpen===false||!!s.member||!(s.mode==='human'||s.mode==='doubles')||(s.count>=s.capacity);
   $('invite').hidden=!s.host||s.invitePosted||!s.mode;$('cancel').hidden=!s.host;
  }
  $('turn').textContent=paused?'⏸️ توقف مؤقت':s.phase==='between'?'جارٍ تجهيز اللوح التالي…':ready?(s.turn?'دورك في الضرب':'الدور على '+(s.turnName||'المنافس')):'القطع تتحرك…';
@@ -166,11 +232,12 @@ function render(){
  }
 }
 async function send(action,extra={},signal,keepalive=false){
- const res=await fetch('/api/arena',{method:'POST',credentials:'omit',cache:'no-store',keepalive,signal:signal||AbortSignal.timeout?.(9000),headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},body:JSON.stringify({room,action,page:pageId,rev:state?.rev,seen,...extra})});
+ const res=await fetch('/api/arena',{method:'POST',credentials:'omit',cache:'no-store',keepalive,signal:signal||AbortSignal.timeout?.(9000),headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},body:JSON.stringify({room,action,page:pageId,rev:state?.rev,seen,device:window.CarromVoice?.device,...extra})});
  const out=await res.json();
- if(!res.ok){if(action==='state'&&!signal?.aborted&&[401,403,410].includes(res.status)){terminal=true;for(const k of ['lobby','game','chat','result'])$(k).hidden=true;}throw Error(out.error||'تعذّر الاتصال بالمباراة.')}
+ if(!res.ok){if(action==='state'&&!signal?.aborted&&[401,403,410].includes(res.status)){terminal=true;window.CarromVoice?.reset();for(const k of ['lobby','game','chat','result'])$(k).hidden=true;}throw Error(out.error||'تعذّر الاتصال بالمباراة.')}
  return out;
 }
+window.CarromVoice?.configure((action,body,keepalive=false)=>send(action,body,undefined,keepalive));
 function schedule(){clearTimeout(timer);if(!busy&&!poll&&!terminal&&!document.hidden)timer=setTimeout(()=>go(),state?.phase==='rolling'?380:state?.phase==='finished'?3200:725)}
 async function go(action='state',extra={}){
  if(terminal||!room||!tg?.initData||document.hidden)return false;
@@ -194,6 +261,7 @@ for(const el of document.querySelectorAll('[data-action]'))el.onclick=()=>{unloc
 function shareURL(raw){
  try{const u=new URL(raw);return u.protocol==='https:'&&u.hostname==='t.me'&&!u.username&&!u.password?u.href:null}catch{return null}
 }
+$('entryToggle').onclick=()=>{if(state?.host&&!state.spectator)void go('set_entry',{open:state.entryOpen===false})};
 $('share').onclick=()=>{
  const url=shareURL(state?.shareUrl);
  if(!url||state?.spectator)return;
@@ -204,17 +272,53 @@ $('share').onclick=()=>{
 $('offset').oninput=e=>{offset=Number(e.target.value)};
 $('aim').oninput=e=>{localAngle=Number(e.target.value)*Math.PI/180};
 $('power').oninput=e=>{power=Number(e.target.value)/100;$('powerValue').textContent=num(power*100)+'٪'};
-canvas.addEventListener('pointerdown',e=>{
+const fingers=new Map();let dragging=false,multi=false;
+function touchPoint(e){
+ const r=canvas.getBoundingClientRect();
+ return [(e.clientX-r.left)/r.width*P,(e.clientY-r.top)/r.height*P];
+}
+function aimTouch(x,y){
  if(state?.spectator||state?.phase!=='ready'||!state.turn||busy)return;
- unlock();const r=canvas.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*P-M,y=(e.clientY-r.top)/r.height*P-M;
- if(Math.abs(y-BASE)<25&&Math.abs(x-320)<=HALF+25){offset=Math.min(1,Math.max(-1,(x-320)/HALF));$('offset').value=String(offset);return;}
- if(y>=BASE-4||x<0||x>W||y<0)return;
- localAngle=Math.max(-85*Math.PI/180,Math.min(85*Math.PI/180,Math.atan2(x-(320+offset*HALF),BASE-y)));$('aim').value=String(localAngle*180/Math.PI);
+ if(x<0||x>W||y<0||y>W)return;
+ const near=(state.balls||[]).some(([id,u,v])=>{const [xx,yy]=piv(u,v,zoomSide);return id&&Math.hypot(x-xx,y-yy)<23});
+ if(!near&&Math.abs(y-BASE)<=12&&Math.abs(x-320)<=HALF+16){
+  offset=clamp((x-320)/HALF,-1,1);$('offset').value=String(offset);return;
+ }
+ const dx=x-(320+offset*HALF),dy=BASE-y;
+ if(Math.hypot(dx,dy)<2)return;
+ localAngle=Math.atan2(dx,dy);$('aim').value=String(localAngle*180/Math.PI);
+}
+canvas.addEventListener('pointerdown',e=>{
+ if(!fingers.size){dragging=false;multi=false}
+ fingers.set(e.pointerId,touchPoint(e));
+ if(fingers.size>1){dragging=true;multi=true}
+ try{canvas.setPointerCapture?.(e.pointerId)}catch{}
+ unlock();
 });
+canvas.addEventListener('pointermove',e=>{
+ const old=fingers.get(e.pointerId);if(!old)return;
+ const p=touchPoint(e),other=[...fingers].find(([id])=>id!==e.pointerId)?.[1];
+ if(other){
+  const a=Math.hypot(old[0]-other[0],old[1]-other[1]),b=Math.hypot(p[0]-other[0],p[1]-other[1]);
+  if(a>4&&b>4)zoomTo(camera.zoom*b/a,(old[0]+other[0])/2,(old[1]+other[1])/2,(p[0]+other[0])/2,(p[1]+other[1])/2);
+  fingers.set(e.pointerId,p);
+ }else if(camera.zoom>1&&(dragging||Math.hypot(p[0]-old[0],p[1]-old[1])>7)){
+  camera.x+=p[0]-old[0];camera.y+=p[1]-old[1];
+  fingers.set(e.pointerId,p);dragging=true;positionCamera();
+ }
+});
+canvas.addEventListener('pointerup',e=>{
+ if(!fingers.delete(e.pointerId)||multi||dragging)return;
+ aimTouch(...viewToBoard(...touchPoint(e)));
+ if(document.activeElement===$('message'))$('message').blur?.();
+});
+canvas.addEventListener('pointercancel',e=>{fingers.delete(e.pointerId);multi=true});
+canvas.addEventListener('gesturestart',e=>e.preventDefault(),{passive:false});
+canvas.addEventListener('gesturechange',e=>e.preventDefault(),{passive:false});
 $('shoot').onclick=()=>{if(state?.spectator||state?.phase!=='ready'||!state.turn||busy)return;unlock();const [x,y]=worldStriker(),[a,b]=inverse(320+offset*HALF+Math.sin(localAngle)*25,BASE-Math.cos(localAngle)*25,zoomSide);void go('shoot',{offset,angle:normalized(Math.atan2(b-y,a-x)),power})};
 $('rulesOpen').onclick=()=>{$('rules').showModal?.();if(!$('rules').open)$('rules').setAttribute('open','')};$('rulesClose').onclick=()=>{$('rules').close?.();$('rules').removeAttribute('open')};
 $('messageForm').onsubmit=async e=>{e.preventDefault();const input=$('message'),text=input.value.trim();if(text&&await go('chat',{text})&&input.value.trim()===text)input.value=''};
 document.addEventListener('pointerdown',unlock,{capture:true,once:true});
-document.addEventListener('visibilitychange',()=>{if(document.hidden){clearTimeout(timer);const pending=poll;poll=null;pending?.abort()}else void go()});
-window.addEventListener('pagehide',e=>{if(!e.persisted&&room&&tg?.initData&&state?.member&&state.phase!=='finished')void send('close_page',{closeMatch:room},null,true).catch(()=>{})});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){window.CarromVoice?.leave();clearTimeout(timer);const pending=poll;poll=null;pending?.abort()}else void go()});
+window.addEventListener('pagehide',e=>{window.CarromVoice?.leave();if(!e.persisted&&room&&tg?.initData&&state?.member&&state.phase!=='finished')void send('close_page',{closeMatch:room},null,true).catch(()=>{})});
 if(room&&tg?.initData)void go();else $('notice').textContent='افتح الكيرم من زر الألعاب التفاعلية في القروب.';
