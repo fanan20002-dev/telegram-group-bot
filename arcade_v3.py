@@ -11,6 +11,7 @@ import arcade_group as group
 import arcade_moderation as moderation
 import arcade_million as million
 import arcade_live as live
+import arena_pool as pool
 import arcade_lobby as lounge
 import arcade_logo_bank as logos
 BANKS["logos"]=logos.build(bank_question)
@@ -88,6 +89,7 @@ def install(g):
     lounge.install(db())
     moderation.install(g)
     million.install(__import__(__name__),g)
+    g["GAME_LABELS"][pool.GAME]=pool.LABEL
 
 def set_state(cid,uid,enabled=None,blocked=None):
     OLD_SET(cid,uid,enabled=enabled,blocked=blocked)
@@ -101,6 +103,7 @@ def set_state(cid,uid,enabled=None,blocked=None):
         extra.disabled(cid)
         group.drop(cid)
         million.drop(cid)
+        pool.drop(__import__(__name__),cid)
 
 def get_progress(cid,uid,kind):
     row=db().execute("SELECT remaining,stage,cycle,correct,token,message_id FROM tg_arcade_v3_progress WHERE chat_id=? AND user_id=? AND kind=?",(cid,uid,kind)).fetchone()
@@ -372,7 +375,7 @@ async def multi_start(update,context,kind):
 
 async def start_round(update,context,kind):
     extra.bind_bot(context.bot)
-    if group.is_group_kind(kind) or kind in MULTI or kind in ("snake","baloot","million"):
+    if group.is_group_kind(kind) or kind in MULTI or kind in ("snake","baloot","million","pool"):
         if not groupchat(update.effective_chat) or not update.effective_user:
             return await say(update,"الألعاب متاحة داخل القروبات المفعّلة فقط.")
         if not enabled(update.effective_chat.id):
@@ -387,6 +390,7 @@ async def start_round(update,context,kind):
                 if t-stamp>60:ENTRY_LAST.pop(old,None)
         ENTRY_LAST[key]=t
         if kind=="million":return await million.start(update,context)
+        if kind=="pool":return await pool.start(__import__(__name__),update,context)
         if kind=="snake":return await extra.snake_start(update,context)
         if kind=="baloot":return await extra.baloot_start(update,context)
         if kind=="logos":return await logo_menu(update,context)
@@ -648,7 +652,7 @@ async def callback(update,context):
     if parts[1]=="colorjoin" and len(parts)==3:
         return await live.color.enter_from_group(__import__(__name__),update,context,parts[2])
     if parts[1]=="mod":return await moderation.callback(update,context,parts)
-    if parts[1]=="arena" and len(parts)==3 and parts[2] in ("xo","million"):
+    if parts[1]=="arena" and len(parts)==3 and parts[2] in ("xo","million","pool"):
         return await start_round(update,context,parts[2])
     if parts[1]=="mil":return await update.callback_query.answer("افتح مسابقة المليون من /games.")
     if parts[1]=="milboard":return await million.board(update,context,parts)

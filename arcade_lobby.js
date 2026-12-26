@@ -117,7 +117,7 @@ async function request(action='state', data={}) {
     denied = false; $('retry').hidden = true;
     if (value.arena) {
       notice(value.practice?'بدأت الجولة الفردية.':'أُرسلت الدعوة في القروب.');
-      location.assign((value.game==='colors'?'/colors/':'/arena/')+'?room='+encodeURIComponent(value.arena));
+      location.assign((value.game==='colors'?'/colors/':value.game==='pool'?'/pool/':'/arena/')+'?room='+encodeURIComponent(value.arena));
       return;
     }
     if (action === 'memory_start') screen = 'memory';
