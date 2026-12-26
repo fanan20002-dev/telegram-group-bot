@@ -175,6 +175,7 @@ def check_revision(actual,expected):
     if not isinstance(expected,str) or actual!=expected:
         raise Problem(409,"تغيّرت البيانات في نافذة أخرى. أعد تحميل الصفحة قبل المتابعة.")
 def operation(db,uid,action,body):
+    if action=="daily":return daily_state(db,uid,body)
     """Mutations use short transactions and optimistic revision checking."""
     if not isinstance(body,dict):raise Problem(400,"طلب غير صالح.")
     if action=="load":return {"pages":list_pages(db,uid),"gpa":get_gpa(db,uid)}
@@ -245,6 +246,7 @@ def send(handler,status,content,ctype,extra=None):
     except (BrokenPipeError,ConnectionResetError):pass
 def response(handler,status,data):send(handler,status,encode(data).encode("utf-8"),"application/json; charset=utf-8")
 def handle_get(handler,path):
+    if path.startswith("/apps/feed/"):return daily_feed(handler,path.split("/")[-1])
     if path=="/apps/data.json":
         import member_services as services
         import saudi_prayer as prayer
@@ -301,3 +303,57 @@ def handle_post(handler,path,token,db_path):
         log.error("Student Mini App operation failed: %s",type(exc).__name__)
         response(handler,500,{"error":"تعذر تنفيذ الطلب. حاول مجددًا."})
     return True
+
+_daily_cache={}
+_daily_lock=threading.Lock()
+
+def daily_feed(handler,key):
+    import saudi_prayer as prayer
+    if key!='rates' and key not in prayer.CITIES:
+        response(handler,404,{});return True
+    with _daily_lock:
+        until,data=_daily_cache.get(key,(0,None))
+        refresh=until<time.monotonic()
+        if refresh:_daily_cache[key]=(time.monotonic()+15,data)
+    if refresh:
+        try:
+            if key=='rates':
+                r=httpx.get('https://open.er-api.com/v6/latest/SAR',timeout=7)
+                r.raise_for_status()
+                payload=r.json()
+                data=dict(rates=payload['rates'],stamp=payload['time_last_update_unix'])
+                ttl=3600
+            else:
+                name,lat,lon=prayer.CITIES[key]
+                r=httpx.get('https://api.open-meteo.com/v1/forecast',params=dict(latitude=lat,longitude=lon,current='temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code',timezone='Asia/Riyadh'),timeout=7)
+                r.raise_for_status()
+                data=r.json()['current']
+                ttl=900
+            with _daily_lock:_daily_cache[key]=(time.monotonic()+ttl,data)
+        except (httpx.HTTPError,ValueError,KeyError,TypeError):
+            pass
+    response(handler,200 if data else 503,data or {})
+    return True
+
+def daily_state(db,uid,body):
+    from datetime import date
+    day=body.get('day')
+    if day!='quran':
+        if not isinstance(day,str) or date.fromisoformat(day).isoformat()!=day:raise ValueError
+    db.execute("CREATE TABLE IF NOT EXISTS daily_records(uid INTEGER,day TEXT,rev INTEGER,payload TEXT,PRIMARY KEY(uid,day))")
+    if 'value' in body:
+        value=body['value']
+        if day=='quran':
+            if type(value)!=int or not 0<=value<=604:raise ValueError
+        elif not isinstance(value,list) or len(value)>60 or any(
+            not isinstance(t,list) or len(t)!=2 or not isinstance(t[0],str) or not 1<=len(t[0])<=120 or type(t[1])!=bool for t in value):raise ValueError
+        db.execute('BEGIN IMMEDIATE')
+    row=db.execute('SELECT rev,payload FROM daily_records WHERE uid=? AND day=?',(uid,day)).fetchone()
+    rev,data=(row[0],json.loads(row[1])) if row else (0,0 if day=='quran' else [])
+    if 'value' in body:
+        if body.get('rev')!=rev:raise Problem(409,"تغيّرت البيانات على جهاز آخر. أعد فتح الخدمة.")
+        rev+=1
+        data=value
+        db.execute('INSERT OR REPLACE INTO daily_records VALUES(?,?,?,?)',(uid,day,rev,encode(data)))
+        db.commit()
+    return dict(rev=rev,value=data)
