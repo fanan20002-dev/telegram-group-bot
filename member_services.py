@@ -62,7 +62,7 @@ MAX_CLOCKS_PER_GROUP = 3
 MAX_CALENDARS_PER_GROUP = 20
 LOCKS = weakref.WeakValueDictionary()
 KINDS = ("clock","calendar","morning","evening")
-COMMANDS = {"notes":"notes","study":"study","gpa":"gpa","prayer":"prayer","time":"clock","date":"clock","calendar":"calendar","adhkar":"morning","morning":"morning","evening":"evening"}
+COMMANDS = {"apps":"apps","notes":"notes","study":"study","gpa":"gpa","prayer":"prayer","time":"clock","date":"clock","calendar":"calendar","adhkar":"morning","morning":"morning","evening":"evening"}
 AR_COMMANDS = {
     "الوقت":"clock","وقت":"clock","الساعة":"clock","الساعه":"clock","كم الساعة":"clock","كم الساعه":"clock",
     "كم الوقت":"clock","التاريخ":"clock","تاريخ":"clock","تاريخ اليوم":"clock","الوقت والتاريخ":"clock",
@@ -297,6 +297,18 @@ async def ack(q,*args,**kw):
     except Exception:pass
 async def command(up,ctx):
     cmd=up.effective_message.text.split()[0].split("@")[0].lstrip("/").lower()
+    if cmd == "apps":
+        if groupchat(up.effective_chat):
+            CORE["register_group"](up.effective_chat,up.effective_user)
+        if not allowed(up):return
+        rows=public_rows()
+        if student_services.private(up):
+            mini=student_services.mini_button
+            rows[2][1]=mini("📒 دفتر ملاحظاتي","notes")
+            rows[3]=[mini("🎓 حاسبة المعدل","gpa"),mini("📋 جدول المتابعة","study")]
+        return await up.effective_message.reply_text(
+            "📱 مركز التطبيقات\nاختر خدمة من القائمة. الملاحظات والمعدل وجدول المتابعة تفتح في الخاص.",
+            reply_markup=kb(rows))
     if cmd in ("study","gpa","prayer","notes"):return await student_services.command(up,ctx,cmd)
     if not groupchat(up.effective_chat):
         if up.effective_message:await up.effective_message.reply_text("الخدمة متاحة داخل القروبات.")
