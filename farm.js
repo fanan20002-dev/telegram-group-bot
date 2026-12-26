@@ -13,7 +13,9 @@ const products={feed:['علف',10,3],seed_wheat:['بذور قمح',7,2],seed_tom
 const buildings={house:['البيت','المستوى ٢ يفتح المصانع والمعدات المتقدمة.',3],barn:['الحظيرة','تزيد سعتها أربعة حيوانات لكل مستوى.',4],store:['المخزن','يضيف ٢٤ وحدة مساحة عند كل توسعة.',5],land:['الأرض','كل توسعة تضيف قطعتين للزراعة.',5],well:['البئر','يسرّع نمو المحاصيل.',3],mill:['المطحنة','تحوّل القمح إلى دقيق أو علف.',1],oven:['المخبز','يحوّل الدقيق إلى خبز.',1],dairy:['معمل الألبان','يحوّل الحليب إلى جبن.',1],feeder:['المعلف الآلي','يعلف الحيوان بعد جمع إنتاجه إذا كان العلف متوفرًا.',1],gate:['الباب الآلي','يدخل القطيع ويغلق الحظيرة ليلاً عندما تفتح المزرعة.',1],tractor:['الجرار','يوفّر ٨ ثوانٍ من وقت العمل في كل عملية.',1]};
 const recipes={flour:['mill','٣ قمح ← ٢ دقيق · ١٥ دقيقة'],bread:['oven','٢ دقيق ← ٢ خبز · ١٢ دقيقة'],cheese:['dairy','٣ حليب ← ٢ جبن · ٢٠ دقيقة'],feed:['mill','٢ قمح ← ٣ علف · ٣ دقائق']};
 let state,active='world',serverTime=0,busy=false,zoomed=false,visiting=null,animFrame=0,lastDraw=0,statusTimer;
-let audio,sound=true,wind,warningKey='',lastAnimal=0,soundPick=0;const audioCache={},pending=new Map();
+let audio,sound=true,wind,warningKey='',lastAnimal=0,soundPick=0,lastMachinery=0,machineCursor=0;
+let sceneFocus=null,sceneFx={},sceneSnapshot=null;
+const machineSounds={tractor:'tractor',feeder:'feeder',gate:'gate',mill:'mill',oven:'oven',dairy:'dairy'};const audioCache={},pending=new Map();
 try{sound=localStorage.farmSound!=='off';tg?.ready();tg?.expand();tg?.setHeaderColor?.('#081816')}catch{}
 const now=()=>serverTime?Math.floor((Date.now()+serverTime)/1000):Math.floor(Date.now()/1000);
 const product=k=>products[k]?.[0]||k;
@@ -82,9 +84,21 @@ async function perform(act,context,k,silent){
   const next=res.farmState;
   if(!next?.me){feedback('تعذّر تحميل المزرعة.',true);return null}
   clean=true;
-  const oldNotice=state?.notice;
-  if(state?.yard!==undefined&&state.yard!==next.yard)penNotice('');
-  state=next;serverTime=next.now*1000-Date.now();
+  const previous=state,oldNotice=previous?.notice;
+  if(previous?.yard!==undefined&&previous.yard!==next.yard){
+   penNotice('');sceneFocus=null;sceneFx={};zoomed=false;showSceneFocus();
+  }
+  state=next;
+  cacheScene();
+  if(previous&&previous.yard===next.yard){
+   if(next.buildings?.tractor&&['plant','harvest'].includes(act)&&previous.plots.length!==next.plots.length)equipmentPulse('tractor');
+   if(next.buildings?.gate&&previous.door!==next.door)equipmentPulse('gate');
+   if(next.buildings?.feeder&&act==='collect'&&next.stock.feed<(previous.stock.feed||0))equipmentPulse('feeder');
+   if(act==='craft')for(const k of ['mill','oven','dairy']){
+    if(next.jobs?.[k]&&!previous.jobs?.[k])equipmentPulse(k);
+   }
+  }
+serverTime=next.now*1000-Date.now();
   if(shelterActions.has(act)){
     const outcome=act==='herd'
       ?(next.door?'القطيع داخل الحظيرة والباب مغلق.':'القطيع داخل الحظيرة. اضغط «إغلاق الباب» لتأمينه.')
@@ -108,6 +122,11 @@ async function perform(act,context,k,silent){
  }
 }
 function soundLabel(){$('sound').textContent=sound?'🔊 أصوات المزرعة':'🔇 الأصوات مكتومة';$('sound').setAttribute('aria-pressed',String(sound))}
+function equipmentPulse(k){
+ sceneFx[k]=performance.now()/1000+3;
+ if(machineSounds[k])playSound(machineSounds[k],k==='tractor'?.34:.26);
+}
+function cacheScene(){if(state)sceneSnapshot={...state,sceneFx,visualNow:now()};}
 function audioGet(k){
  if(!audio)return Promise.resolve(null);
  return audioCache[k]??=fetch('/farm/audio/'+k+'.mp3',{credentials:'omit'}).then(r=>r.ok?r.arrayBuffer():Promise.reject()).then(x=>audio.decodeAudioData(x)).catch(()=>null)
@@ -144,7 +163,34 @@ function gameTab(t){
  render();
 }
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>gameTab(b.dataset.tab));
-$('zoom').onclick=()=>{zoomed=!zoomed;$('zoom').setAttribute('aria-pressed',String(zoomed));$('zoom').textContent=zoomed?'إعادة العرض':'تقريب الخريطة'};
+function showSceneFocus(){
+ $('zoom').setAttribute('aria-pressed',String(zoomed));
+ $('zoom').textContent=zoomed?'إعادة العرض':'تقريب الخريطة';
+ const box=$('terrainDetail');if(!box)return;
+ box.hidden=!zoomed;
+ if(!zoomed){box.textContent='';return;}
+ const target=sceneFocus;
+ if(target?.kind==='animal'){
+  box.textContent=animal(target.key)+(target.inside?' · داخل الحظيرة. العلف من تبويب الحيوانات.':' · تتوقف لترعى عند الاقتراب. العلف من تبويب الحيوانات.');
+ }else if(target?.kind==='machine'){
+  const k=target.key;
+  box.textContent=(window.FarmScene?.machineName?.[k]||buildings[k]?.[0]||'المعدة')+' · '+(buildings[k]?.[1]||'تظهر بحسب حالتها داخل المزرعة.');
+ }else if(target?.kind==='plot'){
+  const crop=state?.plots.find((p,i)=>(p.slot??i)===target.slot);
+  box.textContent='قطعة '+num(target.slot+1)+' · '+(crop?product(crop.item)+(crop.end<=now()?' جاهز للحصاد':' قيد النمو'):'أرض فاضية للزراعة');
+ }else box.textContent='منظر قريب للمرعى. اضغط على حيوان أو قطعة أرض أو معدة للتركيز عليها.';
+}
+$('zoom').onclick=()=>{zoomed=!zoomed;sceneFocus=null;showSceneFocus()};
+$('barnLook')?.addEventListener('click',()=>{
+ sceneFocus={kind:'machine',key:'barn',x:750,y:326};zoomed=true;showSceneFocus();
+});
+$('terrain').onclick=ev=>{
+ if(!state||active!=='world')return;
+ const hit=window.FarmScene?.pick?.($('terrain'),ev.clientX,ev.clientY);if(!hit)return;
+ if(hit.kind==='ground'&&!zoomed)return;
+ sceneFocus=hit;zoomed=true;showSceneFocus();
+};
+
 function renderWorld(){
  const s=state,project=s.project;
  $('worldDetails').innerHTML='<article class="card"><h2>وقت العمل</h2><div class="tags"><span class="tag">متبقي '+num(Math.floor(s.work/60))+' دقيقة و'+num(s.work%60)+' ث</span><span class="tag">يتجدد بعد '+timer(s.reset)+'</span><span class="tag">باب الحظيرة '+(s.door?'مغلق':'مفتوح')+'</span></div><p class="note">الإنتاج يكمل وأنت خارجها. المحفظة والتجميع متاحان إذا انتهى وقت العمل.</p></article>'+
@@ -240,6 +286,12 @@ function journey(s){
  $('stageGoal').textContent=next?'التالي: '+next.title+' عند '+num(next.target)+' عملة · باقي '+num(Math.max(0,next.target-p.peak)): 'وصلت إلى آخر مرحلة.';
  $('stageTip').textContent=(next||current)?.tip||'';
  $('stageList').innerHTML=p.stages.map((x,i)=>'<li>'+(i<=p.index?'✓ ':'')+esc(x.title)+' · '+num(x.target)+' عملة</li>').join('');
+ const gift=$('firstHarvestGift'),reward=s.milestoneGift;
+ if(gift){
+  gift.hidden=!reward||reward.status==='expired';
+  gift.textContent=reward?.status==='received'?'🎁 استلمت هدية الحصاد الأول: '+num(reward.amount)+' عملة.':
+   reward?'🎁 هدية '+num(reward.amount)+' عملة: احصد محصولًا وبلغ '+num(reward.target)+' عملة خلال أول ٣٠ يومًا.':'';
+ }
  card.hidden=false;
 }
 function yardControls(s){
@@ -274,9 +326,10 @@ function render(){
  for(const tab of document.querySelectorAll('#tabs [data-tab]')){
    tab.setAttribute('aria-selected',String(tab.dataset.tab===active));
  }
- if(active==='world')renderWorld();
+ if(active==='world'){renderWorld();showSceneFocus();}
  else $('panel').innerHTML=({animals:renderAnimals,build:renderBuild,market:renderMarket,estates:renderEstates,wallet:renderWallet,neighbors:renderNeighbors}[active]||renderAnimals)();
  refreshTimers();
+ window.FarmTutorial?.onState(state);
 }
 let lastWorldRefresh=0;
 function refreshTimers(){
@@ -303,7 +356,18 @@ setInterval(refreshTimers,500);
 function drawFrame(t){
  if(t-lastDraw>53&&state&&!document.hidden){
   lastDraw=t;
-  if(active==='world')window.FarmScene?.draw($('terrain'),state,t/1000,zoomed?1.16:1);
+  if(active==='world'&&sceneSnapshot){
+   sceneSnapshot.visualNow=now();
+   sceneSnapshot.inspectBarn=zoomed&&(sceneFocus?.key==='barn'||sceneFocus?.inside===true);
+   const target=zoomed?{zoom:1.72,x:sceneFocus?.x??584,y:(sceneFocus?.y??364)-16}:1;
+   window.FarmScene?.draw($('terrain'),sceneSnapshot,t/1000,target);
+  }
+  if(active==='world'&&audio?.state==='running'&&t-lastMachinery>8150){
+   const jobs=['mill','oven','dairy'].filter(k=>state.buildings[k]&&state.jobs[k]?.end>now());
+   if(jobs.length)playSound(machineSounds[jobs[machineCursor++%jobs.length]],.16);
+   lastMachinery=t;
+  }
+
   if(visiting&&$('modal').open)window.FarmScene?.draw($('visitCanvas'),{...visiting,phase:state.phase},t/1000,1);
   if(audio?.state==='running'&&(t-lastAnimal)>11000){
    const roster=state.animals.filter(a=>a.type!=='bee');

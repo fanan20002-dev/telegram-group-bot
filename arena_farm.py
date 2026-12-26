@@ -21,6 +21,7 @@ YARD_FIELDS=("animals","buildings","stock","plots","jobs","work","reset","door",
              "online","warn","warningAt","wolf","tab","produced")
 import farm_economy as e
 import arena_estates as estate
+import farm_rewards as rewards
 
 def install(db):
     db.executescript("""
@@ -61,6 +62,7 @@ def install(db):
     """)
     db.commit()
     estate.install(db)
+    rewards.install(db)
     path=next((r[2] for r in db.execute("PRAGMA database_list") if r[1]=="main"),"")
     if path.startswith("/var/data/"):
         logging.getLogger("groupbot.farm").info("Farm storage initialized on the mounted persistent disk")
@@ -363,7 +365,7 @@ def work_action(y,act,b):
         slot=b.get("slot",slots[0])
         if type(slot) is not int or slot not in slots:raise e.FarmError("اختر قطعة أرض فاضية.")
         seed,_,sec=e.CROPS[q]
-        e.take(s,seed,1);e.work(s,30);s["plots"].append(dict(id=e.ident(),slot=slot,item=q,end=y.t+sec-15*e.level(s,"well"),watered=False))
+        e.take(s,seed,1);e.work(s,30);s["plots"].append(dict(id=e.ident(),slot=slot,item=q,started=y.t,end=y.t+sec-15*e.level(s,"well"),watered=False))
     elif act=="water":
         plot=next((p for p in s["plots"] if p["id"]==b.get("id")),None)
         if not e.level(s,"well"):raise e.FarmError("ابنِ البئر أولًا.")
@@ -373,6 +375,7 @@ def work_action(y,act,b):
         plot=next((p for p in s["plots"] if p["id"]==b.get("id")),None)
         if plot is None or plot["end"]>y.t:raise e.FarmError("المحصول لم يجهز.")
         e.put(s,plot["item"],e.CROPS[plot["item"]][1]);estate.produced(s,plot["item"]);s["plots"].remove(plot)
+        rewards.record_harvest(y)
     elif act=="build":
         key=b.get("building")
         if not isinstance(key,str) or key not in e.BUILDINGS:raise e.FarmError("المبنى غير متاح.")
@@ -625,7 +628,9 @@ def dispatch(db,cid,user,name,action,body,*,is_bot_owner=False,guest=False):
                 db.execute("INSERT INTO farm_ops VALUES(?,?,?,?,?)",(cid,y.uid,op,action,t))
                 db.execute("DELETE FROM farm_ops WHERE cid=? AND uid=? AND at<?",(cid,y.uid,t-7*86400))
                 auto_debts(y)
+        reward=rewards.evaluate(y,allow_award=not frozen)
         result=cards(y,me,wolf,guest)
+        result["milestoneGift"]=reward
         if action=="find":
             uid,n,username=target(y,body.get("to"))
             if uid==y.uid:raise e.FarmError("اختر مزارعًا آخر.")
