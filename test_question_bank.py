@@ -144,6 +144,43 @@ class BankTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(room,await self.begin())
         self.assertEqual(len(self.s["used"]),bank.ROUNDS)
 
+    async def test_host_can_start_against_computer_and_member_can_still_join_late(self):
+        await self.begin()
+        cannot_start=await self.play(2,"bank_start_computer")
+        self.assertEqual(cannot_start["phase"],"lobby")
+        self.assertNotIn(bank.COMPUTER_ID,self.s["players"])
+        first=await self.play(1,"bank_start_computer")
+        self.assertEqual(first["phase"],"reading")
+        self.assertEqual(first["count"],2)
+        self.assertEqual(first["playerCount"],1)
+        self.assertTrue(any(p["computer"] and p["name"]=="الكمبيوتر" for p in first["people"]))
+        self.assertIsNone(self.s.get("computer_task"))
+        with patch.object(bank.random,"uniform",return_value=0),patch.object(bank.random,"random",return_value=0):
+            await self.next_phase()
+            computer=self.s.get("computer_task")
+            self.assertIsNotNone(computer)
+            await computer
+        result=await self.play(1)
+        self.assertTrue(result["winnerComputer"])
+        self.assertEqual(result["winner"],"الكمبيوتر")
+        self.assertEqual(result["points"],0)
+        joined=await self.play(2,"join")
+        self.assertTrue(joined["waitingRound"])
+        self.assertFalse(joined["canAnswer"])
+        await self.next_phase()
+        self.assertTrue((await self.play(2))["canAnswer"])
+        self.assertEqual((await self.play(2))["playerCount"],2)
+
+    async def test_computer_does_not_keep_abandoned_session_running(self):
+        await self.begin()
+        await self.play(1,"bank_start_computer")
+        await self.next_phase()
+        self.assertIsNotNone(self.s.get("computer_task"))
+        res=await self.play(1,"close_page",closeMatch=self.room)
+        self.assertTrue(res["closed"])
+        self.assertEqual(self.s["phase"],"cancelled")
+        self.assertIsNone(self.s.get("computer_task"))
+
     async def test_members_can_join_live_without_restarting_round_or_changing_old_scores(self):
         room=await self.begin()
         await self.play(2,"join")

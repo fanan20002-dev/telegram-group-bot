@@ -16,6 +16,8 @@ from question_bank_data import QUESTIONS
 
 ACTIVE = {}
 QUESTION_SECONDS = 30
+COMPUTER_ID = 0
+COMPUTER_NAME = "الكمبيوتر"
 READ_LEAD = 4.0
 ROUNDS = 30
 MAX_TIE_QUESTIONS = 3
@@ -108,6 +110,8 @@ async def on_timer(s,version):
         s["phase"]="open"
         s["opened_at"]=time.monotonic()
         arm(s, QUESTION_SECONDS)
+        if COMPUTER_ID in eligible_players(s):
+            start_computer_turn(s)
     elif phase=="open": grade(s,None)
     elif phase=="result": await after_result(s)
 
@@ -127,6 +131,7 @@ def close(s, message):
 def stop(s,message):
     import arcade_live as live
     if s.get("timer"):s["timer"].cancel()
+    cancel_computer_turn(s)
     s["deadline"]=0
     if ACTIVE.get(s["cid"]) is s:ACTIVE.pop(s["cid"])
     live.close(s,message)
@@ -138,7 +143,7 @@ def leave(s,uid):
     if s["phase"]=="lobby":
         if uid==s["host"]:return close(s,"ألغى المنظّم المسابقة قبل البداية.")
         s["players"].pop(uid)
-    elif not any(v not in s["departed"] for v in s["players"]):
+    elif not any(v!=COMPUTER_ID and v not in s["departed"] for v in s["players"]):
         close(s,"غادر جميع المتسابقين.")
     elif s.get("finalists") and uid in s["finalists"] and s.get("win") is None:
         eligible=eligible_players(s)
@@ -250,8 +255,42 @@ def speak(s, phrase):
     s["sound_job"]=asyncio.create_task(generate())
 
 
+def cancel_computer_turn(s):
+    task=s.pop("computer_task",None)
+    if task and task is not asyncio.current_task() and not task.done():task.cancel()
+
+
+def start_computer_turn(s):
+    cancel_computer_turn(s)
+    s["computer_task"]=asyncio.create_task(computer_answer(s,s["stamp"]))
+
+
+async def computer_answer(s,stamp):
+    try:
+        await asyncio.sleep(random.uniform(6,18))
+        if not alive(s) or s["stamp"]!=stamp or s["phase"]!="open" or time.monotonic()>=s["deadline"]:
+            return
+        difficulty=4 if s.get("finalists") else min(4,(s["round"]-1)//6)
+        odds=.74-difficulty*.055
+        choice=s["correct"] if random.random()<odds else random.choice([i for i in range(4) if i!=s["correct"]])
+        answer(s,COMPUTER_ID,choice)
+    except asyncio.CancelledError:
+        return
+
+
+def answer(s,uid,choice):
+    if s["phase"]!="open" or uid not in eligible_players(s):return
+    if time.monotonic()>=s["deadline"]:
+        grade(s,None)
+    elif uid not in s["attempted"] and type(choice) is int and 0<=choice<4:
+        s["attempted"].add(uid)
+        if choice==s["correct"]:grade(s,uid)
+        elif all(v in s["attempted"] for v in eligible_players(s)):grade(s,None)
+
+
 def grade(s,uid):
     if s["phase"]!="open":return
+    cancel_computer_turn(s)
     s.update(phase="result",win=uid,clip=None,applause_at=time.monotonic()+2 if uid is not None else None)
     if uid is not None:
         p=s["players"][uid]
@@ -298,7 +337,7 @@ def finish(s,winner=None,tie_draw=False):
         name=million_result_voice.phrase(s["players"][winner]["name"],True,0).split(". إجابة صحيحة.",1)[0].removeprefix("ممتاز").strip()
         speak(s,f"انتهت مسابقة بنك الأسئلة. ألف مبروك {name}، أنت الفائز!" if name else
               "انتهت مسابقة بنك الأسئلة. ألف مبروك للفائز!")
-        s["photo_job"]=asyncio.create_task(photo(s,winner))
+        if winner!=COMPUTER_ID:s["photo_job"]=asyncio.create_task(photo(s,winner))
     stop(s,"انتهت المسابقة.")
 
 
@@ -312,7 +351,7 @@ def view(s,uid,client_roster=None):
     waiting=bool(p and not finalists and s["phase"] in CHAT_PHASES and p.get("first_round",1)>s["round"] and s["round"]>0)
     chat_live=s["phase"] in CHAT_PHASES and p is not None
     chat=[dict(name=s["players"].get(sender,{}).get("name","لاعب"),mine=sender==uid,text=text) for sender,text in list(s["messages"])[-14:]] if chat_live else []
-    people=[dict(name=p["name"],score=p["correct"],host=u==s["host"],left=u in s["departed"]) for u,p in s["players"].items()] if client_roster!=s["roster_version"] else None
+    people=[dict(name=p["name"],score=p["correct"],host=u==s["host"],computer=u==COMPUTER_ID,left=u in s["departed"]) for u,p in s["players"].items()] if client_roster!=s["roster_version"] else None
     return dict(phase=s["phase"], stamp=s.get("stamp",s["id"]), match=s["id"],
         round=s["round"], total=ROUNDS, tieRound=s.get("tie_round",0),
         finalists=[s["players"][u]["name"] for u in finalists], canAnswer=uid in eligible_players(s),
@@ -323,7 +362,7 @@ def view(s,uid,client_roster=None):
         prompt=s.get("prompt") if show_question else None, flag=s.get("flag","") if show_question else "",
         options=s.get("choices",[]) if show_question and s["phase"] in ("open","result") else [], chat=chat,
         correct=s.get("correct") if show_question and result else None, applauseIn=(s["applause_at"]-time.monotonic()) if s.get("applause_at") else None, winner=winner["name"] if winner else None,
-        winnerScore=winner["correct"] if winner else None,
+        winnerScore=winner["correct"] if winner else None,winnerComputer=s.get("win")==COMPUTER_ID,
         leaders=[dict(name=s["players"][u]["name"],points=s["players"][u]["correct"]) for u in ranked_ids[:8] if s["players"][u]["correct"]],
         share=f"https://t.me/{s['bot'].username}?start=arena_{s['id']}" if p and can_join(s,uid) else None)
 
@@ -337,8 +376,12 @@ async def play(A,s,user,action,body,denied):
         if not body.get("page"):raise denied("أعد فتح اللعبة.")
         add_player(A,s,user)
         s["pages"][uid]=body["page"]
-    elif action=="bank_start" and phase=="lobby" and uid==s["host"]:
-        if len(s["players"])<2:return dict(view(s,uid,body.get("roster")),notice="انتظر دخول لاعب آخر على الأقل.")
+    elif action in ("bank_start","bank_start_computer") and phase=="lobby" and uid==s["host"]:
+        if action=="bank_start_computer":
+            s["players"][COMPUTER_ID]=dict(name=COMPUTER_NAME,correct=0,speed=0.0,first_round=1)
+            s["roster_version"]+=1
+        elif len(s["players"])<2:
+            return dict(view(s,uid,body.get("roster")),notice="انتظر دخول لاعب آخر، أو ابدأ ضد الكمبيوتر.")
         if s.get("timer"):s["timer"].cancel()
         await question(s)
     elif action=="bank_stop" and uid==s["host"] and phase not in ("finished","cancelled"):
@@ -356,14 +399,7 @@ async def play(A,s,user,action,body,denied):
         import arcade_live as live
         live.store_chat(s,uid,body.get("text"))
     elif action=="bank_answer" and p and phase=="open" and uid in eligible_players(s) and stamp==s.get("stamp"):
-        choice=body.get("choice")
-        if time.monotonic() >= s["deadline"]:
-            grade(s,None)
-        elif uid not in s["attempted"] and type(choice) is int and 0<=choice<4:
-            s["attempted"].add(uid)
-            if choice==s["correct"]:grade(s,uid)
-            elif all(v in s["attempted"] for v in eligible_players(s)):
-                grade(s,None)
+        answer(s,uid,body.get("choice"))
     elif action=="bank_prompt" and p and stamp==s.get("stamp"):
         if not (phase=="tie_intro" or phase=="reading" and uid in eligible_players(s)):
             return {"audio":None}

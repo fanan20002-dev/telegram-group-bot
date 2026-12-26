@@ -65,6 +65,7 @@ ASSETS={
  "/bank/":("bank.html","text/html; charset=utf-8"),
  "/bank/style.css":("bank.css","text/css; charset=utf-8"),
  "/bank/main.js":("bank.js","application/javascript; charset=utf-8"),
+ "/bank/studio-live.webp":("bank_studio_live.webp","image/webp"),
  "/bank/studio.webp":("bank_studio.webp","image/webp"),
  "/pool/":("pool.html","text/html; charset=utf-8"),
  "/pool/style.css":("pool.css","text/css; charset=utf-8"),
