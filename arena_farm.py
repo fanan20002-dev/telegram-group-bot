@@ -6,6 +6,19 @@ from contextlib import contextmanager
 OWNER_START_COINS=50_000
 MAIL_DAILY_LIMIT=10
 SAUDI_OFFSET=3*3600
+SECOND_YARD_PRICE=50_000
+MILESTONES=(
+    (500,"البداية","ازرع القمح والطماطم واجمع أول بيض وحليب."),
+    (1_500,"الحصاد الأول","وسّع المخزن وبع الفائض بعد كل حصاد."),
+    (5_000,"مزارع منتج","ابنِ المطحنة وابدأ تصنيع الدقيق والعلف."),
+    (15_000,"تاجر القرية","نوّع البضاعة بالخبز والألبان واعرض الفائض."),
+    (30_000,"مزرعة مزدهرة","وسّع الحظيرة وطوّر البئر لزيادة الإنتاج."),
+    (SECOND_YARD_PRICE,"جاهز للتوسّع","إذا بقي معك ٥٠ ألف عملة، تقدر تشتري المزرعة الثانية."),
+    (100_000,"رائد الزراعة","وزّع الزراعة والتصنيع بين المزرعتين لزيادة الإنتاج."),
+    (250_000,"عميد المزارعين","وصلت لأعلى مرحلة. كمل تطوير المزرعتين وتجارتك."),
+)
+YARD_FIELDS=("animals","buildings","stock","plots","jobs","work","reset","door",
+             "online","warn","warningAt","wolf","tab")
 import farm_economy as e
 
 def install(db):
@@ -56,11 +69,31 @@ class Yard:
         self.db=db;self.cid=cid;self.uid=uid;self.t=t
         row=db.execute("SELECT state FROM farm_yards WHERE cid=? AND uid=?",(cid,uid)).fetchone()
         self.s=e.decode(row[0]) if row else None
+        self.root=self.s
+        self.number=1
+
+    def select(self,number):
+        if type(number) is not int or number not in (1,2):
+            raise e.FarmError("اختر المزرعة الأولى أو الثانية.")
+        self.root=self.s
+        if number==2:
+            second=self.root.get("second")
+            if not isinstance(second,dict):raise e.FarmError("ما اشتريت المزرعة الثانية.")
+            self.s={k:v for k,v in self.root.items() if k not in YARD_FIELDS}
+            self.s.update(second)
+        self.number=number
 
     def write(self):
+        remember_balance(self.s)
+        if self.number==1:
+            root=self.s
+        else:
+            root=self.root
+            root.update((k,v) for k,v in self.s.items() if k not in YARD_FIELDS and k!="second")
+            root["second"]={k:self.s[k] for k in YARD_FIELDS if k in self.s}
         self.db.execute("""INSERT INTO farm_yards(cid,uid,state,updated) VALUES(?,?,?,?)
          ON CONFLICT(cid,uid) DO UPDATE SET state=excluded.state,updated=excluded.updated""",
-                        (self.cid,self.uid,e.encode(self.s),self.t))
+                        (self.cid,self.uid,e.encode(root),self.t))
 
     def log(self,n,msg):
         self.db.execute("INSERT INTO farm_log(cid,uid,at,amount,reason) VALUES(?,?,?,?,?)",
@@ -182,6 +215,43 @@ def open_yard(db,cid,user,name,t,*,is_bot_owner=False):
             y.log(bonus,"استكمال رصيد بداية المزرعة لمالك البوت")
     return y,{"serial":f"{n:04d}","name":title}
 
+def remember_balance(s):
+    s["highestBalance"]=max(s.get("highestBalance",0),s["coins"])
+
+
+def progression(s):
+    peak=max(s["coins"],s.get("highestBalance",0))
+    stage=max((i for i,(target,_,_) in enumerate(MILESTONES) if peak>=target),default=-1)
+    return {"index":stage,"peak":peak,
+            "stages":[{"target":target,"title":title,"tip":tip} for target,title,tip in MILESTONES]}
+
+
+def buy_second_yard(y):
+    if y.s.get("second") or y.number!=1:
+        raise e.FarmError("المزرعة الثانية موجودة بالفعل.")
+    if y.s["coins"]<SECOND_YARD_PRICE:
+        raise e.FarmError("شراء المزرعة الثانية يحتاج ٥٠ ألف عملة.")
+    fresh=e.start(y.t)
+    e.spend(y.s,SECOND_YARD_PRICE)
+    y.s["second"]={k:fresh[k] for k in YARD_FIELDS if k in fresh}
+    y.log(-SECOND_YARD_PRICE,"شراء المزرعة الثانية")
+    y.s["notice"]="اشتريت المزرعة الثانية. تقدر تتنقل بين المزرعتين من أعلى الصفحة."
+
+
+def owned_animal(y,aid):
+    # A loan may pledge livestock from either plot. Keep the account and
+    # collection together when transferring collateral after maturity.
+    site_lists=[y.s["animals"]]
+    if y.number==1 and y.s.get("second"):
+        site_lists.append(y.s["second"]["animals"])
+    elif y.number==2:
+        site_lists.append(y.root["animals"])
+    for animals in site_lists:
+        for a in animals:
+            if a["id"]==aid:return animals,a
+    raise e.FarmError("الحيوان غير موجود في المزرعتين.")
+
+
 def timed_units(y,t):
     for name,job in list(y.s["jobs"].items()):
         if not name.startswith("build:") or t<job["end"]:continue
@@ -233,7 +303,8 @@ def cards(y,me,warning,guest=False):
                 barn=e.barn(s),field=e.plots(s),stockSpace=e.space(s),locked=sorted(locked(y)),neighbors=neighbors,
                 listing=[] if guest else listing,debts=[] if guest else debts,ledger=logs,mail=mail,mailLeft=max(0,MAIL_DAILY_LIMIT-mail_count(y.db,y.uid,y.t)),
                 guest=guest,project={"done":True} if guest else project_view(y),
-                prices={k:e.price(s,k) for k in e.BUILDINGS})
+                prices={k:e.price(s,k) for k in e.BUILDINGS},yard=y.number,
+                yards=2 if s.get("second") else 1,yardPrice=SECOND_YARD_PRICE,progress=progression(s))
 
 def barn_action(y,act,b):
     s=y.s
@@ -426,14 +497,14 @@ def loan_action(y,act,b):
         elif not amount:y.s["notice"]="ما فيه رصيد متاح للخصم."
     elif am_lender and act=="loan_asset":
         if y.t<due:raise e.FarmError("الضمان لا يُنفّذ قبل موعد السداد.")
-        seized=[e.pet(other.s,k) for k in e.decode(assets)]
-        valuation=sum(e.ANIMALS[a["type"]][5] for a in seized)
+        seized=[owned_animal(other,k) for k in e.decode(assets)]
+        valuation=sum(e.ANIMALS[a["type"]][5] for _,a in seized)
         if valuation<left:raise e.FarmError("قيمة الضمان لا تغطي المتبقي؛ استخدم خيارات السداد.")
         if len(y.s["animals"])+len(seized)>e.barn(y.s):raise e.FarmError("وسّع حظيرتك حتى تتسع للحيوانات المرهونة.")
         excess=valuation-left
         if excess:move(y,other,excess,"إرجاع فائض قيمة الضمان لصاحبه")
-        for a in seized:
-            other.s["animals"].remove(a);a["inside"]=True;y.s["animals"].append(a)
+        for animals,a in seized:
+            animals.remove(a);a["inside"]=True;y.s["animals"].append(a)
         other.write()
         y.log(0,"استلام ضمان بقيمة "+str(valuation))
         other.log(0,"تنفيذ الضمان المتفق عليه")
@@ -476,7 +547,7 @@ WORK_ACTIONS={"plant","water","harvest","build","craft","craft_take"}
 EXCHANGE={"buy","sell","list","unlist","buy_offer"}
 SOCIAL={"visit","transfer","message","block","find","mail_block"}
 DEBT={"loan_offer","loan_accept","loan_decline","loan_pay","loan_collect","loan_auto","loan_asset","loan_extend","loan_extend_ok"}
-MUTATIONS=(BARN|WORK_ACTIONS|EXCHANGE|SOCIAL|DEBT|{"contribute"})-{"find","visit"}
+MUTATIONS=(BARN|WORK_ACTIONS|EXCHANGE|SOCIAL|DEBT|{"contribute","buy_yard"})-{"find","visit"}
 
 @contextmanager
 def farm_transaction(db):
@@ -495,7 +566,7 @@ def farm_transaction(db):
 def dispatch(db,cid,user,name,action,body,*,is_bot_owner=False,guest=False):
     t=e.now()
     if action not in MUTATIONS|SOCIAL|{"state","away"}:raise e.FarmError("الإجراء غير متاح.")
-    if guest and action not in BARN|WORK_ACTIONS|{"state","away","buy","sell","unlist","visit","message","mail_block"}:
+    if guest and action not in BARN|WORK_ACTIONS|{"state","away","buy","sell","unlist","visit","message","mail_block","buy_yard"}:
         raise e.FarmError("الميزة لأعضاء القروب. تقدر تدير مزرعتك وتبيع وتشتري من السوق المباشر.")
     with farm_transaction(db):
         if guest:
@@ -504,6 +575,8 @@ def dispatch(db,cid,user,name,action,body,*,is_bot_owner=False,guest=False):
             db.execute("DELETE FROM farm_guest_yards WHERE cid=? AND uid=?",(cid,user.id))
         y,me=open_yard(db,cid,user,name,t,is_bot_owner=is_bot_owner)
         db.execute("INSERT OR IGNORE INTO farm_view_keys VALUES(?,?,lower(hex(randomblob(12))))",(cid,user.id))
+        y.select(body.get("yard",1))
+        remember_balance(y.s)
         timed_units(y,t)
         session=body.get("tab")
         if isinstance(session,str) and e.INDEX_PATTERN.fullmatch(session) and session!=y.s.get("tab"):
@@ -523,6 +596,7 @@ def dispatch(db,cid,user,name,action,body,*,is_bot_owner=False,guest=False):
                 elif action in WORK_ACTIONS:work_action(y,action,body)
                 elif action in EXCHANGE:exchange(y,action,body)
                 elif action in DEBT:loan_action(y,action,body)
+                elif action=="buy_yard":buy_second_yard(y)
                 elif action in ("message","mail_block"):mail_action(y,action,body)
                 elif action in SOCIAL:social(y,action,body)
                 else:contribute(y,body)

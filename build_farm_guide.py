@@ -3,7 +3,7 @@ import html
 from pathlib import Path
 from PIL import Image,ImageDraw,ImageFont
 import farm_economy as e
-from arena_farm import OWNER_START_COINS
+from arena_farm import OWNER_START_COINS, SECOND_YARD_PRICE, MILESTONES
 
 def n(value):
     return format(value, ",").translate(str.maketrans("0123456789,", "٠١٢٣٤٥٦٧٨٩٬"))
@@ -50,6 +50,12 @@ PAGES=[
   upgrade_entry("store","السعة الكلية تبدأ بـ٤٨ وحدة ثم ٧٢، ٩٦، ١٢٠، ١٤٤."),
   upgrade_entry("land","الأرض تبدأ بـ٤ قطع، ثم ٦، ٨، ١٠، ١٢."),
   upgrade_entry("well","كل مستوى يقلل ١٥ ثانية عند الزراعة. بعد بناء البئر تقدر تسقي القطعة مرة لتقريب الحصاد.")]),
+ ("رحلة المزارع والمزرعة الثانية",[
+  ("هدف كل مرحلة","شريط رحلة المزارع يعرض المرحلة الحالية، والرصيد المطلوب للمرحلة التالية، وكم بقي للوصول. التقدم يعتمد على أعلى رصيد وصلت له؛ ما ينقص إذا اشتريت أو حولت."),
+  ("سلم المراحل الأول","؛ ".join(f"{title}: {n(coins)} عملة" for coins,title,_ in MILESTONES[:4])+"."),
+  ("المراحل المتقدمة","؛ ".join(f"{title}: {n(coins)} عملة" for coins,title,_ in MILESTONES[4:])+"."),
+  ("شراء مزرعة ثانية",f"من «مزارعي»، اختر شراء مزرعة ثانية إذا كان رصيد محفظتك الحالي يكفي: {n(SECOND_YARD_PRICE)} عملة تُخصم مرة واحدة. اختر أي مزرعة من أعلى الشاشة للتنقل."),
+  ("وش المشترك؟","يبقى الاسم والرقم والمحفظة نفسها. لكل مزرعة أرض وحيوانات ومخزن ومبانٍ ووقت عمل وعدادات إنتاج مستقلة. لا تُنشأ عضوية جديدة ولا يُصفّر رصيدك.")]),
  ("المباني والمعدات",[
   upgrade_entry("mill","بعد بيت مستوى ٢. "+recipe_info("flour")+" "+recipe_info("feed")),
   upgrade_entry("oven","بعد بيت مستوى ٢ وبناء المطحنة. "+recipe_info("bread")),

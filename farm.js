@@ -28,8 +28,8 @@ const readonly=new Set(['state','find','visit']);
 async function call(act='state',data={},silent=false){
  if(!tg?.initData||!group||busy)return null;
  busy=true;
- const body={group,action:'farm_'+act,tab:tabId,visible:!document.hidden,...data};
- const k=act+JSON.stringify(data);
+ const body={group,action:'farm_'+act,tab:tabId,visible:!document.hidden,yard:state?.yard??1,...data};
+ const k=body.yard+act+JSON.stringify(data);
  if(!readonly.has(act)){body.op=pending.get(k)||id();pending.set(k,body.op)}
  let clean=false;
  try{
@@ -160,6 +160,32 @@ function renderNeighbors(){
  (s.mail.length?s.mail.map(m=>'<div class="line"><div><small>'+person(m.mine?m.to:m.sender)+' · '+esc(tstamp(m.at))+'</small><p class="mline">'+esc(m.text)+'</p></div>'+
  (m.mine?'':button('mail_block',m.blocked?'إلغاء الحظر':'حظر الرسائل',{mail:m.id},true))+'</div>').join(''):'<p class="note">ما وصلتك رسائل.</p>')+'</article>';
 }
+function journey(s){
+ const card=$('journey'),p=s.progress;
+ if(!card||!Array.isArray(p?.stages)||!p.stages.length)return;
+ const current=p.stages[p.index];
+ const next=p.stages[p.index+1];
+ const base=current?.target||0;
+ $('stageName').textContent=current?current.title:'بداية الرحلة';
+ $('stageProgress').max=Math.max(1,(next?.target??p.peak)-base);
+ $('stageProgress').value=next?Math.max(0,Math.min(p.peak-base,$('stageProgress').max)):$('stageProgress').max;
+ $('stageGoal').textContent=next?'التالي: '+next.title+' عند '+num(next.target)+' عملة · باقي '+num(Math.max(0,next.target-p.peak)): 'وصلت إلى آخر مرحلة.';
+ $('stageTip').textContent=(next||current)?.tip||'';
+ $('stageList').innerHTML=p.stages.map((x,i)=>'<li>'+(i<=p.index?'✓ ':'')+esc(x.title)+' · '+num(x.target)+' عملة</li>').join('');
+ card.hidden=false;
+}
+function yardControls(s){
+ const control=$('yards');
+ if(!control)return;
+ const two=s.yards===2;
+ control.innerHTML='<small>مزارعي · نفس المحفظة</small><div class="buttons">'+
+  button('switch_yard','المزرعة الأولى',{yard:1},s.yard===2)+
+  (two?button('switch_yard','المزرعة الثانية',{yard:2},s.yard!==2):
+  button('buy_yard','شراء مزرعة ثانية · '+num(s.yardPrice||50000)+' عملة',{},true))+'</div>';
+ for(const b of control.querySelectorAll?.('[data-yard]')||[]){
+   b.setAttribute('aria-pressed',String(Number(b.dataset.yard)===(s.yard||1)));
+ }
+}
 function render(){
  if(!state)return;
  const usageBadge=$('gamePlayerCount'),usageCount=state.playerCount;
@@ -169,6 +195,7 @@ function render(){
  }
  if($('shareFarm'))$('shareFarm').hidden=!state.shareUrl;
  if($('guestFarmNotice'))$('guestFarmNotice').hidden=!state.guest;
+ yardControls(state);journey(state);
  $('app').hidden=false;$('who').textContent=state.me.name;$('serial').textContent=codeFmt(state.me.serial);$('money').textContent=num(state.coins)+' عملة';
  $('day').textContent=state.phase==='night'?'☾ ليل':state.phase==='dusk'?'🌇 غروب':'☀ نهار';
  $('nightLeft').textContent=state.phase==='night'?'الحظيرة '+(state.door?'مغلقة':'مفتوحة'):'حتى الليل '+num(Math.ceil(state.untilNight/60))+' د';
@@ -316,6 +343,25 @@ document.addEventListener('click',async ev=>{
  const d=b.dataset,a=d.act;
  if(['money_send','loan_prepare','letter'].includes(a)){visiting=null;farmForm(a,d.to||'');return}
  if(a==='visit'){await visit(d.key);return}
+ if(a==='switch_yard'){
+  const yard=Number(d.yard);
+  if(yard===state.yard||busy)return;
+  parkFarm();
+  await call('state',{yard});
+  return;
+ }
+ if(a==='buy_yard'){
+  const cost=state.yardPrice||50000;
+  form('شراء المزرعة الثانية','<p>تُخصم '+money(cost)+' من محفظتك المشتركة مرة واحدة. المزرعة الثانية لها أرض وحيوانات ومخزون ووقت عمل مستقل، وتبقى باسمك ورقمك.</p>',async()=>{
+    const purchased=await call('buy_yard');
+    if(!purchased){$('modalStatus').textContent=$('status').textContent;return}
+    closeModal();
+    parkFarm();
+    await call('state',{yard:2});
+  },'أكيد، اشتر المزرعة');
+  return;
+ }
+
  if(['buy','sell','list','contribute'].includes(a)){marketForm(a,d);return}
  if(a.startsWith('loan_')){debtForm(a,d);return}
  const params={...d};delete params.act;
@@ -336,7 +382,7 @@ function parkFarm(){
  if(!state||!group||!tg?.initData)return;
  fetch('/api/lounge',{method:'POST',credentials:'omit',cache:'no-store',keepalive:true,
   headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},
-  body:JSON.stringify({group,action:'farm_away',tab:tabId,visible:false})}).catch(()=>{});
+  body:JSON.stringify({group,action:'farm_away',tab:tabId,visible:false,yard:state.yard??1})}).catch(()=>{});
 }
 window.addEventListener('pagehide',parkFarm);
 document.addEventListener('visibilitychange',()=>{
