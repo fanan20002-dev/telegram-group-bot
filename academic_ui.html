@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light">
+<title>التقويم الجامعي</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="stylesheet" href="/academic/style.css?v=1">
+</head>
+<body><main class="shell">
+<nav aria-label="التطبيقات"><a class="back" id="back" href="/apps/">‹ التطبيقات التفاعلية</a></nav>
+<header class="hero"><p class="kicker">جامعة الملك فيصل <span aria-hidden="true">•</span> توقيت السعودية</p><h1>التقويم الجامعي</h1><p>تابع مواعيدك الأكاديمية، وفعّل تنبيه تيليجرام للمواعيد اللي تهمّك.</p></header>
+<section class="controls" aria-label="تصفية المواعيد">
+<label for="program">التقويم<select id="program"><option value="">كل التقويمات</option></select></label>
+<label for="filter">عرض المواعيد<select id="filter"><option value="current">القادمة والجارية</option><option value="upcoming">القادمة فقط</option><option value="active">الجارية فقط</option><option value="ended">المنتهية</option><option value="all">كل المواعيد</option></select></label>
+</section>
+<p id="status" class="status" role="status" aria-live="polite">جارٍ تحميل التقويم…</p>
+<p id="freshness" class="status" data-error="true" role="status" hidden></p>
+<button type="button" id="retry" hidden>إعادة المحاولة</button>
+<div id="events" aria-label="المواعيد"></div>
+<footer class="foot" id="footer" hidden><h2>المصادر الرسمية</h2><ul id="sources"></ul><p>العدّ التنازلي على توقيت السعودية. عندما لا تنشر الجامعة ساعة محددة، يظهر التاريخ فقط، ويُحسب وقت التنبيه من الساعة ٩ صباحًا بتوقيت السعودية كوقت مرجعي للتنبيه، وليس موعدًا رسميًا. رسائل التنبيه اختيارية وتصل في محادثة البوت بالخاص.</p></footer>
+</main>
+<script src="/academic/main.js?v=1" defer></script>
+</body>
+</html>
+
