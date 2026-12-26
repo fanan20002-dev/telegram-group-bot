@@ -32,6 +32,9 @@ TEXT_FIELDS=("name","major","level")
 SUB_FIELDS=("name","lecture","discussion")
 MASKS={"follow":28,"live":3,"homework":3}
 ASSETS={
+ "/apps/":("hub.html","text/html; charset=utf-8"),
+ "/apps/style.css":("hub.css","text/css; charset=utf-8"),
+ "/apps/main.js":("hub.js","application/javascript; charset=utf-8"),
  "/student":("student_ui.html","text/html; charset=utf-8"),
  "/student/":("student_ui.html","text/html; charset=utf-8"),
  "/student/app.css":("student_ui.css","text/css; charset=utf-8"),
@@ -242,6 +245,18 @@ def send(handler,status,content,ctype,extra=None):
     except (BrokenPipeError,ConnectionResetError):pass
 def response(handler,status,data):send(handler,status,encode(data).encode("utf-8"),"application/json; charset=utf-8")
 def handle_get(handler,path):
+    if path=="/apps/data.json":
+        import member_services as services
+        import saudi_prayer as prayer
+        day=services.now_riyadh().date()
+        ramadan=services.student_services.ramadan(day)
+        cities={}
+        for key,(name,_,_) in prayer.CITIES.items():
+            times=prayer.timings(day,key,ramadan)
+            cities[key]=[name,list(zip(prayer.NAMES,map(prayer.fmt,times)))]
+        readings=[services.adhkar(k).split("\n\n")[1:] for k in ("morning","evening")]
+        response(handler,200,{"cities":cities,"readings":readings})
+        return True
     spec=ASSETS.get(path)
     if not spec:return False
     name,ctype=spec
