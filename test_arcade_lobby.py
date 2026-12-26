@@ -91,21 +91,22 @@ class LoungeTests(unittest.IsolatedAsyncioTestCase):
         await lounge.launch(self.A,up,ctx,shared,self.token,"https://example.com")
         entry=send.await_args.kwargs["reply_markup"].inline_keyboard[0][0]
         self.assertEqual(entry.web_app.url,"https://example.com/farm/?group="+shared)
-        async def play(action="farm_state",key=shared,**fields):
+        async def play(action="farm_state",group_key=shared,**fields):
             data=await lounge.dispatch(self.A,self.bot,83,
-                {"group":key,"action":action,"uid":self.user.id,
+                {"group":group_key,"action":action,"uid":self.user.id,
                  "to":original["me"]["serial"],**fields},self.token,live.Denied)
             return data.get("farmState",data)
         mine=await play()
         self.assertNotEqual(mine["me"]["serial"],original["me"]["serial"])
         self.assertTrue(mine["guest"])
-        self.assertEqual(mine["neighbors"],[])
+        neighbor=mine["neighbors"][0]
+        self.assertEqual(set(neighbor),{"key","name"})
         self.assertEqual(mine["mail"],[])
         self.assertEqual(mine["listing"],[])
-        for forbidden in ("farm_visit","farm_transfer","farm_message","farm_contribute","farm_buy_offer","xo","state"):
+        for forbidden in ("farm_transfer","farm_contribute","farm_buy_offer","xo","state"):
             with self.assertRaises(live.Denied):await play(forbidden)
         for bad in (self.group,"f_"+self.group,shared+"z"):
-            with self.assertRaises(live.Denied):await play(key=bad)
+            with self.assertRaises(live.Denied):await play(group_key=bad)
         planted=await play("farm_plant",crop="wheat",op="guest-plant-test")
         self.assertEqual(len(planted["plots"]),1)
         self.assertEqual((await play())["me"],mine["me"])
@@ -113,15 +114,20 @@ class LoungeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM farm_yards").fetchone()[0],2)
         # A member cannot read or contact a private guest as a neighbor.
         regular=(await self.act("farm_state"))["farmState"]
-        self.assertEqual(regular["neighbors"],[])
+        self.assertEqual(set(regular["neighbors"][0]),{"key","name"})
         with self.assertRaises(live.Denied):await self.act("farm_visit",to=mine["me"]["serial"])
+        snapshot=(await play("farm_visit",key=neighbor["key"]))["visit"]
+        self.assertNotIn("serial",snapshot)
+        sent=await play("farm_message",text="مرحباً",op="guest-mail-test")
+        self.assertEqual(sent["mailLeft"],9)
+        self.assertEqual((await self.act("farm_state"))["farmState"]["mail"][0]["text"],"مرحباً")
         self.bot.get_chat_member.return_value.status="kicked"
         with self.assertRaises(live.Denied):await play()
         await lounge.launch(self.A,up,ctx,shared,self.token,"https://example.com")
         self.assertNotIn("reply_markup",send.await_args.kwargs)
         # If they later join, the same farm and number are reused.
         self.bot.get_chat_member.return_value.status="member"
-        joined=await play(key=self.group)
+        joined=await play(group_key=self.group)
         self.assertFalse(joined["guest"])
         self.assertEqual(joined["me"],mine["me"])
         self.assertEqual(joined["plots"],planted["plots"])

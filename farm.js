@@ -21,7 +21,7 @@ const animal=k=>assets[k]?.[0]||k;
 const money=n=>'<span class="tinycoin">'+num(n)+' ❋</span>';
 const timer=end=>'<span class="timer" data-end="'+Number(end||0)+'"></span>';
 const button=(act,label,params={},ghost=false)=>'<button type="button" '+(ghost?'class="ghost" ':'')+'data-act="'+esc(act)+'"'+Object.entries(params).map(([k,v])=>' data-'+k+'="'+esc(v)+'"').join('')+'>'+esc(label)+'</button>';
-const person=p=>esc(p.name)+' · <bdi class="numbers">'+codeFmt(p.serial)+'</bdi>';
+const person=p=>esc(p.name)+(p.serial?' · <bdi class="numbers">'+codeFmt(p.serial)+'</bdi>':'');
 function say(text,isError=false){clearTimeout(statusTimer);$('status').textContent=text||'';$('status').classList.toggle('warn',isError);if(text)statusTimer=setTimeout(()=>{$('status').textContent=''},6400)}
 function id(){return window.crypto?.randomUUID?.()??(Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2))}
 const readonly=new Set(['state','find','visit']);
@@ -153,9 +153,12 @@ function debtButtons(d){
 }
 function renderNeighbors(){
  const s=state;
- return '<article class="card"><h2>مزارع قريبة على الخريطة</h2><p class="note">قرب داخل اللعبة، مو موقع جغرافي. زيارة الجيران للعرض فقط.</p>'+button('find_neighbor','ابحث برقم المزارع',{},true)+
- (s.neighbors.length?s.neighbors.map(p=>'<div class="line"><span>'+person(p)+'</span><div class="buttons">'+button('visit','زيارة',{to:p.serial})+button('letter','راسل',{to:p.serial},true)+'</div></div>').join(''):'<p>أرسل لأعضاء القروب يدخلون المزرعة عشان تظهر لك مزارع جيران.</p>')+'</article>'+
- '<article class="card"><h2>بريد المزرعة</h2>'+(s.mail.length?s.mail.map(m=>'<div class="line"><div><small>'+person(m.mine?m.to:m.sender)+' · '+esc(tstamp(m.at))+'</small><p class="mline">'+esc(m.text)+'</p></div>'+(m.mine?'':'<div class="buttons">'+button('letter','رد',{to:m.sender.serial})+button('block','حظر الرسائل',{to:m.sender.serial},true)+'</div>')+'</div>').join(''):'<p class="note">ما وصلتك رسائل.</p>')+'</article>';
+ return '<article class="card"><h2>المزارع القريبة</h2><p class="note">هذه مزارع قريبة داخل اللعبة. الزيارة للمشاهدة ولا تظهر أرقام العضوية.</p>'+
+ (s.neighbors.length?s.neighbors.map(p=>'<div class="line"><span>'+person(p)+'</span>'+button('visit','زيارة',{key:p.key})+'</div>').join(''):'<p>ما فيه مزارع قريبة حتى الآن.</p>')+'</article>'+
+ '<article class="card"><h2>بريد المزرعة</h2><p class="note">أرسل فقط لرقم عضوية أعطاك إياه صاحبه. المتبقي اليوم: '+num(s.mailLeft)+' من ١٠. يتجدد عند منتصف الليل بتوقيت السعودية.</p>'+
+ (s.mailLeft===0?'':button('letter','رسالة برقم العضوية'))+
+ (s.mail.length?s.mail.map(m=>'<div class="line"><div><small>'+person(m.mine?m.to:m.sender)+' · '+esc(tstamp(m.at))+'</small><p class="mline">'+esc(m.text)+'</p></div>'+
+ (m.mine?'':button('mail_block',m.blocked?'إلغاء الحظر':'حظر الرسائل',{mail:m.id},true))+'</div>').join(''):'<p class="note">ما وصلتك رسائل.</p>')+'</article>';
 }
 function render(){
  if(!state)return;
@@ -170,10 +173,9 @@ function render(){
  $('day').textContent=state.phase==='night'?'☾ ليل':state.phase==='dusk'?'🌇 غروب':'☀ نهار';
  $('nightLeft').textContent=state.phase==='night'?'الحظيرة '+(state.door?'مغلقة':'مفتوحة'):'حتى الليل '+num(Math.ceil(state.untilNight/60))+' د';
  $('danger').hidden=!state.nightAlert;
- if(state.guest&&active==='neighbors')active='world';
  $('worldPanel').hidden=active!=='world';$('panel').hidden=active==='world';
  for(const tab of document.querySelectorAll('#tabs [data-tab]')){
-   tab.hidden=!!state.guest&&tab.dataset.tab==='neighbors';tab.setAttribute('aria-selected',String(tab.dataset.tab===active));
+   tab.setAttribute('aria-selected',String(tab.dataset.tab===active));
  }
  if(active==='world')renderWorld();
  else $('panel').innerHTML=({animals:renderAnimals,build:renderBuild,market:renderMarket,wallet:renderWallet,neighbors:renderNeighbors}[active]||renderAnimals)();
@@ -225,10 +227,14 @@ async function done(act,data){const a=await call(act,data);if(a)closeModal();els
 function digits(s){return String(s).trim().replace(/[٠-٩۰-۹]/g,c=>'٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹'.indexOf(c)%10)}
 function confirm(title,html,act,data){form(title,html,()=>done(act,data))}
 function farmForm(mode,initial=''){
- const titles={money_send:'تحويل عملات',loan_prepare:'إرسال عرض دين',find_neighbor:'البحث عن مزرعة',letter:'رسالة داخل المزرعة'};
- form(titles[mode],'<p class="note">راجع الاسم والرقم قبل الإرسال.</p>',async f=>{
+ const titles={money_send:'تحويل عملات',loan_prepare:'إرسال عرض دين',letter:'رسالة برقم العضوية'};
+ form(titles[mode],'<p class="note">'+(mode==='letter'?'اكتب رقم العضوية اللي أعطاك إياه صاحبه.':'راجع الاسم والرقم قبل الإرسال.')+'</p>',async f=>{
   const to=digits(f.get('to'));
   if(!/^\d{4}$/.test(to)){$('modalStatus').textContent='أدخل الرقم الرباعي.';return}
+  if(mode==='letter'){
+   const text=String(f.get('text'));
+   return confirm('إرسال رسالة','<p>إلى رقم العضوية <bdi>'+codeFmt(to)+'</bdi></p><p class="modal-msg">'+esc(text)+'</p>','message',{to,text});
+  }
   const hit=await call('find',{to},true);
   if(!hit?.found){$('modalStatus').textContent=$('status').textContent;return}
   const p=hit.found,lead='<p>المزارع: <strong>'+person(p)+'</strong></p>';
@@ -239,23 +245,17 @@ function farmForm(mode,initial=''){
    const amount=Number(f.get('amount')),due=Math.floor(new Date(f.get('due')).getTime()/1000);
    if(!Number.isFinite(due)){$('modalStatus').textContent='اختر تاريخ سداد صحيح.';return}
    confirm('مراجعة عرض الدين',lead+'<p>المبلغ: '+money(amount)+' · موعد السداد '+esc(tstamp(due))+'.</p><p>لا يُصرف المبلغ إلا إذا وافق اللاعب واختار الحيوانات المرهونة. العقد بلا فوائد.</p>','loan_offer',{to,amount,due});
-  }else if(mode==='letter'){
-   const text=String(f.get('text'));
-   confirm('إرسال رسالة',lead+'<p class="modal-msg">'+esc(text)+'</p>','message',{to,text});
-  }else{
-   form('مزرعة الجار',lead+'<div class="buttons">'+button('visit','زيارة للقراءة فقط',{to})+button('letter','راسل',{to})+'</div>');
   }
  },'مراجعة');
- fields(field('to','رقم المزارع','text','inputmode="numeric" maxlength="4" value="'+esc(initial)+'"')+
+ fields(field('to','رقم المزارع','text','inputmode="numeric" maxlength="4" value="'+esc(mode==='letter'?'':initial)+'"')+
     (mode==='money_send'||mode==='loan_prepare'?field('amount','المبلغ بالعملات الافتراضية','number','min="1" max="'+(mode==='loan_prepare'?1200:1500)+'"'): '')+
     (mode==='loan_prepare'?field('due','تاريخ ووقت السداد','datetime-local'): '')+
     (mode==='letter'?'<label>رسالتك<textarea name="text" maxlength="240" rows="3" required></textarea></label>':''));
 }
-async function visit(to){
- const r=await call('visit',{to},true);if(!r?.visit)return;
+async function visit(key){
+ const r=await call('visit',{key},true);if(!r?.visit)return;
  visiting=r.visit;
- form('مزرعة '+r.visit.name,'<p>'+person(r.visit)+' · زيارة فقط</p><canvas id="visitCanvas" width="720" height="420" aria-label="مزرعة الجار"></canvas><p class="note">المشاهدة فقط. لا يمكنك الحصاد أو تغيير أي شيء.</p>'+button('letter','راسل صاحب المزرعة',{to}));
- // form() does not change the visiting state.
+ form('مزرعة '+r.visit.name,'<p>'+person(r.visit)+' · زيارة فقط</p><canvas id="visitCanvas" width="720" height="420" aria-label="مزرعة الجار"></canvas><p class="note">المشاهدة فقط؛ ما تقدر تحصد أو تغيّر شيء، ورقم صاحب المزرعة ما يظهر هنا.</p>');
 }
 function marketForm(a,d){
  const k=d.item;
@@ -297,7 +297,7 @@ function shareFarm(){
  const link=state?.shareUrl;
  if(typeof link!=='string'||!/^https:\/\/t\.me\/[A-Za-z0-9_]+(?:\?start=lounge_f_|\/[A-Za-z0-9_]+\?startapp=f_)[0-9]+_[a-f0-9]{32}$/.test(link))return;
  const share='https://t.me/share/url?url='+encodeURIComponent(link)+'&text='+encodeURIComponent('🌾 العب مزرعتي: افتح مزرعتك بحسابك داخل القروب.');
- form('مشاركة مزرعتي','<p>أرسل الرابط لزميلك. يفتح مزرعته بحسابه، وما يعطيه صلاحية على مزرعتك أو يضيفه للقروب. الضيف يزرع ويتاجر مع السوق المباشر فقط.</p><label>رابط اللعبة<input id="farmInviteUrl" readonly dir="ltr" value="'+esc(link)+'"></label><p><a href="'+esc(share)+'" target="_blank" rel="noopener noreferrer">شارك في تيليجرام</a></p>',async()=>{
+ form('مشاركة مزرعتي','<p>أرسل الرابط لزميلك. يفتح مزرعته بحسابه، وما يعطيه صلاحية على مزرعتك أو يضيفه للقروب. الضيف يزرع ويزور المزارع للمشاهدة ويتاجر مع السوق المباشر.</p><label>رابط اللعبة<input id="farmInviteUrl" readonly dir="ltr" value="'+esc(link)+'"></label><p><a href="'+esc(share)+'" target="_blank" rel="noopener noreferrer">شارك في تيليجرام</a></p>',async()=>{
    const input=$('farmInviteUrl');
    try{
      await navigator.clipboard.writeText(link);
@@ -314,12 +314,13 @@ document.addEventListener('click',async ev=>{
  const b=ev.target.closest('[data-act]');if(!b||!state)return;
  unlock();
  const d=b.dataset,a=d.act;
- if(['money_send','loan_prepare','find_neighbor','letter'].includes(a)){visiting=null;farmForm(a,d.to||'');return}
- if(a==='visit'){await visit(d.to);return}
+ if(['money_send','loan_prepare','letter'].includes(a)){visiting=null;farmForm(a,d.to||'');return}
+ if(a==='visit'){await visit(d.key);return}
  if(['buy','sell','list','contribute'].includes(a)){marketForm(a,d);return}
  if(a.startsWith('loan_')){debtForm(a,d);return}
  const params={...d};delete params.act;
  if('offer' in params)params.offer=Number(params.offer);
+ if('mail' in params)params.mail=Number(params.mail);
  if('slot' in params)params.slot=Number(params.slot);
  if(a==='buy_animal'||a==='build'||a==='buy_offer'||a==='sell_animal'||a==='block'){
   const terms=a==='buy_animal'?esc(assets[d.species]?.[0])+' · '+money(assets[d.species]?.[1]):a==='build'?esc(buildings[d.building]?.[0])+' · '+money(state.prices[d.building]):a==='buy_offer'?money(state.listing.find(o=>o.id===params.offer)?.total):a==='sell_animal'?'بيع الحيوان نهائيًا من المزرعة.':'تغيير حظر التواصل مع صاحب هذه المزرعة.';
