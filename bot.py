@@ -4178,7 +4178,7 @@ async def start(update, context):
             "⚙️ للوصول إلى لوحة الإدارة وإدارة الخدمات، استخدم الأمر:\n\n"
             "/panel\n\n"
             "✨ حــمــايــة مــوثــوقــة، وإدارة مــنــظــمــة، وتــحــكــم أكــثــر كــفــاءة.",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🎓 حاسبة المعدل",callback_data="svc:student:gpa"),InlineKeyboardButton("📋 جدول المتابعة",callback_data="svc:student:study")],[InlineKeyboardButton("🕋 مواقيت الصلاة",callback_data="svc:p:menu"),InlineKeyboardButton("📒 دفتر ملاحظاتي",callback_data="svc:student:notes")]])
+            reply_markup=InlineKeyboardMarkup(member_services.public_rows())
         )
     else:
         register_group(update.effective_chat, update.effective_user)
