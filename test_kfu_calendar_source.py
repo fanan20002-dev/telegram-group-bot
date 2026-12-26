@@ -41,6 +41,15 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(day_only["end"], src.stamped(date(2027,1,13)))
         self.assertFalse(day_only["endTimed"])
 
+    def test_study_start_with_hidden_span_is_single_day(self):
+        fixture = distance(start="2027/01/10", end="2027/01/12").replace(
+            json.dumps(TITLE), json.dumps("بداية الدراسة للفصل الدراسي الأول"))
+        point=src.parse_events(fixture)[0]
+        self.assertTrue(point["point"])
+        self.assertEqual(point["startDate"],"2027-01-10")
+        self.assertEqual(point["endDate"],"2027-01-10")
+        self.assertEqual(point["end"],src.stamped(date(2027,1,11)))
+
     def test_times_not_inferred_without_official_note(self):
         reg = src.parse_events(distance(note=False))[0]
         self.assertFalse(reg["startTimed"])

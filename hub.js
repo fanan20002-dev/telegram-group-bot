@@ -9,7 +9,7 @@ const labels=['الساعة','التقويم','أذكار الصباح','أذك�
 const fmt=(d,opts,lang='ar-SA-u-ca-gregory')=>d.toLocaleDateString(lang,{timeZone:'Asia/Riyadh',...opts})
 const dateText=d=>fmt(d,{dateStyle:'full'})+' • '+fmt(d,{dateStyle:'long'},'ar-SA-u-ca-islamic-umalqura')
 const saudiTime=(date,seconds=true)=>date.toLocaleTimeString('ar-SA-u-nu-arab',{timeZone:'Asia/Riyadh',hourCycle:'h12',hour:'numeric',minute:'2-digit',second:seconds?'2-digit':undefined})
-let city='riyadh',index=[0,0],selected,screen=-1,version=0
+let city='riyadh',index=[0,0],selected,screen=-1,version=0,academicNew=false,academicCheck=0
 function tick(){
  const now=new Date()
  $('clock').textContent=saudiTime(now)
@@ -22,11 +22,27 @@ function display(html){
  $('view').innerHTML=html
  $('view').getAnimations().forEach(a=>{a.cancel();a.play()})
 }
+function paintAcademicNews(){
+ const badge=$('academic-new');if(badge)badge.hidden=!academicNew;
+}
+async function refreshAcademicNews(){
+ if(Date.now()-academicCheck<60000)return;
+ academicCheck=Date.now();
+ try{
+  const res=await fetch('/api/academic',{method:'POST',headers:{'Content-Type':'application/json'},
+   cache:'no-store',body:JSON.stringify({action:'news'}),signal:AbortSignal.timeout?.(7000)});
+  if(!res.ok)return;
+  const data=await res.json();
+  academicNew=Array.isArray(data.news)&&data.news.length>0;
+  paintAcademicNews();
+ }catch{}
+}
 function home(){
  window.scrollTo(0,0)
  screen=-1;version++;tg?.BackButton?.hide();$('home').hidden=true
- display('<h2>تطبيقاتي</h2><div class="grid">'+labels.map((l,i)=>'<button><i>'+['🕒','📅','🌤️','🌙','🕌','📝','🎓','📚','🌦️','✅','🎂','🗓️','💱','📏','⏳','📖','🎓'][i]+'</i>'+l+'</button>').join('')+'</div>')
+ display('<h2>تطبيقاتي</h2><div class="grid">'+labels.map((l,i)=>'<button><i>'+['🕒','📅','🌤️','🌙','🕌','📝','🎓','📚','🌦️','✅','🎂','🗓️','💱','📏','⏳','📖','🎓'][i]+'</i>'+(i===16?'<span><strong id="academic-new" hidden>جديد<br></strong>'+l+'</span>':l)+'</button>').join('')+'</div>')
  document.querySelectorAll('.grid button').forEach((b,i)=>b.onclick=()=>openApp(i))
+ paintAcademicNews();void refreshAcademicNews();
 }
 $('home').onclick=home;tg?.BackButton?.onClick(home);$('hero').onclick=()=>openApp(0)
 function calendar(){
@@ -77,6 +93,7 @@ async function openApp(i){
  }catch(e){if(ticket===version){display('<button id="retry">تعذّر التحميل، اضغط للمحاولة مجددًا</button>');$('retry').onclick=()=>openApp(i)}}
 }
 home()
+setInterval(()=>{if(screen===-1&&!document.hidden)void refreshAcademicNews()},60000)
 const iso=()=>fmt(new Date(),{},'sv-SE'), dayMs=86400000
 const field=(id,title,type='number',value='')=>`<label>${title}<input id="${id}" type="${type}" value="${value}"></label>`
 const pick=(id,title)=>`<label>${title}<select id="${id}"></select></label>`
