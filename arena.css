@@ -168,3 +168,7 @@ header small{color:var(--accent);font-weight:650}
 .question-hud strong small{display:inline;font-size:.55em}
 .question-hud .question-time{margin-inline-start:auto;text-align:center}
 .question-hud .clock{margin-top:3px;font-size:clamp(23px,6vw,32px);line-height:1.1;padding:4px 10px}
+
+.duel-rival,.duel-final li{display:flex;justify-content:space-between;align-items:center;gap:10px;border:1px solid var(--edge);background:#102638;border-radius:11px;padding:9px 12px;margin:8px 0;overflow-wrap:anywhere}
+.duel-rival strong,.duel-final strong{color:#ffe0a1;text-align:end;flex-shrink:0;font-variant-numeric:tabular-nums}
+.duel-final{list-style:none;padding:0;text-align:start}
