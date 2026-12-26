@@ -46,20 +46,20 @@ function syncQuizMusic(){
 }
 try{tg?.ready();tg?.expand();tg?.setHeaderColor?.('#092b32');tg?.setBackgroundColor?.('#092b32')}catch{}
 try{sound=localStorage.arenaAudio!=='off'}catch{}
-let questionSource, questionRequest, questionHeard=''
+const questionSources=new Set()
+let questionRequest, questionHeard=''
 function stopQuestionVoice(retry=false){
  questionRequest=null
  if(retry)questionHeard=''
- if(!questionSource)return
- const source=questionSource;questionSource=null
- try{source.stop();source.disconnect()}catch{}
+ for(const source of questionSources){try{source.stop();source.disconnect()}catch{}}
+ questionSources.clear()
 }
 function syncQuestionVoice(){
  const s=previous
  if(!sound||audio?.state!=='running'||document.hidden||s?.kind!=='million'||s.phase!=='reading'){
   stopQuestionVoice();return
  }
- if(questionRequest||questionSource||questionHeard===s.stamp)return
+ if(questionRequest||questionSources.size||questionHeard===s.stamp)return
  const job={stamp:s.stamp}, requested=performance.now()
  questionRequest=job
  postArena('quiz_prompt_audio',{stamp:job.stamp})
@@ -67,18 +67,24 @@ function syncQuestionVoice(){
   .then(async data=>{
    if(!data?.audio||questionRequest!==job)return
    const arrived=performance.now()
-   const clip=await audio.decodeAudioData(Uint8Array.from(atob(data.audio),c=>c.charCodeAt(0)).buffer)
+   const decode=b=>audio.decodeAudioData(Uint8Array.from(atob(b),c=>c.charCodeAt(0)).buffer)
+   const [clip,stake]=await Promise.all([decode(data.audio),data.stakeAudio?decode(data.stakeAudio).catch(()=>null):null])
    if(questionRequest!==job||previous?.stamp!==job.stamp||previous.phase!=='reading'||!sound||document.hidden)return
-   const transport=Math.min(.28,(arrived-requested)/2000)
-   const starts=data.startsIn-transport-(performance.now()-arrived)/1000
-   const offset=Math.max(0,-starts)
-   if(offset>=clip.duration)return
-   const source=audio.createBufferSource(), gain=audio.createGain()
-   gain.gain.value=.95;source.buffer=clip
-   source.connect(gain);gain.connect(audio.destination)
-   questionSource=source;questionHeard=job.stamp
-   source.onended=()=>{source.disconnect();gain.disconnect();if(questionSource===source)questionSource=null}
-   source.start(audio.currentTime+Math.max(0,starts),offset)
+   const lag=Math.min(.28,(arrived-requested)/2000)+(performance.now()-arrived)/1000
+   const enqueue=(buffer,relative,latest=Infinity)=>{
+    if(!buffer||!Number.isFinite(relative))return false
+    const starts=relative-lag,offset=Math.max(0,-starts)
+    const length=Math.min(buffer.duration-offset,latest-Math.max(0,starts))
+    if(length<=0)return false
+    const source=audio.createBufferSource(),gain=audio.createGain()
+    gain.gain.value=.95;source.buffer=buffer;source.connect(gain);gain.connect(audio.destination)
+    questionSources.add(source)
+    source.onended=()=>{source.disconnect();gain.disconnect();questionSources.delete(source)}
+    source.start(audio.currentTime+Math.max(0,starts),offset,length)
+    return true
+   }
+   const stakePlayed=enqueue(stake,data.stakeStartsIn,data.startsIn-lag-.05)
+   if(enqueue(clip,data.startsIn)||stakePlayed)questionHeard=job.stamp
   })
   .catch(()=>{})
   .finally(()=>{if(questionRequest===job)questionRequest=null})
@@ -278,6 +284,12 @@ function walletHUD(s){
  const change=s.delta?'<span class="wallet-change '+(s.delta>0?'up':'down')+'">'+(s.delta>0?'+':'−')+num(Math.abs(s.delta))+'</span>':''
  return '<div class="million-wallet" aria-label="'+label+'"><div><small>'+label+' · افتراضي</small><strong>'+num(s.prize||0)+' <small>ريال</small></strong></div>'+change+'</div>'
 }
+function questionHUD(s,reading=false){
+ const hasValue=Number.isFinite(s.questionValue)
+ const secs=reading?'<b class="clock">٣٠ ث</b>':clock
+ return '<div class="question-hud">'+(hasValue?'<div class="question-value"><small>مبلغ السؤال · افتراضي</small><strong>'+num(s.questionValue)+' <small>ريال</small></strong></div>':'')+
+  '<div class="question-time"><small>'+ (reading?'وقت الإجابة':'الوقت المتبقي')+'</small>'+secs+'</div></div>'
+}
 function million(s){
  const stop=s.host?button('stop','إيقاف المسابقة','secondary action'):''
  if(s.phase==='lobby'){
@@ -290,7 +302,7 @@ function million(s){
  }
  if(s.phase==='reading'||s.phase==='publishing'){
   const reading=s.phase==='reading'
-  return walletHUD(s)+'<div class="panel presenter"><small>استوديو المليون · السؤال '+num(s.stage)+' من '+num(s.rounds||25)+'</small><h2>'+
+  return walletHUD(s)+questionHUD(s,true)+'<div class="panel presenter"><small>استوديو المليون · السؤال '+num(s.stage)+' من '+num(s.rounds||25)+'</small><h2>'+
    (reading?'🎙️ المقدّم يقرأ السؤال':'جارٍ تجهيز السؤال…')+'</h2>'+
    '<p>يظهر السؤال والخيارات بعد القراءة، ثم يبدأ وقت الإجابة للجميع.</p></div>'+stop
  }
@@ -308,9 +320,9 @@ function million(s){
  let html=walletHUD(s)
  if(!s.options)return html
  const locked=end||s.phase!=='open'||done||s.status==='eliminated'
- html+='<div class="row"><strong>'+esc(s.title)+' · '+num(s.stage)+' / '+num(s.rounds||25)+'</strong>'+(end?'':clock)+'</div>'+
+ html+='<div class="row"><strong>'+esc(s.title)+' · '+num(s.stage)+' / '+num(s.rounds||25)+'</strong></div>'+(s.phase==='open'?questionHUD(s):'')+
   '<div class="steps">'+Array.from({length:s.rounds||25},(_,i)=>'<i class="'+(i+1===s.stage?'current':i<s.stage?'past':'')+'"></i>').join('')+'</div>'+
-  '<div class="question"><small>هدف المرحلة · '+num(s.goal)+' ريال افتراضي</small><h2>'+esc(s.prompt)+'</h2>'+
+  '<div class="question"><h2>'+esc(s.prompt)+'</h2>'+
   '<small>'+(aud?'تصويت الجمهور':s.status==='eliminated'?'خرجت من المنافسة':num(s.points)+' نقطة')+'</small></div>'
  html+='<div class="answers">'+s.options.map((v,i)=>{
   const style=s.reveal?.answer===i?'correct':s.choice===i?(s.reveal?'wrong':'selected'):''
@@ -371,6 +383,7 @@ async function playQuizApplause(type,stamp,delay=0){
  src.onended=()=>{src.disconnect();gain.disconnect();quizResultSources=quizResultSources.filter(s=>s!==src)}
  quizResultSources.push(src)
  src.start(t)
+ return t+buffer.duration
 }
 let quizResultJob,quizResultSources=[],quizResultSpeech
 function stopQuizResult(){
@@ -382,9 +395,10 @@ function quizResultEffect(s,before){
  if(!s.answerOutcome||s.kind!=='million'||s.stamp!==before?.stamp||before.answerOutcome)return false
  if(!sound||!audio||document.hidden)return true
  const correct=s.answerOutcome==='correct'
- if(correct)void playQuizApplause('correct',s.stamp)
- else quizResultSources=effect('wrong')||[]
- const job={stamp:s.stamp}
+ const minStart=audio.currentTime+(correct?5.08:.38)
+ const applause=correct?playQuizApplause('correct',s.stamp):Promise.resolve()
+ if(!correct)quizResultSources=effect('wrong')||[]
+ const job={stamp:s.stamp,minStart}
  quizResultJob=job
  const active=()=>quizResultJob===job&&sound&&!document.hidden&&previous?.stamp===job.stamp
  const speakLocally=text=>{
@@ -397,27 +411,36 @@ function quizResultEffect(s,before){
   say.onend=say.onerror=()=>{if(quizResultSpeech===say)quizResultSpeech=null}
   synth.speak(say)
  }
- postArena('quiz_result_audio',{stamp:s.stamp})
-  .then(r=>r.ok?r.json():null)
-  .then(async data=>{
-   if(!data||!active())return
-   if(!data.audio){speakLocally(data.speech);return}
+ job.finished=Promise.all([postArena('quiz_result_audio',{stamp:s.stamp}).then(r=>r.ok?r.json():null),applause])
+  .then(async ([data,clapEnd])=>{
+   const after=Math.max(minStart,clapEnd?clapEnd+.08:0)
+   if(!data||!active())return after
+   if(!data.audio){
+    setTimeout(()=>speakLocally(data.speech),Math.max(0,(after-audio.currentTime)*1000))
+    return after+5.5
+   }
    const bytes=Uint8Array.from(atob(data.audio),c=>c.charCodeAt(0))
    const buffer=await audio.decodeAudioData(bytes.buffer)
-   if(!active())return
+   if(!active())return after
    const src=audio.createBufferSource(),gain=audio.createGain()
    src.buffer=buffer;gain.gain.value=.97;src.connect(gain);gain.connect(audio.destination)
    src.onended=()=>{src.disconnect();gain.disconnect()}
    quizResultSources.push(src)
-   src.start(audio.currentTime+(correct?.20:.28))
-  }).catch(()=>{})
+   const t=Math.max(audio.currentTime,after)
+   src.start(t)
+   return t+buffer.duration
+  }).catch(()=>minStart)
  return true
 }
 let quizCelebrated=false
 function celebrateQuiz(s,answerJustScored=false){
  if(quizCelebrated||s.kind!=='million'||!(s.phase==='finished'&&s.hasWinner||s.status==='cashed')||document.hidden)return
  quizCelebrated=true
- void playQuizApplause('final',s.stamp,answerJustScored?(s.answerOutcome==='correct'?5.10:4.9):0)
+ const resultJob=quizResultJob
+ if(answerJustScored&&resultJob?.finished)resultJob.finished.then(t=>{
+  if(quizResultJob===resultJob)void playQuizApplause('final',s.stamp,Math.max(0,t+.16-audio.currentTime))
+ })
+ else void playQuizApplause('final',s.stamp)
  const shower=document.createElement('div')
  shower.className='quiz-banknote-shower';shower.setAttribute('aria-hidden','true')
  for(let i=0;i<14;i++){

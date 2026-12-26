@@ -15,12 +15,18 @@ def new(name):
                 provisional=START,earned=0,decision=False,offered=False,half=False,audience=False,delta=0)
 
 
+def next_gain(player):
+    solved=player["solved"]
+    if solved>=MAX_ROUNDS:
+        return 0
+    return min(TARGETS[solved+1]-TARGETS[solved], max(0,1_000_000-player["provisional"]))
+
+
 def apply_answer(player, correct):
     old=player["provisional"]
     if correct:
+        player["provisional"]=old+next_gain(player)
         player["solved"]+=1
-        solved=player["solved"]
-        player["provisional"]=min(1_000_000,old+TARGETS[solved]-TARGETS[solved-1])
         if player["provisional"]==1_000_000:
             settle(player,"winner")
         elif player["provisional"]>=CASHOUT and not player["offered"]:

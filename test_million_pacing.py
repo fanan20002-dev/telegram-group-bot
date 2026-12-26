@@ -13,9 +13,9 @@ class MillionPacingTests(unittest.IsolatedAsyncioTestCase):
     async def test_presenter_finishes_before_shared_question_clock(self):
         room={"cid":-100, "round":1,"id":"test","starter":1,"players":{}}
         arm=Mock()
-        with patch.multiple(million, running=lambda s:True, active_players=lambda s:{1:{}},
+        with patch.multiple(million, running=lambda s:True, active_players=lambda s:{1:million.wallet.new("لاعب")},
                             draw=lambda *a:(1,NS(prompt="سؤال",answer="أ",wrong=("ب","ج","د"))),
-                            arm=arm,db=lambda:Mock()), patch.object(million.arena_quiz_voice,"load",return_value=("zw==",3)):
+                            arm=arm,db=lambda:Mock()), patch.object(million.arena_quiz_voice,"load",return_value=("zw==",3)), patch.object(million.arena_quiz_voice,"stake_recordings",return_value={}):
             await million.show(room)
             self.assertEqual(room["phase"],"reading")
             self.assertNotIn("prompt",million.view(room,2))
@@ -41,12 +41,35 @@ class MillionPacingTests(unittest.IsolatedAsyncioTestCase):
     async def test_unavailable_speaker_still_opens_with_full_time(self):
         room={"cid":-100,"round":1,"id":"test","players":{}}
         arm=Mock()
-        with patch.multiple(million,running=lambda s:True,active_players=lambda s:{1:{}},
+        with patch.multiple(million,running=lambda s:True,active_players=lambda s:{1:million.wallet.new("لاعب")},
                             draw=lambda *a:(1,NS(prompt="سؤال",answer="أ",wrong=("ب","ج","د"))),
                             arm=arm,db=lambda:Mock()),patch.object(million.arena_quiz_voice,"load",return_value=None):
             await million.show(room)
         self.assertEqual(room["phase"],"open")
         arm.assert_called_once_with(room,30,million.resolve)
+
+    async def test_player_amount_is_spoken_before_shared_question(self):
+        first=million.wallet.new("أحمد")
+        second=million.wallet.new("خالد")
+        second["solved"]=2
+        room={"cid":-100,"round":3,"id":"test","starter":1,"players":{1:first,2:second}}
+        arm=Mock()
+        with patch.multiple(million,running=lambda s:True,
+                            draw=lambda *a:(1,NS(prompt="سؤال",answer="أ",wrong=("ب","ج","د"))),
+                            arm=arm,db=lambda:Mock()), patch.object(million.arena_quiz_voice,"load",return_value=("zw==",3)), patch.object(million.arena_quiz_voice,"stake_recordings",return_value={0:("AA==",2),25000:("AQ==",2.4)}):
+            await million.show(room)
+            a=await million.play(room,NS(id=1),"quiz_prompt_audio",room["stamp"])
+            b=await million.play(room,NS(id=2),"quiz_prompt_audio",room["stamp"])
+            viewer=await million.play(room,NS(id=3),"quiz_prompt_audio",room["stamp"])
+            self.assertEqual(a["stakeAudio"],"AA==")
+            self.assertEqual(b["stakeAudio"],"AQ==")
+            self.assertNotIn("stakeAudio",viewer)
+            self.assertAlmostEqual(b["startsIn"]-b["stakeStartsIn"],2.62,places=2)
+            self.assertEqual(million.view(room,1)["questionValue"],0)
+            self.assertEqual(million.view(room,2)["questionValue"],25000)
+            await million.open_question(room)
+            self.assertEqual(million.view(room,2)["questionValue"],25000)
+            arm.assert_called_with(room,30,million.resolve)
 
     async def test_personal_result_is_only_available_to_the_scored_player(self):
         room={"stamp":"r","phase":"between","answer_results":{1:(True,25000),3:(False,-25000)},
@@ -64,7 +87,7 @@ class MillionPacingTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(million,"arm") as arm:
             million.schedule_next(room)
         self.assertEqual(room["phase"],"between")
-        self.assertGreaterEqual(million.REVEAL_SECONDS,6)
+        self.assertGreaterEqual(million.REVEAL_SECONDS,12)
         arm.assert_called_once_with(room,million.REVEAL_SECONDS,million.advance)
 
     def test_topic_rotation_depletion_and_per_group_history(self):
