@@ -15,6 +15,9 @@ PRIZES=wallet.PRIZES
 DUEL_SEATS=2
 COMPUTER_ID=-1
 QUESTION_SECONDS=30
+READY_GRACE=9
+WIN_POINTS=3
+RESIGN_POINTS=-5
 READ_LEAD=1.5
 REVEAL_SECONDS=13
 STAGES=("البداية","التحدي","الاحتراف","النخبة","المليون")
@@ -25,7 +28,7 @@ RULES=f"""💰 مسابقة المليون
 تبدأ بـ٥٠٬٠٠٠ ريال افتراضي. الخطأ أو انتهاء الوقت يخصم ٢٥٬٠٠٠ دون النزول تحت الصفر. إذا سبقك الخصم بإجابة صحيحة قبل اختيارك فلا خصم عليك. يكمل اللاعب حتى عند الصفر.
 الزيادة تبدأ من ثالث إجابة صحيحة. إذا وصل الرصيد إلى ٥٠٠٬٠٠٠ أو أكثر، تختار حفظ رصيدك والخروج أو المواصلة. عدم الاختيار خلال ٢٠ ثانية يحفظ الرصيد.
 تتوزع الزيادات على إجاباتك الصحيحة؛ عند نهاية المسابقة يُعلن رصيدك الافتراضي النهائي.
-لكل لاعب اختيار واحد. أول إجابة صحيحة تحسم السؤال فورًا. إذا أخطأ الأول تبقى الفرصة للثاني. يفوز صاحب أعلى رصيد، وتُعلن نتيجة التعادل عند تساوي الرصيد.
+لكل لاعب اختيار واحد. أول إجابة صحيحة تحسم السؤال بعد عرضه للطرفين. إذا أخطأ الأول تبقى الفرصة للثاني. يفوز صاحب أعلى رصيد، وتُعلن نتيجة التعادل عند تساوي الرصيد. الفوز بالمباراة يضيف ٣ نقاط في التصنيف؛ الانسحاب أثناء اللعب يخصم ٥ نقاط وينهيها للطرفين.
 وسائل المساعدة مرة واحدة لكل متسابق: استبعاد خيارين، واستطلاع الجمهور عند توفر أصوات.
 ⚖️ قسم النزاهة:
 أقسم بالله العظيم أن أشارك بنزاهة وأمانة، وألا أغش أو أبحث عن الإجابات أو أستعين بوسيلة خارجية (باستثناء وسائل المساعدة الرسمية)، وأوافق على الشروط.
@@ -172,6 +175,7 @@ def drop(cid,status="cancelled"):
     cancel_computer(s)
     s.pop("reading_audio",None);s.pop("read_start",None)
     s.pop("stake_tracks",None);s.pop("stake_start",None)
+    s.pop("read_duration",None);s.pop("read_for",None)
     live.close(s,s.get("reason","أُلغيت المسابقة."))
     db().execute("UPDATE tg_million_players SET status='cancelled',provisional=0 WHERE chat_id=? AND session=? AND status='active'",(cid,s["id"]))
     db().execute("UPDATE tg_million_games SET status=?,ended_at=? WHERE chat_id=? AND session=? AND status IN ('lobby','playing')",(status,now(),cid,s["id"]));db().commit()
@@ -234,9 +238,12 @@ async def show(s):
         clip=None
     if not running(s) or stamp!=s["stamp"] or s["phase"]!="publishing":
         return
-    s["question_values"]={uid:wallet.next_gain(p) for uid,p in active_players(s).items()}
+    current=active_players(s)
+    for p in current.values():p["delta"]=0
+    s["question_values"]={uid:wallet.next_gain(p) for uid,p in current.items()}
     if clip:
         s["reading_audio"], duration=clip
+        s["read_duration"]=duration;s["read_for"]={}
         bank=arena_quiz_voice.stake_recordings()
         values={amount:bank[amount] for amount in set(s["question_values"].values()) if amount in bank}
         lead=max((v[1]+.22 for v in values.values()),default=0)
@@ -253,6 +260,21 @@ async def open_question(s):
     if not running(s) or s["phase"] not in ("publishing","reading"):
         return
     s.pop("reading_audio",None);s.pop("read_start",None)
+    s.pop("stake_tracks",None);s.pop("stake_start",None)
+    s.pop("read_duration",None);s.pop("read_for",None)
+    human_seats={uid for uid in active_players(s) if uid!=COMPUTER_ID}
+    if len(human_seats)==DUEL_SEATS:
+        s["phase"]="preview"
+        s["question_expected"]=human_seats;s["question_ack"]=set()
+        s["deadline"]=time.monotonic()+READY_GRACE;arm(s,READY_GRACE,activate_question)
+        return
+    await activate_question(s)
+
+
+async def activate_question(s):
+    if not running(s) or s["phase"] not in ("publishing","reading","preview"):
+        return
+    s.pop("question_expected",None);s.pop("question_ack",None)
     s["phase"]="open";s["deadline"]=time.monotonic()+QUESTION_SECONDS;arm(s,QUESTION_SECONDS,resolve)
     if COMPUTER_ID in active_players(s):
         s["computer_task"]=asyncio.create_task(computer_turn(s,s["stamp"]))
@@ -306,7 +328,6 @@ def add_player(s,user):
 async def resolve(s):
     if not running(s) or s["phase"]!="open":return
     s["phase"]="resolving";cancel_timer(s);cancel_computer(s);r=s["round"];first=s["first"]
-    notices=[]
     s["answer_results"]={}
     for uid,p in active_players(s).items():
         if first is not None and uid!=first and uid not in s["answers"]:
@@ -318,15 +339,9 @@ async def resolve(s):
         if correct:
             pts=5 if uid==first else 1;p["points"]+=pts
             if uid==first:p["speedwins"]+=1
-            if uid==COMPUTER_ID:
-                if p["decision"]:wallet.decide(p,False)
-                continue
-            before=A.extra.total(s["cid"],uid)
-            written=db().execute("INSERT OR IGNORE INTO tg_arcade_v2_score_events(chat_id,event_id,user_id,display_name,game,points,won,play_date) VALUES(?,?,?,?,?,?,?,?)",(s["cid"],f"million:{s['id']}:{r}",uid,p["name"],"million",pts,int(uid==first),CORE["game_day"]().isoformat())).rowcount
-            if written:notices.append((uid,p["name"],before,before+pts))
+            if uid==COMPUTER_ID and p["decision"]:wallet.decide(p,False)
         persist(s,uid,p)
     db().commit();refresh_board(s["cid"])
-    for uid,name,before,after in notices:A.extra.score_changed(s["cid"],uid,name,before,after)
     s["reveal"]={"answer":s["correct"],"first":s["players"].get(first,{}).get("name","")}
     if r==wallet.MAX_ROUNDS:return await finish(s,"انتهت الأسئلة الخمسة والعشرون.")
     if len(active_players(s))<DUEL_SEATS:return await finish(s,"انتهت المواجهة.")
@@ -363,7 +378,20 @@ async def advance(s):
     await show(s)
 
 
-async def finish(s,why,cancelled=False):
+def rank_events(s,winner,resigned):
+    recorded=[]
+    for uid,points,won in ((winner,WIN_POINTS,True),(resigned,RESIGN_POINTS,False)):
+        if uid is None or uid==COMPUTER_ID or uid not in s["players"]:continue
+        name=s["players"][uid]["name"]
+        before=A.extra.total(s["cid"],uid)
+        event="win" if won else "resign"
+        cur=db().execute("INSERT OR IGNORE INTO tg_arcade_v2_score_events(chat_id,event_id,user_id,display_name,game,points,won,play_date) VALUES(?,?,?,?,?,?,?,?)",
+            (s["cid"],f"million:{s['id']}:final:{event}",uid,name,"million",points,int(won),CORE["game_day"]().isoformat()))
+        if cur.rowcount:recorded.append((uid,name,before,points))
+    return recorded
+
+
+async def finish(s,why,cancelled=False,resigned=None):
     if SESSIONS.get(s["cid"]) is not s:return
     s["reason"]=why
     if not cancelled:
@@ -371,16 +399,21 @@ async def finish(s,why,cancelled=False):
         balances={uid:(p["earned"] if p["status"]!="active" else p["provisional"]) for uid,p in rows}
         highest=max(balances.values(),default=0)
         leaders=[uid for uid,value in balances.items() if value==highest]
-        s["duelWinner"]=leaders[0] if len(leaders)==1 else None
-        s["duelTie"]=len(leaders)>1
+        s["duelWinner"]=next((uid for uid,_ in rows if uid!=resigned),None) if resigned is not None else leaders[0] if len(leaders)==1 else None
+        s["duelTie"]=resigned is None and len(leaders)>1
         for uid,p in rows:
-            if uid==s["duelWinner"] and p["status"]!="winner":
+            if uid==resigned:
+                wallet.settle(p,"resigned")
+            elif uid==s["duelWinner"] and p["status"]!="winner":
                 if p["status"]=="active":wallet.settle(p,"duel_winner")
                 else:p["status"]="duel_winner"
             elif p["status"]=="active":
                 wallet.settle(p,"duel_tie" if s["duelTie"] else "completed")
             persist(s,uid,p)
+        earned=rank_events(s,s["duelWinner"],resigned) if len(rows)==DUEL_SEATS else []
+        s["rankChanges"]={uid:points for uid,_,_,points in earned}
         db().commit()
+        for uid,name,before,points in earned:A.extra.score_changed(s["cid"],uid,name,before,before+points)
         if s["duelWinner"] is not None:
             s["reason"]=why+" الفائز: "+s["players"][s["duelWinner"]]["name"]+"."
         elif s["duelTie"]:
@@ -435,7 +468,7 @@ def scoreboard(cid,mode="all",uid=None):
         game=db().execute("SELECT session,status,round FROM tg_million_games WHERE chat_id=? ORDER BY rowid DESC LIMIT 1",(cid,)).fetchone()
         if not game:return "📋 لم تبدأ مسابقة بعد."
         rows=db().execute("SELECT name,solved,speedwins,points,status,provisional,earned FROM tg_million_players WHERE chat_id=? AND session=? ORDER BY earned DESC,solved DESC,speedwins DESC,user_id LIMIT 10",(cid,game[0])).fetchall()
-        labels={"active":"مؤهل","eliminated":"خارج المسابقة","winner":"مليونير","duel_winner":"فاز بالمواجهة","duel_tie":"تعادل","cancelled":"ألغيت المشاركة","completed":"أنهى المسابقة","cashed":"حفظ رصيده"}
+        labels={"active":"مؤهل","eliminated":"خارج المسابقة","winner":"مليونير","duel_winner":"فاز بالمواجهة","duel_tie":"تعادل","resigned":"انسحب","cancelled":"ألغيت المشاركة","completed":"أنهى المسابقة","cashed":"حفظ رصيده"}
         return "📋 آخر مسابقة — أفضل 10\n"+"\n".join(f"{i}. {r[0]} — {r[1]}/25 | {r[3]} نقطة\n{labels.get(r[4],r[4])} — {money(r[5]+r[6])} ر.س افتراضي" for i,r in enumerate(rows,1)) if rows else "لم يشارك أحد."
     rows=db().execute("""SELECT user_id,(SELECT name FROM tg_million_players p2 WHERE p2.chat_id=p.chat_id AND p2.user_id=p.user_id ORDER BY rowid DESC LIMIT 1),SUM(earned),SUM(solved),SUM(points),SUM(CASE WHEN status='winner' THEN 1 ELSE 0 END),SUM(speedwins) FROM tg_million_players p WHERE chat_id=? GROUP BY user_id ORDER BY SUM(earned) DESC,SUM(solved) DESC,SUM(speedwins) DESC,user_id LIMIT 10""",(cid,)).fetchall()
     return "🏆 مليونيرات القروب — أفضل 10\nالأرصدة الافتراضية المحفوظة والإنجازات\n\n"+("\n".join(f"{i}. {r[1]} {'👑 مليونير الألعاب' if r[5] else ''}\n{money(r[2])} ر.س | {r[3]} صحيحة | {r[4]} نقطة | {r[5]} مليون" for i,r in enumerate(rows,1)) or "لا توجد نتائج بعد.")
@@ -480,15 +513,19 @@ def view(s,uid,note=""):
               prize=(p["earned"] or p["provisional"]) if p else 0,
               delta=p.get("delta",0) if p else 0, cashout=bool(p and p.get("decision")) and phase=="decision",
               rounds=wallet.MAX_ROUNDS, note=note)
-    if phase in ("reading","open") and uid in s.get("question_values",{}):
+    if phase in ("reading","preview","open") and uid in s.get("question_values",{}):
         data["questionValue"]=s["question_values"][uid]
     data["seats"]=DUEL_SEATS
     data["mode"]=s.get("mode")
     data["canChooseComputer"]=(phase=="lobby" and uid==s["starter"] and bool(p) and len(s["players"])==1 and not s.get("replay_from"))
+    if p or uid==s["starter"]:data["controlStamp"]=s["id"]
+    if phase=="preview":
+        data["needsReady"]=uid in s.get("question_expected",()) and uid not in s.get("question_ack",())
     if p:
+        data["player"]=True
         rival=next((q for other,q in s["players"].items() if other!=uid),None)
         if rival and phase not in ("lobby","finished"):
-            data["rival"]={"name":rival["name"],"balance":rival["earned"] if rival["status"]!="active" else rival["provisional"]}
+            data["rival"]={"name":rival["name"],"balance":rival["earned"] if rival["status"]!="active" else rival["provisional"],"delta":rival.get("delta",0)}
         if chat_open(s,uid):
             data["chat"]=[{"mine":sender==uid,"text":msg} for sender,msg in s.get("messages",())]
             data["chatStamp"]=s["id"]
@@ -501,11 +538,12 @@ def view(s,uid,note=""):
         data["hasWinner"]=any(player["status"] in ("winner","duel_winner") for player in s["players"].values())
         data["duelTie"]=bool(s.get("duelTie"))
         data["duelWon"]=s.get("duelWinner")==uid
+        data["rankDelta"]=s.get("rankChanges",{}).get(uid,0)
         if "duelWinner" in s:
-            data["results"]=[{"name":q["name"],"balance":q["earned"],"won":other==s["duelWinner"]}
+            data["results"]=[{"name":q["name"],"balance":q["earned"],"delta":q.get("delta",0),"won":other==s["duelWinner"],"rankDelta":s.get("rankChanges",{}).get(other,0)}
                              for other,q in sorted(s["players"].items(),key=lambda row:row[1]["earned"],reverse=True)]
         data["canReplay"]=bool(p and s.get("replay_until",0)>time.monotonic())
-    if phase in ("open","between","decision") or s.get("reveal"):
+    if phase in ("preview","open","between","decision") or s.get("reveal"):
         level=min(4,(s["round"]-1)//5)
         data.update(prompt=s["item"].prompt,options=list(s["options"]),title=STAGES[level],
                     goal=PRIZES[level],choice=s["answers"].get(uid) if p else s["audience"].get(uid))
@@ -515,6 +553,7 @@ def view(s,uid,note=""):
                 data.update(keep=p.get("keep"),votes=p.get("votes"))
         if "reveal" in s:
             data["reveal"]=s["reveal"].copy()
+            if p:data["roundHasCorrect"]=s.get("first") is not None
             if uid in s.get("answer_results",{}):
                 data["answerOutcome"]="correct" if s["answer_results"][uid][0] else "wrong"
             elif p and s["reveal"]["first"] and uid not in s["answers"]:
@@ -541,26 +580,57 @@ async def play(s,user,act,stamp):
         if (running(s) and stamp==s["stamp"] and s["phase"]=="reading"
                 and s.get("reading_audio") and s["deadline"]>time.monotonic()):
             current=time.monotonic()
-            data={"audio":s["reading_audio"],"startsIn":s["read_start"]-current}
+            start=s["read_start"]
+            assigned=s.setdefault("read_for",{})
+            if uid in active_players(s):
+                if uid not in assigned:
+                    # A slow second device gets an intact question rather than a clipped start.
+                    if start-.12<current<start+3.8:
+                        start=current+.40
+                        extended=start+s.get("read_duration",0)+.25
+                        if extended>s["deadline"]:
+                            s["deadline"]=extended;arm(s,extended-current,open_question)
+                    assigned[uid]=start
+                start=assigned[uid]
+            data={"audio":s["reading_audio"],"startsIn":start-current}
             stake=s.get("stake_tracks",{}).get(s.get("question_values",{}).get(uid))
-            if stake:
+            if stake and current<s["stake_start"]+.20:
                 data.update(stakeAudio=stake[0],stakeStartsIn=s["stake_start"]-current)
             return data
         return {"audio":None}
     if act=="quiz_result_audio":
-        result=s.get("answer_results",{}).get(uid)
-        if stamp!=s["stamp"] or s.get("phase") not in ("between","decision","finished") or not result:
+        if uid not in s["players"] or stamp!=s["stamp"] or s.get("phase") not in ("between","decision","finished"):
             return {"audio":None}
-        speech=million_result_voice.phrase(s["players"][uid]["name"],*result)
+        player=uid
+        results=s.get("answer_results",{})
+        result=results.get(uid)
+        if not result and s.get("first") in results:
+            player=s["first"];result=results[player]
+        if not result:return {"audio":None}
+        speech=million_result_voice.phrase(s["players"][player]["name"],*result)
         audio=await asyncio.to_thread(million_result_voice.audio,speech)
         return {"audio":audio,"speech":speech if not audio else ""}
     if act=="state" or "ended" in s:return view(s,uid)
-    if not running(s) or s["stamp"]!=stamp:return view(s,uid,"تغيّرت المرحلة.")
-    if act=="stop" and uid==s["starter"]:
-        await finish(s,"أوقف المنشئ الجولة.",cancelled=True)
+    if not running(s):return view(s,uid,"انتهت المواجهة.")
+    p=s["players"].get(uid)
+    if act in ("stop","resign") and stamp in (s["stamp"],s["id"]):
+        if act=="stop" and uid==s["starter"]:
+            await finish(s,"أوقف منشئ المباراة المسابقة للجميع.",cancelled=True)
+        elif act=="resign" and p and p["status"]=="active" and s["phase"] not in ("lobby","starting","finished") and len(s["players"])==DUEL_SEATS:
+            await finish(s,f"انسحب {p['name']}. انتهت المباراة للطرفين.",resigned=uid)
+        return view(s,uid)
+    if s["stamp"]!=stamp:return view(s,uid,"تغيّرت المرحلة.")
+    if act=="quiz_ready" and s["phase"]=="preview":
+        expected=s["question_expected"]
+        if uid in expected:
+            ack=s["question_ack"]
+            complete=ack==expected
+            ack.add(uid)
+            if not complete and ack==expected:
+                # Time to poll the shared ready state before the full 30 seconds.
+                s["deadline"]=time.monotonic()+.8;arm(s,.8,activate_question)
         return view(s,uid)
     if not live.seconds(s):return view(s,uid,"انتهى الوقت.")
-    p=s["players"].get(uid)
     if s["phase"]=="lobby":
         if act=="join" and not p:
             if s.get("replay_from"):

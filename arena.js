@@ -278,10 +278,14 @@ function xo(s){
  html+='<div class="board">'+s.cells.map((v,i)=>'<button aria-label="الخانة '+(i+1)+' '+v+'" data-cell="'+i+'" class="cell '+(s.line.includes(i)?'win':'')+'" '+(end||v||s.turn!==s.me?'disabled':'')+'>'+(v?mark(v):'')+'</button>').join('')+'</div>'
  return html+(end?'':'<button id="resign" class="secondary" data-act="resign">انسحاب من المباراة</button>')
 }
+function walletChange(delta,tip='تغيّر الرصيد'){
+ if(!delta)return ''
+ return '<span class="wallet-change '+(delta>0?'up':'down')+'" aria-label="'+tip+'"><bdi>'+(delta>0?'+':'−')+num(Math.abs(delta))+'</bdi></span>'
+}
 function walletHUD(s){
  if(s.status==='audience')return ''
  const label=s.phase==='finished'||s.status==='cashed'?'رصيدك النهائي':'رصيدك الحالي'
- const change=s.delta?'<span class="wallet-change '+(s.delta>0?'up':'down')+'">'+(s.delta>0?'+':'−')+num(Math.abs(s.delta))+'</span>':''
+ const change=walletChange(s.delta)
  return '<div class="million-wallet" aria-label="'+label+'"><div><small>'+label+' · افتراضي</small><strong>'+num(s.prize||0)+' <small>ريال</small></strong></div>'+change+'</div>'
 }
 function questionHUD(s,reading=false){
@@ -292,14 +296,15 @@ function questionHUD(s,reading=false){
 }
 function duelBalances(s){
  if(!s.rival)return ''
- return '<div class="duel-rival"><span>المنافس: <bdi>'+esc(s.rival.name)+'</bdi></span><strong>'+num(s.rival.balance)+' ريال</strong></div>'
+ return '<div class="duel-rival"><span>المنافس: <bdi>'+esc(s.rival.name)+'</bdi></span><strong>'+num(s.rival.balance)+' ريال '+walletChange(s.rival.delta)+'</strong></div>'
 }
 function duelFinal(s){
  if(!s.results?.length)return ''
- return '<ul class="duel-final">'+s.results.map(p=>'<li><bdi>'+(p.won?'🏆 ':'')+esc(p.name)+'</bdi><strong>'+num(p.balance)+' ريال افتراضي</strong></li>').join('')+'</ul>'
+ return '<ul class="duel-final">'+s.results.map(p=>'<li><bdi>'+(p.won?'🏆 ':'')+esc(p.name)+'</bdi><strong>'+num(p.balance)+' ريال افتراضي '+walletChange(p.delta)+'</strong></li>').join('')+'</ul>'
 }
 function million(s){
  const stop=s.host?button('stop','إيقاف المسابقة','secondary action'):''
+ const controls=stop+(s.player&&s.status==='active'&&s.phase!=='lobby'?button('resign','انسحاب · خصم ٥ نقاط','secondary action'):'')
  if(s.phase==='lobby'){
   const joined=s.status==='active'
   return walletHUD(s)+'<div class="panel"><div class="beams"><small>الجائزة الكبرى · ريال افتراضي</small><b class="prize">١٬٠٠٠٬٠٠٠</b></div>'+
@@ -313,23 +318,23 @@ function million(s){
   const reading=s.phase==='reading'
   return walletHUD(s)+duelBalances(s)+questionHUD(s,true)+'<div class="panel presenter"><small>استوديو المليون · السؤال '+num(s.stage)+' من '+num(s.rounds||25)+'</small><h2>'+
    (reading?'🎙️ المقدّم يقرأ السؤال':'جارٍ تجهيز السؤال…')+'</h2>'+
-   '<p>يظهر السؤال والخيارات بعد القراءة، ثم يبدأ وقت الإجابة للجميع.</p></div>'+stop
+   '<p>يظهر السؤال والخيارات بعد القراءة، ثم يبدأ وقت الإجابة للجميع.</p></div>'+controls
  }
  const end=s.phase==='finished',aud=s.status==='audience',done=s.choice!=null
  const leave=button('exit','خروج','secondary')
  if(end)return walletHUD(s)+'<div class="result"><h2>'+(s.status==='winner'?'🏆 فزت بالمليون!':s.duelWon?'🏆 فزت بالمواجهة!':s.duelTie?'🤝 تعادل في الرصيد':s.status==='cashed'?'💰 حفظت رصيدك':'انتهت المسابقة')+'</h2>'+esc(s.result)+duelFinal(s)+
-  (aud?'':'<p>'+num(s.solved)+' إجابة صحيحة · '+num(s.points)+' نقطة</p>')+'<small>الجوائز افتراضية فقط</small><div class="stack">'+
+  (aud?'':'<p>'+num(s.solved)+' إجابة صحيحة</p>')+(s.rankDelta?'<p>نقاط التصنيف: '+walletChange(s.rankDelta,'تغيّر نقاط التصنيف')+'</p>':'')+'<small>الجوائز افتراضية فقط</small><div class="stack">'+
   (s.canReplay?button('million_replay','🔄 إعادة اللعبة'):'')+leave+'</div></div>'
  if(s.status==='cashed')return walletHUD(s)+'<div class="result"><h2>💰 حفظت رصيدك الافتراضي</h2><div class="stack">'+leave+'</div></div>'
  if(s.phase==='decision'){
   return walletHUD(s)+duelBalances(s)+'<div class="panel presenter"><div class="row"><h2>'+ (s.cashout?'وصلت إلى خيار حفظ الرصيد':'بانتظار قرار اللاعبين')+'</h2>'+clock+'</div>'+
    (s.cashout?'<p>تحفظ رصيدك الافتراضي الآن أو تكمل نحو المليون. إذا انتهت المهلة يُحفظ رصيدك.</p><div class="stack">'+
-    button('cashout','💰 احفظ رصيدي وانسحب')+button('keep_playing','أكمل اللعب','secondary')+'</div>':'')+'</div>'+stop
+    button('cashout','💰 إنهاء عند ٥٠٠ ألف وحفظ رصيدي')+button('keep_playing','أكمل اللعب','secondary')+'</div>':'')+'</div>'+controls
  }
  let html=walletHUD(s)+duelBalances(s)
  if(!s.options)return html
  const locked=end||s.phase!=='open'||done||s.status==='eliminated'
- html+='<div class="row"><strong>'+esc(s.title)+' · '+num(s.stage)+' / '+num(s.rounds||25)+'</strong></div>'+(s.phase==='open'?questionHUD(s):'')+
+ html+='<div class="row"><strong>'+esc(s.title)+' · '+num(s.stage)+' / '+num(s.rounds||25)+'</strong></div>'+(s.phase==='open'?questionHUD(s):s.phase==='preview'?questionHUD(s,true):'')+
   '<div class="steps">'+Array.from({length:s.rounds||25},(_,i)=>'<i class="'+(i+1===s.stage?'current':i<s.stage?'past':'')+'"></i>').join('')+'</div>'+
   '<div class="question"><h2>'+esc(s.prompt)+'</h2>'+
   '<small>'+(aud?'تصويت الجمهور':s.status==='eliminated'?'خرجت من المنافسة':num(s.points)+' نقطة')+'</small></div>'
@@ -342,9 +347,10 @@ function million(s){
   const status=aud?'الإجابة الصحيحة':s.duelSkipped?'سبقك المنافس · رصيدك ما تغيّر':s.choice===s.reveal.answer?'إجابة صحيحة':s.choice==null?'انتهى الوقت':'إجابة خاطئة'
   html+='<div class="feedback">'+status+' · '+esc(s.options[s.reveal.answer])+
    (s.reveal.first?'<br>الأسرع · '+esc(s.reveal.first):'')+'</div>'
- }else if(done)html+='<div class="feedback">'+(aud?'تم تسجيل تصويتك':'تم تثبيت إجابتك · بانتظار النتيجة')+'</div>'
+ }else if(s.phase==='preview')html+='<div class="feedback">يبدأ العدّاد للجميع عند جاهزية الشاشتين.</div>'
+ else if(done)html+='<div class="feedback">'+(aud?'تم تسجيل تصويتك':'تم تثبيت إجابتك · بانتظار النتيجة')+'</div>'
  else if(!locked&&!aud)html+='<div class="help">'+button('half','استبعاد خيارين','',s.half)+button('audience','رأي الجمهور','',s.audience)+'</div>'
- return html+(end?'':stop)
+ return html+(end?'':controls)
 }
 function clearChat(){
  $('chat').hidden=true;$('messages').replaceChildren();$('message').value='';chatKey=''
@@ -394,16 +400,18 @@ async function playQuizApplause(type,stamp,delay=0){
  src.start(t)
  return t+buffer.duration
 }
-let quizResultJob,quizResultSources=[],quizResultSpeech
+let quizResultJob,quizResultSources=[],quizResultSpeech,quizFeedbackStamp
 function stopQuizResult(){
  quizResultJob=null
  for(const src of quizResultSources.splice(0)){try{src.stop()}catch{}}
  if(quizResultSpeech){try{window.speechSynthesis?.cancel()}catch{};quizResultSpeech=null}
 }
 function quizResultEffect(s,before){
- if(!s.answerOutcome||s.kind!=='million'||s.stamp!==before?.stamp||before.answerOutcome)return false
+ if(s.kind!=='million'||(!s.answerOutcome&&!s.roundHasCorrect)||quizFeedbackStamp===s.stamp)return false
  if(!sound||!audio||document.hidden)return true
- const correct=s.answerOutcome==='correct'
+ quizFeedbackStamp=s.stamp
+ // Both seats hear the real five-second applause when either answers correctly.
+ const correct=s.roundHasCorrect||s.answerOutcome==='correct'
  const minStart=audio.currentTime+(correct?5.08:.38)
  const applause=correct?playQuizApplause('correct',s.stamp):Promise.resolve()
  if(!correct)quizResultSources=effect('wrong')||[]
@@ -458,6 +466,7 @@ function celebrateQuiz(s,answerJustScored=false){
  document.body.append(shower)
  setTimeout(()=>shower.remove(),4700)
 }
+let quizReadyStamp,quizReadyAttempt=0
 function render(s){
  const {left,chat,note,voice,...state}=s
  const key=JSON.stringify(state)
@@ -490,6 +499,14 @@ function render(s){
  }
  Voice.render(voice)
  if(chat)showChat(chat);else clearChat()
+ if(s.kind==='million'&&s.phase==='preview'&&s.needsReady&&(quizReadyStamp!==s.stamp||performance.now()-quizReadyAttempt>850)){
+  quizReadyStamp=s.stamp;quizReadyAttempt=performance.now()
+  // Acknowledge after painting the question and all four choices.
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+   if(previous?.phase==='preview'&&previous.stamp===s.stamp&&!document.hidden)
+    void request('quiz_ready',{stamp:s.stamp})
+  }))
+ }
  if(note)notice(note)
  tick()
  if(end&&(!s.rematch||s.rematch==='expired'))running=false
@@ -531,7 +548,7 @@ async function request(action='state',extra={}){
   if(data.go&&data.state){
    room=data.go
    try{const url=new URL(location.href);url.searchParams.set('room',room);history.replaceState(null,'',url)}catch{}
-   stopQuizResult();previous=null;viewKey='';quizCelebrated=false;quizClockStamp=undefined;stopQuestionVoice(true)
+   stopQuizResult();previous=null;viewKey='';quizCelebrated=false;quizFeedbackStamp=undefined;quizReadyStamp=undefined;quizClockStamp=undefined;stopQuestionVoice(true)
    running=true
    if(!document.hidden)render(data.state)
    return
@@ -558,7 +575,7 @@ async function request(action='state',extra={}){
   busy=false
   const next=queued.shift()
   if(next&&running)request(...next)
-  else if(running&&!document.hidden)pollTimer=setTimeout(()=>request(),previous?.phase==='reading'?510:previous?.phase==='open'?850:1200)
+  else if(running&&!document.hidden)pollTimer=setTimeout(()=>request(),previous?.phase==='preview'?330:previous?.phase==='reading'?420:previous?.phase==='open'?650:1200)
  }
 }
 $('stage').addEventListener('click',unlock,{capture:true,once:true})
@@ -589,8 +606,8 @@ $('stage').onclick=e=>{
  }
  if(b.dataset.cell!==undefined)return request('move',{cell:Number(b.dataset.cell),seq:previous.seq})
  if(['stop','cancel','resign'].includes(action)){
-  const stamp=previous.stamp
-  const prompt=action==='resign'?'تأكيد الانسحاب؟ ستنتهي المباراة والمحادثة ويُحتسب الفوز للمنافس.':'هل تريد إنهاء الجولة؟'
+  const stamp=previous.controlStamp||previous.stamp
+  const prompt=action==='resign'&&previous.kind==='million'?'الانسحاب ينهي المباراة للطرفين ويخصم ٥ نقاط من تصنيفك. تأكيد؟':action==='resign'?'تأكيد الانسحاب؟ ستنتهي المباراة والمحادثة ويُحتسب الفوز للمنافس.':'هل تريد إنهاء الجولة؟'
   const confirmExit=()=>{if(action==='resign')Voice.leave();request(action,{stamp})}
   if(tg?.isVersionAtLeast?.('6.2')&&tg.showConfirm){
    tg.showConfirm(prompt,yes=>{if(yes)confirmExit()})

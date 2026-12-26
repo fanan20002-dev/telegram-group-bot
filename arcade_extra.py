@@ -22,7 +22,7 @@ def tag():return uuid.uuid4().hex[:14]
 def safe_name(x):return " ".join(str(x or "عضو").split())[:60]
 def total(cid,uid):
     return int(CORE["db"].execute("SELECT COALESCE(SUM(points),0) FROM tg_arcade_v2_score_events WHERE chat_id=? AND user_id=?",(cid,uid)).fetchone()[0])
-def title(points):return next(t for n,t in reversed(TITLES) if points>=n)
+def title(points):return next((t for n,t in reversed(TITLES) if points>=n),TITLES[0][1])
 def next_title(points):return next(((n,t) for n,t in TITLES if points<n),None)
 def ladder():
     return "🏅 تدرج الألقاب (ثابت لكل القروبات)\nاجمع النقاط في أي لعبة لترتقي تلقائيًا. لا تُصفّر ألقابك.\n\n"+"\n".join(f"{n:,} نقطة — {t}" for n,t in TITLES)
@@ -48,8 +48,7 @@ def score_changed(cid,uid,name,before,after):
     """Called only after a committed, new reward. Failed notifications cannot affect scores."""
     try:loop=asyncio.get_running_loop()
     except RuntimeError:return
-    if after<before:return
-    if BOT and title(before)!=title(after):
+    if BOT and after>before and title(before)!=title(after):
         async def notice():
             try:
                 if A.enabled(cid):await BOT.send_message(chat_id=cid,text=f"🎉 مبروك {safe_name(name)}! حصلت على لقب {title(after)} — {after:,} نقطة.")
