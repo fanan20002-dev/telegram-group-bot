@@ -167,7 +167,7 @@ def active(cid):
     # Respect disabled groups and chat-wide protection, not the games toggle.
     return bool(CORE["game_group_row"](cid) and not CORE["chat_text_lock_enabled"](cid))
 def allowed(up):
-    return groupchat(up.effective_chat) and up.effective_user and not up.effective_user.is_bot and active(up.effective_chat.id)
+    return bool(up.effective_chat and up.effective_user and not up.effective_user.is_bot and (up.effective_chat.type == ChatType.PRIVATE or (groupchat(up.effective_chat) and active(up.effective_chat.id))))
 def btn(text,data):return InlineKeyboardButton(text,callback_data=data)
 def kb(rows):return InlineKeyboardMarkup(rows)
 def public_rows():
@@ -359,7 +359,7 @@ async def callback(up,ctx):
         await ack(q,"فتحت لك لوحة مستقلة.");return await send_view(ctx.bot,new)
     async with lock(ident):
         v=get_view(ident,chat.id,q.message.message_id)
-        if not v or not active(chat.id):return await ack(q,"اللوحة غير متاحة.")
+        if not v or (groupchat(chat) and not active(chat.id)):return await ack(q,"اللوحة غير متاحة.")
         at=now_riyadh()
         if action=="close":
             v.update(live=0,last_used=time.time());save(v)
