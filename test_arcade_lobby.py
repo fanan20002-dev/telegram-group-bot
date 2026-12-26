@@ -103,6 +103,34 @@ class LoungeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.act(),{"memory":None})
         self.assertEqual(lounge.best(self.db,self.cid,27),6)
 
+    async def test_countdown_resumes_and_expires_at_server_deadline(self):
+        with patch.object(lounge.time,"monotonic",return_value=1000), patch.object(lounge.random,"shuffle"):
+            g=(await self.act("memory_start"))["memory"]
+            self.assertEqual(g["left_ms"],60000)
+            self.assertEqual((await self.act())["memory"]["round"],g["round"])
+            first=(await self.act("memory_flip",cell=0,revision=0,round=g["round"]))
+            self.assertNotIn("feedback",first)
+            miss=(await self.act("memory_flip",cell=1,revision=1,round=g["round"]))
+            self.assertEqual(miss["feedback"],"wrong")
+        with patch.object(lounge.time,"monotonic",return_value=1050):
+            self.assertEqual((await self.act())["memory"]["left_ms"],10000)
+            g=(await self.act("memory_flip",cell=0,revision=2,round=g["round"]))["memory"]
+            match=await self.act("memory_flip",cell=6,revision=g["revision"],round=g["round"])
+            self.assertEqual(match["feedback"],"correct")
+        with patch.object(lounge.time,"monotonic",return_value=1060):
+            g=match["memory"]
+            expired=await self.act("memory_flip",cell=2,revision=g["revision"],round=g["round"])
+            self.assertTrue(expired["memory"]["expired"])
+            self.assertEqual(expired["memory"]["left_ms"],0)
+            self.assertEqual(expired["memory"]["revision"],g["revision"])
+            self.assertIsNone(expired.get("feedback"))
+            self.assertIsNone(lounge.best(self.db,self.cid,27))
+            new=(await self.act("memory_start"))["memory"]
+            self.assertNotEqual(new["round"],g["round"])
+            self.assertEqual(new["left_ms"],60000)
+            stale=await self.act("memory_flip",cell=2,revision=0,round=g["round"])
+            self.assertEqual(stale["memory"]["revision"],0)
+
     async def test_invalid_key_and_existing_entry_paths(self):
         self.assertIsNone(lounge.group_id(self.group,"wrong-token"))
         token=self.token

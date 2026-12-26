@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>الألعاب التفاعلية</title>
-<link rel="stylesheet" href="/lounge/style.css?v=1">
+<link rel="stylesheet" href="/lounge/style.css?v=2">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script defer src="/lounge/main.js?v=1"></script>
+<script defer src="/lounge/main.js?v=2"></script>
 </head>
 <body>
 <main>
@@ -24,7 +24,10 @@
     </div>
   </section>
   <section id="memory" hidden aria-label="تحدي الذاكرة">
-    <h2>🃏 تحدي الذاكرة</h2><p id="stats"></p><p id="result" role="status"></p>
+    <div class="memory-head"><h2>🃏 تحدي الذاكرة</h2><button id="sound" type="button" aria-pressed="true">🔊 المؤثرات</button></div>
+    <div class="clock-row"><span>الوقت المتبقي</span><strong id="clock" role="timer" aria-live="off">١:٠٠</strong></div>
+    <progress id="progress" value="60" max="60" aria-label="الوقت المتبقي من الجولة"></progress>
+    <p id="stats"></p><p id="result" role="status"></p>
     <div id="board"></div>
     <div class="actions"><button data-game="memory_start" type="button">جولة جديدة</button><button id="back" type="button">رجوع للصالة</button></div>
   </section>

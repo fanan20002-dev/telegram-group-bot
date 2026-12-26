@@ -4,6 +4,7 @@ import hmac
 import random
 import re
 import time
+import uuid
 from types import SimpleNamespace
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
@@ -11,6 +12,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 CARDS = ("🌙", "⭐", "🌴", "🎯", "🎲", "💎")
 GAMES = {}
 TTL = 900
+ROUND_SECONDS = 60
 
 
 def link_key(cid, token):
@@ -67,7 +69,7 @@ def play(db, cid, uid, action, body):
     now = time.monotonic()
     if action == "memory_start":
         current = GAMES.get(key)
-        if current and now - current["at"] < 1:
+        if current and now - current["started"] < 1:
             return view(current, now, best(db, cid, uid))
         for k, game in tuple(GAMES.items()):
             if now - game["at"] >= TTL:
@@ -76,19 +78,24 @@ def play(db, cid, uid, action, body):
             GAMES.pop(next(iter(GAMES)))
         deck = list(CARDS * 2)
         random.shuffle(deck)
-        GAMES[key] = dict(deck=deck, won=set(), open=[], moves=0, cover=0, at=now, revision=0)
+        GAMES[key] = dict(deck=deck, won=set(), open=[], moves=0, cover=0, at=now,
+                          revision=0, started=now, deadline=now+ROUND_SECONDS,
+                          round=uuid.uuid4().hex[:12], finished=None)
     g = GAMES.get(key)
     if not g or now - g["at"] >= TTL:
         GAMES.pop(key, None)
         return {"memory": None}
-    if g["cover"] and now >= g["cover"]:
+    expired = g["finished"] is None and now >= g["deadline"]
+    if expired or g["cover"] and now >= g["cover"]:
         g["open"].clear()
         g["cover"] = 0
-    if action == "memory_flip":
+    feedback = None
+    if action == "memory_flip" and not expired and g["finished"] is None:
         index = body.get("cell")
         if type(index) is not int or not 0 <= index < len(g["deck"]):
             return view(g, now, best(db, cid, uid))
-        if body.get("revision") != g["revision"] or g["cover"] or index in g["won"] or index in g["open"]:
+        if (body.get("round", g["round"]) != g["round"] or body.get("revision") != g["revision"]
+                or g["cover"] or index in g["won"] or index in g["open"]):
             return view(g, now, best(db, cid, uid))
         g["at"] = now
         g["revision"] += 1
@@ -97,16 +104,22 @@ def play(db, cid, uid, action, body):
             a, b = g["open"]
             g["moves"] += 1
             if g["deck"][a] == g["deck"][b]:
+                feedback = "correct"
                 g["won"].update(g["open"])
                 g["open"].clear()
                 if len(g["won"]) == len(g["deck"]):
+                    g["finished"] = now
                     db.execute("""INSERT INTO tg_arcade_memory_best VALUES (?,?,?)
                         ON CONFLICT(chat_id,user_id) DO UPDATE SET moves=min(moves,excluded.moves)""",
                                (cid, uid, g["moves"]))
                     db.commit()
             else:
+                feedback = "wrong"
                 g["cover"] = now + .85
-    return view(g, now, best(db, cid, uid))
+    payload = view(g, now, best(db, cid, uid))
+    if feedback:
+        payload["feedback"] = feedback
+    return payload
 
 
 def best(db, cid, uid):
@@ -115,9 +128,13 @@ def best(db, cid, uid):
 
 
 def view(g, now, record):
+    complete = g["finished"] is not None
+    clock = g["finished"] if complete else now
+    left = max(0, round((g["deadline"]-clock)*1000))
     return {"memory": dict(cells=[card if i in g["won"] or i in g["open"] else "" for i, card in enumerate(g["deck"])],
                            solved=sorted(g["won"]), moves=g["moves"], best=record, revision=g["revision"],
-                           wait=max(0, round((g["cover"] - now)*1000)), complete=len(g["won"]) == len(g["deck"]))}
+                           round=g["round"], left_ms=left, expired=not complete and now>=g["deadline"],
+                           wait=max(0, round((g["cover"] - now)*1000)), complete=complete)}
 
 
 async def dispatch(A, bot, uid, body, token, denied):
