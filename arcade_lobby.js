@@ -135,13 +135,13 @@ async function request(action='state', data={}) {
     denied = false; $('retry').hidden = true;
     if(action==='state')paintFarmShare(value.farmShare);
     if(value.playerCounts){
-      for(const kind of ['farm','xo','million','pool','memory','color_control','question_bank'])
+      for(const kind of ['farm','xo','million','pool','carrom','memory','color_control','question_bank'])
         paintPlayerCount('count-'+kind,value.playerCounts[kind]);
     }
     if(value.farm){location.assign("/farm/?group="+encodeURIComponent(group));return;}
     if (value.arena) {
       notice(value.joinedByCode?'جارٍ فتح الجلسة…':value.practice?'بدأت الجولة الفردية.':value.game==='bank'?'جارٍ فتح بنك الأسئلة…':'أُرسلت الدعوة في القروب.');
-      location.assign((value.game==='colors'?'/colors/':value.game==='pool'?'/pool/':value.game==='bank'?'/bank/':'/arena/')+'?room='+encodeURIComponent(value.arena));
+      location.assign((value.game==='colors'?'/colors/':value.game==='pool'?'/pool/':value.game==='carrom'?'/carrom/':value.game==='bank'?'/bank/':'/arena/')+'?room='+encodeURIComponent(value.arena));
       return;
     }
     if (action === 'memory_flip'&&screen!=='memory')return;
