@@ -1,4 +1,5 @@
 """Original group Million Challenge; virtual prizes, verified consent, durable records."""
+import arcade_live as live
 import asyncio, io, json, logging, math, random, time, uuid
 from PIL import Image, ImageDraw, ImageFont, features
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
@@ -141,12 +142,10 @@ def drop(cid,status="cancelled"):
     s=SESSIONS.pop(cid,None)
     if not s:return
     cancel_timer(s)
+    live.close(s,s.get("reason","أُلغيت المسابقة."))
     db().execute("UPDATE tg_million_players SET status='cancelled',provisional=0 WHERE chat_id=? AND session=? AND status='active'",(cid,s["id"]))
     db().execute("UPDATE tg_million_games SET status=?,ended_at=? WHERE chat_id=? AND session=? AND status IN ('lobby','playing')",(status,now(),cid,s["id"]));db().commit()
-def cb(s,act):return f"ax:mil:{s['id'] if act=='stop' else s['stamp']}:{act}"
-def stop_kb(s):return kb([[btn("⏹ إيقاف المسابقة",cb(s,"stop"))]])
-def lobby_kb(s):return kb([[btn("✅ أوافق على القسم والشروط",cb(s,"join"))],[btn("❌ عدم المشاركة",cb(s,"decline"))],[btn("▶️ بدء المسابقة",cb(s,"begin")),btn("⏹ إلغاء",cb(s,"stop"))]])
-def nav():return kb([[btn("💰 مسابقة جديدة","gm:play:million")],[btn("🏆 مليونيرات القروب","ax:milboard:all"),btn("📋 آخر مسابقة","ax:milboard:last")],[btn("⭐ رصيدي","ax:milboard:mine"),btn("⬅️ الألعاب","gm:menu")]])
+def nav():return kb([[btn("🏆 مليونيرات القروب","ax:milboard:all"),btn("📋 آخر مسابقة","ax:milboard:last")],[btn("⭐ رصيدي","ax:milboard:mine"),btn("⬅️ الألعاب","gm:menu")]])
 async def send_card(s,mode,txt,markup=None,round_=0):
     try:
         sent=await s["bot"].send_photo(chat_id=s["cid"],photo=art(mode,round_),caption=txt[:1024],reply_markup=markup)
@@ -165,15 +164,17 @@ async def start(up,ctx):
     chat,u=up.effective_chat,up.effective_user
     if not await A.valid(ctx.bot,chat,u):return await A.say(up,"الألعاب غير متاحة حاليًا.")
     cid=chat.id
-    if cid in SESSIONS:return await A.say(up,"مسابقة المليون جارية. انضم من لوحة الموافقة أو انتظر نهايتها.")
+    if cid in SESSIONS:return await A.say(up,"المسابقة جارية. افتح رابط الدعوة في القروب للدخول.")
     if cid in A.group.SESSIONS:return await A.say(up,"توجد مسابقة جماعية جارية. انتظر نهايتها.")
     s={"cid":cid,"chat":chat,"bot":ctx.bot,"id":token(),"stamp":token(),"starter":u.id,"phase":"lobby","round":0,"players":{},"mid":0,"visual":False}
     SESSIONS[cid]=s
     db().execute("INSERT INTO tg_million_games(chat_id,session,started_at,status,starter) VALUES(?,?,?,'lobby',?)",(cid,s["id"],now(),u.id));db().commit()
-    if up.callback_query:await up.callback_query.answer()
     try:
-        # Full conditions in caption, shorter than Telegram's caption limit.
-        sent=await send_card(s,"lobby",RULES,lobby_kb(s));s["mid"]=sent.message_id;s["deadline"]=time.monotonic()+60
+        if up.callback_query:
+            try:await up.callback_query.answer()
+            except BadRequest:pass
+        # Only the invitation and result are public; consent and play are in the app.
+        sent=await send_card(s,"lobby","💰 مسابقة المليون · ١٥ سؤالًا في ٥ مراحل\nافتح اللعبة للموافقة والمشاركة خلال دقيقة. الجوائز افتراضية فقط.",live.invitation(s,"million"));s["mid"]=sent.message_id;s["deadline"]=time.monotonic()+60
         arm(s,60,begin)
     except Exception:drop(cid);raise
 async def begin(s):
@@ -181,7 +182,7 @@ async def begin(s):
     s["phase"]="starting";cancel_timer(s)
     if not s["players"]:return await finish(s,"لم ينضم أي متسابق.",cancelled=True)
     db().execute("UPDATE tg_million_games SET status='playing' WHERE chat_id=? AND session=?",(s["cid"],s["id"]));db().commit()
-    await edit_card(s,f"🚀 بدأت مسابقة المليون — {len(s['players'])} متسابقًا وافقوا على الشروط.",stop_kb(s))
+
     s["round"]=1;await show(s)
 def active_players(s):return {uid:p for uid,p in s["players"].items() if p["status"]=="active"}
 async def show(s):
@@ -191,23 +192,15 @@ async def show(s):
     opts=[item.answer,*item.wrong];random.shuffle(opts)
     s.update(phase="publishing",stamp=token(),item=item,options=opts,correct=opts.index(item.answer),answers={},audience={},first=None)
     db().execute("UPDATE tg_million_games SET round=? WHERE chat_id=? AND session=?",(r,s["cid"],s["id"]));db().commit()
-    buttons=[[btn(f"{'ABCD'[i]} | {v}",cb(s,str(i)))] for i,v in enumerate(opts)]
-    buttons+=[[btn("✂️ استبعاد خيارين",cb(s,"half")),btn("👥 رأي الجمهور",cb(s,"audience"))],[btn("⏹ إيقاف",cb(s,"stop"))]]
-    text=f"💰 مسابقة المليون — {STAGES[level]} ({level+1}/5)\nالسؤال {r}/15 | هدف المرحلة: {money(PRIZES[level])} ريال افتراضي\n⏱ 15 ثانية فقط | المؤهلون: {len(active_players(s))}\n\n{item.prompt}\n\nالمتسابق: اختيار نهائي واحد. غير المشاركين يمكنهم التصويت للجمهور دون معرفة الإجابة."
-    try:
-        sent=await send_card(s,"question",text,kb(buttons),r);s["mid"]=sent.message_id
-        if not running(s):return
-        s["phase"]="open";s["deadline"]=time.monotonic()+15;arm(s,15,resolve)
-    except Exception:
-        if SESSIONS.get(s["cid"]) is s:drop(s["cid"])
-        log.exception("Million question delivery failed")
+    s["phase"]="open";s["deadline"]=time.monotonic()+15;arm(s,15,resolve)
+
 async def resolve(s):
     if not running(s) or s["phase"]!="open":return
     s["phase"]="resolving";cancel_timer(s);r=s["round"];first=s["first"]
-    eliminated=0;notices=[]
+    notices=[]
     for uid,p in active_players(s).items():
         if s["answers"].get(uid)!=s["correct"]:
-            p["status"]="eliminated";p["provisional"]=0;eliminated+=1
+            p["status"]="eliminated";p["provisional"]=0
         else:
             p["solved"]+=1;p["provisional"]=prize(p["solved"])
             pts=5 if uid==first else 1;p["points"]+=pts
@@ -221,33 +214,30 @@ async def resolve(s):
             (p["status"],p["solved"],p["speedwins"],p["points"],p["provisional"],p["earned"],s["cid"],s["id"],uid))
     db().commit();refresh_board(s["cid"])
     for uid,name,before,after in notices:A.extra.score_changed(s["cid"],uid,name,before,after)
-    n=len(active_players(s));winner=s["players"].get(first,{})
-    txt=f"✅ الإجابة الصحيحة: {s['item'].answer}\n"+(f"⚡ أول إجابة صحيحة: {winner['name']} (+5 نقاط)\n" if winner else "")
-    txt+=f"المؤهلون: {n if r<15 else sum(p['status']=='winner' for p in s['players'].values())} | خرج: {eliminated}"
-    if r%3==0 and n:txt+=f"\n💎 رصيد كل متأهل المؤقت: {money(prize(r))} ريال افتراضي"
-    await edit_card(s,txt,stop_kb(s) if r<15 and n else None)
-    if not running(s):return
+    n=len(active_players(s))
+    s["reveal"]={"answer":s["correct"],"first":s["players"].get(first,{}).get("name","")}
     if r==15:return await finish(s,"اكتملت الأسئلة الخمسة عشر.")
     if not n:return await finish(s,"خرج جميع المشاركين. لا يوجد فائز بالمليون.")
-    s["round"]+=1;s["phase"]="between";arm(s,1.5,show)
-async def finish(s,why,cancelled=False,query=None):
+    s["phase"]="between";s["deadline"]=time.monotonic()+3;arm(s,3,advance)
+
+async def advance(s):
+    if not running(s) or s["phase"]!="between":return
+    s["round"]+=1
+    s.pop("reveal",None)
+    await show(s)
+
+async def finish(s,why,cancelled=False):
     if SESSIONS.get(s["cid"]) is not s:return
-    wins=[(u,p) for u,p in s["players"].items() if p["status"]=="winner"]
-    cid=s["cid"];drop(cid,"cancelled" if cancelled else "finished");s["phase"]="finished";refresh_board(cid)
-    if query:
-        await A.group.stop_ack(query)
-        await edit_card(s,"⏹ أوقف منشئ المسابقة الجولة. النقاط المحفوظة باقية.")
-    # All completed winners are already committed before any announcement.
+    s["reason"]=why
+    wins=[p for p in s["players"].values() if p["status"]=="winner"]
+    drop(s["cid"],"cancelled" if cancelled else "finished")
+    s["phase"]="finished";refresh_board(s["cid"])
+    text="🏁 انتهت مسابقة المليون\n"+why
     if wins:
-        names="\n".join(f"👑 {p['name']} — 1,000,000 ر.س افتراضي" for u,p in wins[:12])
-        if len(wins)>12:names+=f"\nو {len(wins)-12} فائزًا آخر؛ جميع النتائج محفوظة."
-        text=f"🎉🏆 فوز بالمليون!\n{names}\n\n15 إجابة صحيحة — لقب مليونير الألعاب\n🎖️ الجوائز افتراضية بالكامل، غير قابلة للسحب."
-        try:await send_card(s,"winner",text,nav(),15)
-        except Exception:log.exception("Million winner announcement failed")
-    else:
-        text=f"🏁 انتهت مسابقة المليون\n{why}\nالرصيد المؤقت لا يُصرف؛ الإنجازات السابقة ونقاط الألعاب محفوظة."
-        try:await send_card(s,"loss",text,nav(),s["round"])
-        except Exception:log.debug("Million result unavailable")
+        text+="\n"+"\n".join("👑 "+p["name"]+" · مليون ريال افتراضي" for p in wins[:10])
+    text+="\nالنقاط محفوظة والجوائز افتراضية فقط."
+    await edit_card(s,text,nav())
+
 def scoreboard(cid,mode="all",uid=None):
     if mode=="mine":
         row=db().execute("""SELECT COALESCE(SUM(earned),0),COALESCE(SUM(solved),0),COALESCE(SUM(points),0),COALESCE(SUM(CASE WHEN status='winner' THEN 1 ELSE 0 END),0),COALESCE(SUM(provisional),0) FROM tg_million_players WHERE chat_id=? AND user_id=?""",(cid,uid)).fetchone()
@@ -291,69 +281,75 @@ def refresh_board(cid):
     try:REFRESH[cid]=asyncio.get_running_loop().create_task(refresh())
     except RuntimeError:pass
 
-async def callback(up,ctx,parts):
-    q,u,chat=up.callback_query,up.effective_user,up.effective_chat
-    if not A.groupchat(chat) or not u or not A.enabled(chat.id):return await q.answer("المسابقة غير متاحة.",show_alert=True)
-    s=SESSIONS.get(chat.id)
-    if not s or len(parts)!=4 or u.is_bot:return await q.answer("انتهت هذه المرحلة.",show_alert=True)
-    act=parts[3];uid=u.id
-    if act=="stop":
-        if parts[2]!=s["id"] or not running(s):return await q.answer("انتهت هذه المسابقة.",show_alert=True)
-        if uid!=s["starter"]:return await q.answer("إيقاف المسابقة لمن بدأها فقط.",show_alert=True)
-        return await finish(s,"أوقف منشئ المسابقة الجولة.",cancelled=True,query=q)
-    if parts[2]!=s["stamp"] or q.message.message_id!=s["mid"]:return await q.answer("انتهت هذه المرحلة.",show_alert=True)
-    # Consent validates actual Telegram membership; accepted contestants have
-    # already passed that check. Keep the 15-second path fast and recheck recorded
-    # mutes locally so members restricted during play cannot gain further points.
-    if s["phase"]=="open" and uid in s["players"] and act in ("0","1","2","3","half","audience"):
-        if time.monotonic()>=s["deadline"]:return await q.answer("انتهت مهلة الـ15 ثانية.",show_alert=True)
-        muted=(db().execute("SELECT 1 FROM group_mutes WHERE chat_id=? AND user_id=?",(chat.id,uid)).fetchone()
-               or db().execute("SELECT 1 FROM automatic_mutes WHERE chat_id=? AND user_id=? AND status='active' AND muted_until>?",(chat.id,uid,now())).fetchone()
-               or db().execute("SELECT 1 FROM tg_arcade_v4_mutes WHERE chat_id=? AND user_id=? AND expires_at>?",(chat.id,uid,int(time.time()))).fetchone())
-        if muted:return await q.answer("لا يمكنك المشاركة حاليًا.",show_alert=True)
-    elif not await A.valid(ctx.bot,chat,u):return await q.answer("لا يمكنك المشاركة حاليًا.",show_alert=True)
-    if not running(s) or parts[2]!=s["stamp"] or q.message.message_id!=s["mid"]:return await q.answer("انتهت هذه المرحلة.")
-    if s["phase"]=="lobby":
-        if time.monotonic()>=s["deadline"]:return await q.answer("انتهت مهلة الانضمام.")
-        if act=="join":
-            if uid in s["players"]:return await q.answer("تم تسجيل موافقتك مسبقًا.")
-            p={"name":A.uidname(u),"status":"active","solved":0,"speedwins":0,"points":0,"provisional":0,"earned":0,"half":False,"audience":False}
-            s["players"][uid]=p
-            db().execute("INSERT INTO tg_million_players(chat_id,session,user_id,name,consent_at,status) VALUES(?,?,?,?,?,'active') ON CONFLICT(chat_id,session,user_id) DO UPDATE SET name=excluded.name,consent_at=excluded.consent_at,status='active'",(chat.id,s["id"],uid,p["name"],now()));db().commit()
-            refresh_board(chat.id)
-            return await q.answer(f"✅ وافقت وانضممت. العدد: {len(s['players'])}",show_alert=True)
-        if act=="decline":
-            s["players"].pop(uid,None)
-            db().execute("DELETE FROM tg_million_players WHERE chat_id=? AND session=? AND user_id=?",(chat.id,s["id"],uid));db().commit();refresh_board(chat.id)
-            return await q.answer("لم تنضم إلى المسابقة.")
-        if act=="begin":
-            if uid!=s["starter"]:return await q.answer("البدء المبكر للمنشئ؛ وإلا تبدأ بعد انتهاء مهلة التسجيل.")
-            if not s["players"]:return await q.answer("لا يوجد متسابق موافق بعد.")
-            # Set phase synchronously inside begin to prevent double-start.
-            await q.answer();return await begin(s)
-        return await q.answer("وافق على الشروط أولًا.")
-    if s["phase"]!="open" or time.monotonic()>=s["deadline"]:return await q.answer("انتهت مهلة الـ15 ثانية.",show_alert=True)
+def view(s,uid,note=""):
     p=s["players"].get(uid)
-    if act in ("half","audience"):
-        if not p or p["status"]!="active" or uid in s["answers"]:return await q.answer("المساعدة للمتسابق قبل الإجابة فقط.")
-        if p[act]:return await q.answer("استخدمت هذه المساعدة من قبل.",show_alert=True)
+    phase="finished" if "ended" in s else s["phase"]
+    status=p["status"] if p else "audience"
+    data=dict(kind="million",phase=phase,left=live.seconds(s),stamp=s["stamp"],
+              host=uid==s["starter"],status=status,count=len(s["players"]),active=len(active_players(s)),
+              stage=s["round"],solved=p["solved"] if p else 0,points=p["points"] if p else 0,
+              prize=(p["earned"] or p["provisional"]) if p and status!="eliminated" else 0,
+              note=note)
+    if phase=="lobby":
+        data["rules"]=RULES
+    if phase=="finished":
+        data["result"]=s["ended"]
+        data["left"]=0
+        if status!="winner":data["prize"]=0
+    if phase in ("open","between") or s.get("reveal"):
+        level=(s["round"]-1)//3
+        data.update(prompt=s["item"].prompt,options=list(s["options"]),title=STAGES[level],
+                    goal=PRIZES[level],choice=s["answers"].get(uid) if p else s["audience"].get(uid))
+        if p:
+            data.update(half=p["half"],audience=p["audience"])
+            if p.get("help_stamp")==s["stamp"]:
+                data.update(keep=p.get("keep"),votes=p.get("votes"))
+        if "reveal" in s:data["reveal"]=s["reveal"].copy()
+    return data
+
+
+async def play(s,user,act,stamp):
+    uid=user.id
+    if act=="state" or "ended" in s:return view(s,uid)
+    if not running(s) or s["stamp"]!=stamp:return view(s,uid,"تغيّرت المرحلة.")
+    if act=="stop" and uid==s["starter"]:
+        await finish(s,"أوقف المنشئ الجولة.",cancelled=True)
+        return view(s,uid)
+    if not live.seconds(s):return view(s,uid,"انتهى الوقت.")
+    p=s["players"].get(uid)
+    if s["phase"]=="lobby":
+        if act=="join" and not p:
+            p=dict(name=A.uidname(user),status="active",solved=0,speedwins=0,points=0,
+                   provisional=0,earned=0,half=False,audience=False)
+            db().execute("INSERT INTO tg_million_players(chat_id,session,user_id,name,consent_at,status) VALUES(?,?,?,?,?,'active')",
+                         (s["cid"],s["id"],uid,p["name"],now()))
+            db().commit();s["players"][uid]=p;refresh_board(s["cid"])
+        elif act=="decline" and p:
+            db().execute("DELETE FROM tg_million_players WHERE chat_id=? AND session=? AND user_id=?",(s["cid"],s["id"],uid))
+            db().commit();s["players"].pop(uid);refresh_board(s["cid"])
+        elif act=="begin" and uid==s["starter"] and s["players"]:
+            await begin(s)
+        return view(s,uid)
+    if s["phase"]!="open":return view(s,uid)
+    if p and (p["status"]!="active" or uid in s["answers"]):return view(s,uid)
+    if act in ("half","audience") and p and not p[act]:
+        if p.get("help_stamp")!=stamp:
+            p.update(keep=None,votes=None,help_stamp=stamp)
         if act=="half":
-            p[act]=True
-            keep=[s["correct"],random.choice([i for i in range(4) if i!=s["correct"]])];keep.sort()
-            return await q.answer("تبقى خياران: "+" أو ".join("ABCD"[i] for i in keep),show_alert=True)
-        votes=list(s["audience"].values())
-        if not votes:return await q.answer("لا توجد أصوات جمهور بعد؛ لم تُستهلك المساعدة.",show_alert=True)
+            p["keep"]=sorted([s["correct"],random.choice([i for i in range(4) if i!=s["correct"]])])
+        else:
+            votes=list(s["audience"].values())
+            if not votes:return view(s,uid,"لا توجد أصوات بعد، لم تُستهلك المساعدة.")
+            p["votes"]=[round(100*votes.count(i)/len(votes)) for i in range(4)]
         p[act]=True
-        return await q.answer("رأي الجمهور الفعلي: "+" | ".join(f"{'ABCD'[i]} {round(100*votes.count(i)/len(votes))}%" for i in range(4)),show_alert=True)
-    if act not in ("0","1","2","3"):return await q.answer("اختيار غير صالح.")
-    i=int(act)
-    if not p:
-        if uid in s["audience"]:return await q.answer("سبق التصويت.")
-        s["audience"][uid]=i;return await q.answer("تم تسجيل صوتك للجمهور دون كشف الإجابة.")
-    if p["status"]!="active":return await q.answer("أقصيت من هذه المسابقة.",show_alert=True)
-    if uid in s["answers"]:return await q.answer("اختيارك نهائي؛ محاولة واحدة فقط.",show_alert=True)
-    s["answers"][uid]=i
-    if i==s["correct"] and s["first"] is None:s["first"]=uid
-    # Do not reveal correctness before the shared deadline, so no answer leaking.
-    await q.answer("تم تثبيت إجابتك.")
-    if running(s) and s["phase"]=="open" and all(v in s["answers"] for v in active_players(s)):await resolve(s)
+    elif act in ("0","1","2","3"):
+        i=int(act)
+        if not p:
+            s["audience"].setdefault(uid,i)
+        elif p.get("help_stamp")==stamp and p.get("keep") and i not in p["keep"]:
+            return view(s,uid,"اختر أحد الخيارين المتبقيين.")
+        else:
+            s["answers"][uid]=i
+            if i==s["correct"] and s["first"] is None:s["first"]=uid
+            if all(v in s["answers"] for v in active_players(s)):await resolve(s)
+    return view(s,uid)

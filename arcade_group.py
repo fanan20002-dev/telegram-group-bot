@@ -14,7 +14,7 @@ CATEGORIES={
 "words":("🔤 الكلمات والحروف",("letters","scramble","speed","poetry")),
 "visual":("🎨 الصور والألوان والشعارات",("image","colors","logos")),
 "challenges":("⚔️ التحديات",("duel","chair")),
-"strategy":("♟️ الألعاب الاستراتيجية",("chess","xo","baloot","snake")),
+"strategy":("♟️ الألعاب الاستراتيجية",("chess","baloot","snake")),
 "sports":("⚽ الرياضة والترفيه",("dice","football","basketball"))
 }
 LABELS={"letters":"🌍 اسم حيوان نبات جماد بلاد","colors":"🎨 تحدي الألوان","scramble":"🔀 ترتيب الحروف والكلمات","whoami":"🕵️ من أنا؟"}
@@ -37,7 +37,7 @@ def install(a,g):
         chat_id INTEGER NOT NULL,kind TEXT NOT NULL,remaining TEXT NOT NULL,cycle INTEGER NOT NULL DEFAULT 1,
         PRIMARY KEY(chat_id,kind))""");g["db"].commit()
 def menu():
-    return kb([[btn("💰 مسابقة المليون","gm:play:million")],[btn("🏆 مليونيرات القروب","ax:milboard:all")]]+[[btn(t,f"ax:gcat:{k}")] for k,(t,_) in CATEGORIES.items()]+[
+    return kb([[btn("💰 مسابقة المليون","ax:arena:million"),btn("❌ إكس أو","ax:arena:xo")],[btn("🏆 مليونيرات القروب","ax:milboard:all")]]+[[btn(t,f"ax:gcat:{k}")] for k,(t,_) in CATEGORIES.items()]+[
         [btn("🏆 نخبة أبطال الألعاب","ax:t:elite")],
         [btn("🏅 تدرج الألقاب","ax:t:ladder"),btn("⭐ نقاطي ولقبي","ax:t:mine")],
         [btn("📅 المتصدرون أسبوعيًا","gm:top:week"),btn("🗓️ شهريًا","gm:top:month")],

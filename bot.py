@@ -4141,6 +4141,8 @@ async def get_verified_active_watched_groups(bot, limit=None):
 async def start(update, context):
     remember_delegated_user(update.effective_user)
     if update.effective_chat.type == ChatType.PRIVATE:
+        if context.args and context.args[0].startswith("arena_"):
+            return await arcade_v3.live.launch(update, context, context.args[0][6:])
         if context.args and context.args[0] == "apps":
             return await member_services.show_hub(update, context)
         if context.args and context.args[0] in ("study","gpa","prayer","notes"):
@@ -4189,7 +4191,6 @@ async def start(update, context):
         rows = [
             [InlineKeyboardButton("🛡️", callback_data=f"group_panel_home:{chat.id}")],
             [InlineKeyboardButton("🎮 🏆 مركز الألعاب والتحديات 🎮", callback_data="gm:menu")],
-            [InlineKeyboardButton("💰 مسابقة المليون", callback_data="gm:play:million")],
             [InlineKeyboardButton("📚 خدمات الأعضاء", callback_data="public:back")],
         ]
         rows.extend(member_services.public_rows(update.effective_chat.type == ChatType.PRIVATE, context.bot.username))
@@ -19710,6 +19711,8 @@ class HealthHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         from urllib.parse import urlparse
         path=urlparse(self.path).path
+        if path == "/api/arena":
+            return arcade_v3.live.handle(self,TOKEN,member_services.student_services.student_web)
         if member_services.student_services.notes_web.handle_post(self,path,TOKEN,DB_PATH):return
         if member_services.student_services.student_web.handle_post(self,path,TOKEN,DB_PATH):return
         uid=self._user_id()
@@ -20532,6 +20535,7 @@ async def post_init(app):
     """Start background workers and publish readiness only after Telegram/SQLite checks."""
     global HEALTH_RUNTIME_READY
     HEALTH_RUNTIME_READY = False
+    arcade_v3.live.bind(arcade_v3)
     arcade_v3.extra.bind_bot(app.bot)
     try:
         await app.bot.get_me()
@@ -21073,7 +21077,7 @@ async def game_admin_callback(update,context):
             await q.answer("تم حفظ إعداد القروب.")
         elif action=="catalog":
             if len(parts)!=3: raise ValueError
-            names="\n".join(f"{label} — /{key}" for key,label in GAME_LABELS.items())
+            names="\n".join(f"{label} — داخل مركز الألعاب" if key in ("million","xo") else f"{label} — /{key}" for key,label in GAME_LABELS.items())
             await q.answer()
             await q.edit_message_text("🎮 الألعاب المتاحة\n\n"+names+"\n\nفعّل الألعاب لهذا القروب أولًا ثم افتح /games داخله.",reply_markup=InlineKeyboardMarkup([[game_button("⬅️ إعدادات القروب",f"ga:group:{cid}")]]))
             return
@@ -21105,6 +21109,8 @@ async def game_play_callback(update,context):
             await q.answer("إعدادات الألعاب للمصرح لهم فقط.",show_alert=True); return
         text,markup=game_admin_card(cid,user.id,False)
         await q.answer(); await q.edit_message_text(text,reply_markup=markup); return
+    if action=="play" and len(parts)==3 and parts[2] in ("xo","million"):
+        return await q.answer("انتقلت اللعبتان إلى مركز الألعاب. افتح /games.",show_alert=True)
     if action=="play" and len(parts)==3 and parts[2] in GAME_LABELS:
         return await game_start_round(update,context,parts[2])
     if action=="menu" and not game_enabled(cid):

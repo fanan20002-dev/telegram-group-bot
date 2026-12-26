@@ -10,6 +10,7 @@ import arcade_extra as extra
 import arcade_group as group
 import arcade_moderation as moderation
 import arcade_million as million
+import arcade_live as live
 import arcade_logo_bank as logos
 BANKS["logos"]=logos.build(bank_question)
 for _i,_cat in enumerate(("companies","clubs","cars","symbols","people","fiction")):
@@ -90,7 +91,9 @@ def set_state(cid,uid,enabled=None,blocked=None):
     OLD_SET(cid,uid,enabled=enabled,blocked=blocked)
     if not CORE["game_enabled"](cid):
         match=MATCHES.pop(cid,None)
-        if match:cancel_timer(cid)
+        if match:
+            cancel_timer(cid)
+            live.close(match,"أوقفت الإدارة الألعاب.")
         extra.disabled(cid)
         group.drop(cid)
         million.drop(cid)
@@ -268,6 +271,11 @@ async def edit_m(m,text,markup=None):
 async def finish(m,text,penalty=False,query=None):
     if MATCHES.get(m["cid"]) is not m:return False
     MATCHES.pop(m["cid"],None);cancel_timer(m["cid"])
+    if m["kind"]=="xo":
+        live.close(m,text)
+        try:await edit_m(m,text,kb([[btn("⬅️ الألعاب","gm:menu")]]))
+        except Exception:log.warning("XO result card unavailable")
+        return True
     if query:await group.stop_ack(query)
     try:await edit_m(m,text,kb([[btn("🔄 مباراة جديدة",f"gm:play:{m['kind']}"),btn("⬅️ الألعاب","gm:menu")]]))
     except Exception:log.exception("Could not display final match")
@@ -330,8 +338,26 @@ async def multi_start(update,context,kind):
         "target":target.id if target else None,"names":{user.id:uidname(user)},"users":{user.id:user},"points":{user.id:0},"message_id":0}
     if target:m["names"][target.id]=uidname(target);m["users"][target.id]=target
     MATCHES[cid]=m
-    if update.callback_query:await update.callback_query.answer()
+    if update.callback_query:
+        try:await update.callback_query.answer()
+        except BadRequest:pass
+        except Exception:
+            MATCHES.pop(cid,None)
+            raise
     rows=[]
+    if kind=="xo":
+        try:
+            markup=live.invitation(m,"xo")
+            sent=await context.bot.send_message(chat_id=cid,text=(
+                f"❌ إكس أو · {uidname(user)} يدعوك للمواجهة\n"
+                "افتحا اللعبة من الزر ثم اضغطا «أوافق على اللعب». الدعوة لمدة ٣ دقائق. "
+                "المحادثة داخل اللعبة للاعبين فقط."),reply_markup=markup)
+            m["message_id"]=sent.message_id
+            m["deadline"]=time.monotonic()+180
+            arm(m,180)
+        except Exception:
+            MATCHES.pop(cid,None);live.close(m,"تعذّر إرسال الدعوة.");raise
+        return
     if kind in BOARD_GAMES:rows.append([btn("✅ قبول المباراة",mkey(m,"join"))])
     rows.append([btn("⏹ إيقاف الدعوة",mkey(m,"stop"))])
     try:
@@ -368,6 +394,9 @@ async def command(update,context):
     msg=update.effective_message
     if not msg or not getattr(msg,"text",None):return
     cmd=msg.text.split()[0].split("@",1)[0].lstrip("/").lower()
+    if cmd in ("xo","million"):
+        if groupchat(update.effective_chat) and CORE["chat_text_lock_enabled"](update.effective_chat.id):return
+        return await say(update,"افتح /games داخل القروب واختر اللعبة من مركز الألعاب.")
     if cmd=="type" and groupchat(update.effective_chat):return await group.text_answer(update,context,typing=True)
     extra.bind_bot(context.bot)
     if group.is_group_kind(cmd) or cmd in MULTI or cmd in ("snake","baloot","million"):return await start_round(update,context,cmd)
@@ -398,7 +427,7 @@ def duel_bank():
     return random.sample(pool,15)
 
 async def accept(m,user):
-    if m["phase"]!="invite" or user.id==m["a"] or (m["target"] and m["target"]!=user.id):return False
+    if m["kind"]=="xo" or m["phase"]!="invite" or user.id==m["a"] or (m["target"] and m["target"]!=user.id):return False
     if not await valid(m["bot"],m["chat"],user) or not await valid(m["bot"],m["chat"],m["users"][m["a"]]):return False
     if MATCHES.get(m["cid"]) is not m or m["phase"]!="invite":return False
     cancel_timer(m["cid"])
@@ -543,6 +572,7 @@ async def match_callback(update,context,parts):
     if not groupchat(chat) or not user or user.is_bot or not enabled(chat.id):return await q.answer("الألعاب غير متاحة.",show_alert=True)
     m=MATCHES.get(chat.id)
     if not m or len(parts)<4 or parts[2]!=m["id"]:return await q.answer("انتهت الدعوة أو المباراة.",show_alert=True)
+    if m["kind"]=="xo":return await q.answer("استخدم صفحة المباراة الخاصة فقط.")
     action=parts[3]
     if action in ("stop","cancel"):
         if user.id!=m["a"]:return await q.answer("إيقاف اللعبة لمن بدأها فقط.",show_alert=True)
@@ -610,7 +640,9 @@ async def callback(update,context):
     if parts[1]=="g":return await group.callback(update,context,parts)
     if parts[1]=="gcat":return await group.category(update,context,parts)
     if parts[1]=="mod":return await moderation.callback(update,context,parts)
-    if parts[1]=="mil":return await million.callback(update,context,parts)
+    if parts[1]=="arena" and len(parts)==3 and parts[2] in ("xo","million"):
+        return await start_round(update,context,parts[2])
+    if parts[1]=="mil":return await update.callback_query.answer("افتح مسابقة المليون من /games.")
     if parts[1]=="milboard":return await million.board(update,context,parts)
     if parts[1]=="m":return await match_callback(update,context,parts)
     if parts[1]=="t":return await extra.titles_callback(update,context,parts)
@@ -628,7 +660,7 @@ async def handle_text(update,context):
     # Explicit chair responses have priority; other members can still race.
     chair_turn=bool(m and m["kind"]=="chair" and user.id in (m["a"],m.get("b"),m.get("target")))
     if not chair_turn and await group.text_answer(update,context):return
-    if not m or not enabled(chat.id) or m["phase"] in ("scoring","finishing"):return
+    if not m or m["kind"]=="xo" or not enabled(chat.id) or m["phase"] in ("scoring","finishing"):return
     text=msg.text.strip()
     if m["phase"]=="invite":
         if text not in ("موافق","رفض") or user.id==m["a"] or (m.get("target") and m["target"]!=user.id):return
