@@ -35,3 +35,7 @@ dialog{color:var(--text);background:#142f28;border:1px solid #b79c64;border-radi
 #herdSummary,#animalsHerdSummary{font-weight:650;margin:.5rem 0}
 #herdFeedback,#animalsHerdFeedback{padding:.4rem .65rem;border-inline-start:3px solid var(--gold);background:#18352e}
 #herdFeedback:empty,#animalsHerdFeedback:empty{display:none}
+
+.landbadge{display:flex;flex-wrap:wrap;gap:5px}
+#farmSchedule{margin:7px 0 4px;color:#d5e3d5}
+#farmSchedule strong{color:#f7dc99}

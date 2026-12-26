@@ -197,8 +197,7 @@ def move(a,b,n,reason):
     if a.uid!=b.uid:b.write()
 
 def phase_public(s,t):
-    part=t%e.WORLD
-    return "night" if part>=e.NIGHT else "dusk" if part>=e.DUSK else "day"
+    return e.world_clock(t)[0]
 
 def open_yard(db,cid,user,name,t,*,is_bot_owner=False):
     n,title=add_profile(db,user.id,name)
@@ -304,7 +303,8 @@ def cards(y,me,warning,guest=False):
       FROM farm_mail m LEFT JOIN farm_mail_blocks b ON b.owner=? AND b.other=m.sender
       LEFT JOIN farm_estate_mail x ON x.id=m.id
       WHERE m.sender=? OR m.recipient=? ORDER BY m.id DESC LIMIT 22""",(y.uid,y.uid,y.uid))]
-    return dict(me=me,now=y.t,coins=s["coins"],phase=phase,untilNight=left,nightAlert=phase=="dusk" and s["warn"]==cycle and any(not a["inside"] for a in s["animals"]),
+    return dict(me=me,now=y.t,coins=s["coins"],phase=phase,untilNight=0 if phase=="night" else left,
+                untilDay=left if phase=="night" else 0,worldEnds=y.t+left,worldCycle=cycle,nightAlert=phase=="dusk" and s["warn"]==cycle and any(not a["inside"] for a in s["animals"]),
                 wolf=s["wolf"]==cycle,notice=s["notice"],door=s["door"],work=s["work"],reset=s["reset"],
                 animals=s["animals"],stock=s["stock"],buildings=s["buildings"],jobs=s["jobs"],plots=s["plots"],
                 barn=e.barn(s),field=e.plots(s),stockSpace=e.space(s),locked=sorted(locked(y)),neighbors=neighbors,
