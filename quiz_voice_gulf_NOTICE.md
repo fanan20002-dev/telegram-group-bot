@@ -8,3 +8,7 @@ presenter, not an imitation of a named host. Questions are prerendered.
 Personalized result announcements use the same pinned and checksum-verified
 model on the bot's server; no player text is sent to the model distributor.
 The background track “لحظة الحسم” is an original cue for this quiz.
+
+Applause recordings are CC0 sound effects, edited for this quiz:
+- [Applause 2 by Sandermotions](https://freesound.org/people/Sandermotions/sounds/277021/).
+- [Large crowd applause by Bansemer](https://freesound.org/people/Bansemer/sounds/160493/).

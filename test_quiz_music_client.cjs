@@ -1,5 +1,5 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict')
-const events=[],nodes=new Map()
+const events=[],claps=[],starts=[],nodes=new Map()
 const el=id=>{
  if(!nodes.has(id))nodes.set(id,{classList:{toggle(){}},setAttribute(){},addEventListener(){},querySelector(){return null}})
  return nodes.get(id)
@@ -15,13 +15,14 @@ class Audio{
  decodeAudioData(){events.push('decode');return Promise.resolve({duration:20})}
  createGain(){return {gain:{setValueAtTime(){},setTargetAtTime(){},cancelScheduledValues(){}},connect(){},disconnect(){}}}
  createBufferSource(){
-  const node={loop:false,connect(){},disconnect(){},start(){events.push(node.loop?'loop':'start')},stop(){events.push('stop')}}
+  const node={loop:false,connect(){},disconnect(){},start(at){starts.push(at);events.push(node.loop?'loop':'start')},stop(){events.push('stop')}}
   return node
  }
 }
 const context={window:{AudioContext:Audio,addEventListener(){},Telegram:{WebApp:{initData:'test'}}},document,location:{search:''},URLSearchParams,AbortSignal,Uint8Array,atob,
  performance:{now:()=>t},Voice:{device:"test"},localStorage:{},setInterval(){},clearTimeout,setTimeout:(fn,ms)=>setTimeout(fn,Math.min(ms,10)),celebrateEffects:[],
  fetch:async (url,opts)=>{
+ if(url.startsWith('/arena/applause-')){claps.push(url);return {ok:true,arrayBuffer:async()=>new ArrayBuffer(1)}}
  if(url==='/api/arena'){const action=JSON.parse(opts.body).action;if(action==='quiz_result_audio'){events.push('result_fetch');return {ok:true,json:async()=>({audio:'AA=='})}}assert.equal(action,'quiz_prompt_audio');events.push('voice_fetch');return {ok:true,json:async()=>({audio:'AA==',startsIn:.6})}}
  assert.equal(url,'/arena/quiz-score-v2.mp3?v=lahzat-alhasm1');events.push('fetch');return {ok:true,arrayBuffer:async()=>new ArrayBuffer(1)}
 }};
@@ -62,17 +63,21 @@ const idle=()=>new Promise(r=>setImmediate(r))
 
  run("celebrateQuiz({kind:'million',phase:'open',hasWinner:true});celebrateQuiz({kind:'million',phase:'finished',hasWinner:false});celebrateQuiz({kind:'xo',phase:'finished',hasWinner:true})")
  assert.equal(overlays.length,0)
- run("celebrateQuiz({kind:'million',phase:'finished',hasWinner:true});celebrateQuiz({kind:'million',phase:'finished',hasWinner:true})")
+ run("previous={kind:'million',stamp:'q1',phase:'finished'};celebrateQuiz({kind:'million',stamp:'q1',phase:'finished',hasWinner:true,answerOutcome:'correct'},true);celebrateQuiz({kind:'million',stamp:'q1',phase:'finished',hasWinner:true})")
+ await idle();await idle()
  assert.equal(overlays.length,1);assert.equal(overlays[0].children.length,14)
- assert.deepEqual(context.celebrateEffects,['applause'])
+ assert.deepEqual(claps,['/arena/applause-win-v1.mp3'])
+ assert.ok(starts.at(-1)>6)
+ assert.deepEqual(context.celebrateEffects,[])
  context.celebrateEffects.length=0
  assert.equal(run("previous={kind:'million',stamp:'r',phase:'open'}; quizResultEffect({kind:'million',stamp:'r',answerOutcome:'correct'},previous)"),true)
  await idle();await idle()
- assert.deepEqual(context.celebrateEffects,['quiz_applause'])
+ assert.deepEqual(claps,['/arena/applause-win-v1.mp3','/arena/applause-correct-v1.mp3'])
+ assert.deepEqual(context.celebrateEffects,[])
  assert.ok(events.includes('result_fetch'))
  assert.equal(run("previous.answerOutcome='correct';quizResultEffect({kind:'million',stamp:'r',answerOutcome:'correct'},previous)"),false)
  assert.equal(run("previous={kind:'million',stamp:'s',phase:'open'}; quizResultEffect({kind:'million',stamp:'s',answerOutcome:'wrong'},previous)"),true)
- assert.deepEqual(context.celebrateEffects,['quiz_applause','wrong'])
+ assert.deepEqual(context.celebrateEffects,['wrong'])
  const playing=run("million({phase:'open',status:'active',host:false,rounds:25,stage:4,prize:25000,delta:-25000,title:'البداية',prompt:'سؤال',options:['أ','ب','ج','د'],goal:125000,points:1})")
  assert.match(playing,/رصيدك الحالي/)
  assert.match(playing,/٢٥[٬,]٠٠٠/)

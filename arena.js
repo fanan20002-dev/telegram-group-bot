@@ -98,7 +98,6 @@ function unlock(){
   else{syncQuestionVoice();syncQuizMusic()}
  }catch{}
 }
-let roundClapBuffer
 function effect(type){
  if(!sound||!audio)return
  if(audio.state!=='running'){
@@ -125,34 +124,7 @@ function effect(type){
    osc.connect(g);osc.start(t);osc.stop(t+decay);sources.push(osc)
   }
  }
- if(type==='quiz_applause'){
-   if(!roundClapBuffer){
-    const rate=audio.sampleRate, length=Math.round(rate*5)
-    roundClapBuffer=audio.createBuffer(1,length,rate)
-    const data=roundClapBuffer.getChannelData(0)
-    for(let clap=0;clap<130;clap++){
-     const start=Math.floor(rate*(clap*.036+Math.random()*.049))
-     const decay=.025+Math.random()*.015
-     const strong=.12*(.75+.5*Math.random())*(1-.38*clap/130)
-     let layer=0,old=0
-     for(let x=0;x<rate*.072&&start+x<length;x++){
-      const t=x/rate, white=Math.random()*2-1
-      layer+=.30*(white-layer)
-      const body=layer-old*.46
-      old=layer
-      const attack=Math.min(1,t/.0013), envelope=attack*Math.exp(-t/decay*3.4)
-      const second=t>.012?.37*Math.exp(-(t-.012)/decay*4):0
-      data[start+x]+=(body*.79+Math.sin(9500*t)*.19)*strong*(envelope+second)
-     }
-    }
-    for(let x=0;x<length;x++)data[x]=Math.tanh(data[x]*4.7)*Math.min(1,(length-x)/(.16*rate))
-   }
-   const clap=audio.createBufferSource(),gain=audio.createGain()
-   gain.gain.setValueAtTime(.95,now);gain.gain.setTargetAtTime(.52,now+.22,.12)
-   clap.buffer=roundClapBuffer;clap.connect(gain);gain.connect(audio.destination)
-   clap.onended=()=>{clap.disconnect();gain.disconnect()}
-   clap.start();sources.push(clap)
- }else if(type==='bell'||type==='win'||type==='correct'){
+ if(type==='bell'||type==='win'||type==='correct'){
   strike(1820,.45,.075);strike(2835,.34,.036);strike(3770,.23,.022)
   if(type==='win')for(let i=0;i<76;i++)strike(740+Math.random()*2400,.09,.09*(1-i/85),Math.random()*.05+i*.018,true)
  }else if(type==='applause'){
@@ -370,6 +342,36 @@ function showChat(items){
  }))
  log.scrollTop=log.scrollHeight
 }
+const QUIZ_APPLAUSE={
+ correct:'/arena/applause-correct-v1.mp3',
+ final:'/arena/applause-win-v1.mp3'
+}
+const quizApplauseBuffers={}
+function preloadQuizApplause(type){
+ if(!audio)return Promise.resolve(null)
+ return quizApplauseBuffers[type]??=(fetch(QUIZ_APPLAUSE[type],{credentials:'omit',signal:AbortSignal.timeout?.(6000)})
+  .then(r=>{if(!r.ok)throw Error('applause unavailable');return r.arrayBuffer()})
+  .then(bytes=>audio.decodeAudioData(bytes))
+  .catch(()=>{delete quizApplauseBuffers[type];return null}))
+}
+async function playQuizApplause(type,stamp,delay=0){
+ if(!sound||!audio||document.hidden)return
+ const context=audio, at=context.currentTime+delay
+ const buffer=await preloadQuizApplause(type)
+ if(!buffer||!sound||document.hidden||previous?.stamp!==stamp||context.state!=='running')return
+ const src=context.createBufferSource(),gain=context.createGain()
+ const t=Math.max(at,context.currentTime)
+ src.buffer=buffer;src.connect(gain);gain.connect(context.destination)
+ if(type==='correct'){
+  // Keep the first claps clear, then lower them under the presenter.
+  gain.gain.setValueAtTime(.78,t)
+  gain.gain.setTargetAtTime(.38,t+.19,.14)
+  gain.gain.setTargetAtTime(.55,t+3.8,.22)
+ }else gain.gain.setValueAtTime(.78,t)
+ src.onended=()=>{src.disconnect();gain.disconnect();quizResultSources=quizResultSources.filter(s=>s!==src)}
+ quizResultSources.push(src)
+ src.start(t)
+}
 let quizResultJob,quizResultSources=[],quizResultSpeech
 function stopQuizResult(){
  quizResultJob=null
@@ -380,7 +382,8 @@ function quizResultEffect(s,before){
  if(!s.answerOutcome||s.kind!=='million'||s.stamp!==before?.stamp||before.answerOutcome)return false
  if(!sound||!audio||document.hidden)return true
  const correct=s.answerOutcome==='correct'
- quizResultSources=effect(correct?'quiz_applause':'wrong')||[]
+ if(correct)void playQuizApplause('correct',s.stamp)
+ else quizResultSources=effect('wrong')||[]
  const job={stamp:s.stamp}
  quizResultJob=job
  const active=()=>quizResultJob===job&&sound&&!document.hidden&&previous?.stamp===job.stamp
@@ -411,10 +414,10 @@ function quizResultEffect(s,before){
  return true
 }
 let quizCelebrated=false
-function celebrateQuiz(s,withApplause=true){
+function celebrateQuiz(s,answerJustScored=false){
  if(quizCelebrated||s.kind!=='million'||!(s.phase==='finished'&&s.hasWinner||s.status==='cashed')||document.hidden)return
  quizCelebrated=true
- if(withApplause)effect('applause')
+ void playQuizApplause('final',s.stamp,answerJustScored?(s.answerOutcome==='correct'?5.10:4.9):0)
  const shower=document.createElement('div')
  shower.className='quiz-banknote-shower';shower.setAttribute('aria-hidden','true')
  for(let i=0;i<14;i++){
@@ -438,9 +441,12 @@ function render(s){
  const changedRound=previous?.phase!==s.phase||previous?.stage!==s.stage
  if(previous&&previous.stamp!==s.stamp)stopFinish()
  previous=state
+ if(sound&&audio&&s.kind==='million'&&s.phase==='reading'){
+  void preloadQuizApplause('correct');void preloadQuizApplause('final')
+ }
  syncQuestionVoice()
  syncQuizMusic()
- celebrateQuiz(s,!answered)
+ celebrateQuiz(s,answered)
  if(announce)void playFinish(s)
  if(key!==viewKey){
   viewKey=key
