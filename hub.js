@@ -1,5 +1,10 @@
 const $=id=>document.getElementById(id),tg=window.Telegram?.WebApp
 tg?.ready();tg?.expand()
+try{
+ tg?.setHeaderColor?.('#0b3434')
+ tg?.setBackgroundColor?.('#0b3434')
+ tg?.setBottomBarColor?.('#0b3434')
+}catch{}
 const labels=['الساعة','التقويم','أذكار الصباح','أذكار المساء','مواقيت الصلاة','ملاحظاتي','حاسبة المعدل','جدول المتابعة','الطقس','مهام اليوم','حاسبة العمر','تحويل التاريخ','تحويل العملات','تحويل الوحدات','المناسبات والإجازات والرواتب','ختم القرآن']
 const fmt=(d,opts,lang='ar-SA-u-ca-gregory')=>d.toLocaleDateString(lang,{timeZone:'Asia/Riyadh',...opts})
 const dateText=d=>fmt(d,{dateStyle:'full'})+' • '+fmt(d,{dateStyle:'long'},'ar-SA-u-ca-islamic-umalqura')
@@ -17,6 +22,7 @@ function display(html){
  $('view').getAnimations().forEach(a=>{a.cancel();a.play()})
 }
 function home(){
+ window.scrollTo(0,0)
  screen=-1;version++;tg?.BackButton?.hide();$('home').hidden=true
  display('<h2>تطبيقاتي</h2><div class="grid">'+labels.map((l,i)=>'<button><i>'+['🕒','📅','🌤️','🌙','🕌','📝','🎓','📚','🌦️','✅','🎂','🗓️','💱','📏','⏳','📖'][i]+'</i>'+l+'</button>').join('')+'</div>')
  document.querySelectorAll('.grid button').forEach((b,i)=>b.onclick=()=>openApp(i))
@@ -35,6 +41,7 @@ function calendar(){
  $('now').onclick=()=>openApp(1)
 }
 async function openApp(i){
+ window.scrollTo(0,0)
  if(i>=8){screen=i;version++;tg?.BackButton?.show();$("home").hidden=false;daily(i);return}
  if(i>=5){location.assign(['/notes/','/student/?tab=gpa','/student/?tab=study'][i-5]+location.hash);return}
  const ticket=++version;screen=i;$('home').hidden=false;tg?.BackButton?.show()
@@ -83,7 +90,7 @@ function hijri(d){
 }
 function greg(y,m,d){
  const target=y*10000+m*100+d
- let lo=-100000,hi=100000
+ let lo=-400000,hi=3200000
  while(lo<hi){
  const mid=Math.floor((lo+hi)/2),[a,b,c]=hijri(new Date(mid*dayMs))
  if(a*10000+b*100+c<target)lo=mid+1;else hi=mid
@@ -91,33 +98,74 @@ function greg(y,m,d){
  const out=new Date(lo*dayMs)
  return hijri(out).join()===[y,m,d].join()?out:null
 }
-function dates(age){
- display(pick('basis','نوع التاريخ')+'<div id="fields"></div>'+result)
- options('basis',[[0,'ميلادي'],[1,'هجري • أم القرى']])
- function draw(){
- const h=$('basis').value==='1'
- $('fields').innerHTML=h?'<div class="row">'+field('yy','السنة')+field('mm','الشهر')+field('dd','اليوم')+'</div>':field('date',age?'تاريخ الميلاد':'التاريخ','date',age?'':iso())
- function update(){
- const d=h?greg(+$('yy').value,+$('mm').value,+$('dd').value):new Date($('date').value)
- const now=new Date(iso()),out=$('answer')
- if(!d||isNaN(d)||age&&d>now){out.textContent='أدخل تاريخًا صحيحًا';return}
- if(!age){out.textContent=dateText(d);return}
- const shift=n=>{
- const y=d.getUTCFullYear(),m=d.getUTCMonth()+n
- return new Date(Date.UTC(y,m,Math.min(d.getUTCDate(),new Date(Date.UTC(y,m+1,0)).getUTCDate())))
+const digits=new Intl.NumberFormat('ar-SA-u-nu-arab',{useGrouping:false})
+const ar=n=>digits.format(n)
+const partsOf=(d,h)=>h?hijri(d):[d.getUTCFullYear(),d.getUTCMonth()+1,d.getUTCDate()]
+const longDate=(d,h)=>fmt(d,{dateStyle:'long'},h?'ar-SA-u-ca-islamic-umalqura':'ar-SA-u-ca-gregory')
+// Count complete months from the original birthday. A missing day (e.g. 30
+// in a short Hijri month) falls on that month's last day, without drifting.
+function ageParts(birth,now,h){
+ const [y,m,day]=partsOf(birth,h),[ty,tm]=partsOf(now,h)
+ function anniversary(n){
+  const ordinal=m-1+n,yr=y+Math.floor(ordinal/12),mo=ordinal%12
+  if(h)return greg(yr,mo+1,day)||greg(yr,mo+1,29)
+  const last=new Date(Date.UTC(yr,mo+1,0)).getUTCDate()
+  return new Date(Date.UTC(yr,mo,Math.min(day,last)))
  }
- let months=(now.getUTCFullYear()-d.getUTCFullYear())*12+now.getUTCMonth()-d.getUTCMonth()
- if(shift(months)>now)months--
- out.textContent=Math.floor(months/12)+' سنة و'+months%12+' شهر و'+(now-shift(months))/dayMs+' يوم\n'+(now-d)/dayMs+' يومًا بالمجموع'
- }
- $('fields').oninput=update;update()
- }
- $('basis').onchange=draw;draw()
+ let months=(ty-y)*12+tm-m
+ if(anniversary(months)>now)months--
+ return [Math.floor(months/12),months%12,(now-anniversary(months))/dayMs]
 }
-function events(){
+function ageCard(birth,now,h){
+ const numbers=ageParts(birth,now,h).map((n,i)=>'<span><b>'+ar(n)+'</b>'+['سنة','شهر','يوم'][i]+'</span>').join('')
+ return '<div class="age-block"><div class="row"><strong>'+(h?'العمر الهجري':'العمر الميلادي')+'</strong><small>الميلاد · '+longDate(birth,h)+'</small></div><div class="age-counts">'+numbers+'</div></div>'
+}
+function dates(age){
+ const ids=['yy','mm','dd']
+ const inputs=ids.map((id,i)=>'<label>'+['السنة','الشهر','اليوم'][i]+'<input type="text" autocomplete="off" inputmode="numeric" id="'+id+'" maxlength="'+[4,2,2][i]+'"></label>').join('')
+ display('<h2>'+(age?'حاسبة العمر':'تحويل التاريخ')+'</h2><div class="date-panel"><div class="switch" id="basis" role="group" aria-label="نوع التاريخ"><button>ميلادي</button><button>هجري · أم القرى</button></div><div id="fields" class="row">'+inputs+'</div></div><article aria-live="polite" id="answer" class="age-output"></article>')
+ let h=false,chosen=age?null:new Date(iso())
+ const out=$('answer')
+ function update(){
+  chosen=null
+  const parts=ids.map(id=>$(id).value.trim().replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)%16)))
+  if(parts.some(x=>!x)||parts[0].length<4){
+   out.textContent=age?'أدخل تاريخ ميلادك لعرض عمرك بالتقويمين.':'أكمل السنة والشهر واليوم.';return
+  }
+  const [y,m,d]=parts.map(Number),now=new Date(iso())
+  if(!parts.every(x=>/^\d+$/.test(x))||m<1||m>12||d<1||d>31||y<1000){
+   out.textContent='تحقّق من السنة والشهر واليوم.';return
+  }
+  const date=h?greg(y,m,d):new Date(Date.UTC(y,m-1,d))
+  if(!date||partsOf(date,h).join()!==[y,m,d].join()){
+   out.textContent='هذا اليوم غير موجود في الشهر المحدد.';return
+  }
+  if(age&&date>now){out.textContent='تاريخ الميلاد لا يمكن أن يكون في المستقبل.';return}
+  chosen=date
+  if(!age){
+   out.innerHTML='<div class="age-block">'+dateText(date)+'</div>';return
+  }
+  out.innerHTML=ageCard(date,now,false)+ageCard(date,now,true)+'<div class="total">إجمالي العمر بالأيام · <b>'+((now-date)/dayMs).toLocaleString('ar-SA')+'</b></div>'
+ }
+ const buttons=[...$('basis').querySelectorAll('button')]
+ function useCalendar(next){
+  h=next
+  buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(Boolean(i)===h)))
+  const values=chosen?partsOf(chosen,h):null
+  ids.forEach((id,i)=>{
+   $(id).placeholder=[h?'١٤٢٠':'٢٠٠٠','٠١','٠١'][i]
+   $(id).value=values?ar(values[i]):''
+  })
+  update()
+ }
+ buttons.forEach((b,i)=>b.onclick=()=>{if(h!==Boolean(i))useCalendar(Boolean(i))})
+ $('fields').oninput=update
+ useCalendar(false)
+}
+function events(filter='0'){
  const today=new Date(iso()),year=Math.max(2027,today.getUTCFullYear())
- display(pick('category','السعودية • ابتداءً من ٢٠٢٧')+'<div id="events"></div><small>رواتب القطاع الحكومي تقديرية يوم ٢٧ مع تعديل الجمعة للخميس والسبت للأحد. الأعياد حسب أم القرى، وبداية الإجازات ومدتها تختلف حسب الجهة والإعلان الرسمي.</small>')
- options('category',[[0,'كل المواعيد'],[1,'المناسبات والإجازات'],[2,'الرواتب']])
+ display('<h2>المناسبات والإجازات والرواتب</h2>'+pick('category','السعودية • ابتداءً من ٢٠٢٧')+'<div id="events"></div><small>رواتب القطاع الحكومي تقديرية يوم ٢٧ مع تعديل الجمعة للخميس والسبت للأحد. الأعياد حسب أم القرى، وبداية الإجازات ومدتها تختلف حسب الجهة والإعلان الرسمي.</small>')
+ options('category',[[0,'كل المواعيد'],[1,'المناسبات والإجازات'],[2,'الرواتب']],filter)
  const list=[]
  function add(d,name,type=1){if(d>=today&&d.getUTCFullYear()>=2027&&d.getUTCFullYear()<=year+1)list.push([d,name,type])}
  for(let y=year;y<=year+1;y++){
@@ -137,7 +185,12 @@ function events(){
  }
  list.sort((a,b)=>a[0]-b[0])
  function render(){
- $('events').innerHTML=list.filter(x=>!+$('category').value||x[2]===+$('category').value).map(([d,n])=>'<div class="line"><span>'+n+'<small>'+fmt(d,{dateStyle:'long'})+'</small></span><b>'+(d-today?'بعد '+(d-today)/dayMs+' يوم':'اليوم')+'</b></div>').join('')
+ const category=+$('category').value
+ $('events').innerHTML=list.filter(([, ,kind])=>!category||kind===category).map(([d,name])=>{
+  const days=(d-today)/dayMs
+  const left=days?'بعد<em>'+ar(days)+'</em>'+(days===1?'يوم':days===2?'يومان':days<=10?'أيام':'يومًا'):'اليوم'
+  return '<div class="line"><span><strong>'+name+'</strong><small>'+longDate(d,false)+' م</small><small>'+longDate(d,true)+'</small></span><b aria-label="متبقي '+ar(days)+' يوم">'+left+'</b></div>'
+ }).join('')
  }
  $('category').onchange=render;render()
 }
@@ -248,7 +301,7 @@ let lastDay=iso()
 function renew(){
  const now=iso()
  if(lastDay!==now){
- if(screen===14)events()
+ if(screen===14)events($('category').value)
  if(screen===9&&$('when')?.value===lastDay&&!$('task')?.value)personal(false)
  if(screen===10)$('fields').oninput()
  if(screen===4)openApp(4)

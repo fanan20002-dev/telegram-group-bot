@@ -32,6 +32,7 @@ TEXT_FIELDS=("name","major","level")
 SUB_FIELDS=("name","lecture","discussion")
 MASKS={"follow":28,"live":3,"homework":3}
 ASSETS={
+ "/apps/theme.css":("theme.css","text/css; charset=utf-8"),
  "/apps/":("hub.html","text/html; charset=utf-8"),
  "/apps/style.css":("hub.css","text/css; charset=utf-8"),
  "/apps/main.js":("hub.js","application/javascript; charset=utf-8"),

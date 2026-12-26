@@ -84,7 +84,7 @@ $("retry").addEventListener("click",()=>{error=null;flush().catch(()=>{});});
 $("reload").addEventListener("click",()=>{if(window.confirm("إعادة التحميل تتجاهل التعديلات غير المحفوظة. هل تريد المتابعة؟"))location.reload();});
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"&&loaded)flush().catch(()=>{});});
 async function boot(){
-  try{tg?.ready?.();tg?.expand?.();tg?.setHeaderColor?.("#142f4c");tg?.setBackgroundColor?.("#142f4c");}catch(_){}
+  try{tg?.ready?.();tg?.expand?.();tg?.setHeaderColor?.("#0b3434");tg?.setBackgroundColor?.("#0b3434");tg?.setBottomBarColor?.("#0b3434");}catch(_){}
   if(!auth){$("loading").textContent="افتح دفتر ملاحظاتي من محادثتك الخاصة مع البوت على تيليجرام.";return;}
   try{const r=await api("load");loaded=true;$("loading").hidden=true;$("content").hidden=false;replace(r);}
   catch(e){$("loading").textContent=e.message||"تعذر فتح الدفتر.";}

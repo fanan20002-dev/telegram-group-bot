@@ -327,7 +327,7 @@ $("reload").addEventListener("click",async()=>{if(await confirmAction("إعاد�
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"&&state.loaded)flushAll().catch(()=>{});});
 async function boot(){
   enableControls();
-  try{tg?.ready?.();tg?.expand?.();tg?.setHeaderColor?.("#142f4c");tg?.setBackgroundColor?.("#142f4c");}catch(_){}
+  try{tg?.ready?.();tg?.expand?.();tg?.setHeaderColor?.("#0b3434");tg?.setBackgroundColor?.("#0b3434");tg?.setBottomBarColor?.("#0b3434");}catch(_){}
   if(!initData){$("loadState").textContent="افتح هذه الصفحة من زر الخدمات الطلابية داخل المحادثة الخاصة مع البوت على تيليجرام.";return;}
   try{
     const r=await api("load",{});state.pages=r.pages;state.gpa=r.gpa;

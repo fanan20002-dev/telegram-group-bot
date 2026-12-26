@@ -1,0 +1,44 @@
+/* Shared by the daily hub, notebook and student tools. */
+:root{
+  color-scheme:dark;
+  --deep:#0b3434;
+  --panel:#104441;
+  --tile:#145752;
+  --edge:#40847a;
+  --mint:#bdeade;
+  --sun:#ffdb91;
+  --hero:radial-gradient(circle at 11% 108%,var(--sun) 0 13%,#ffffff1a 13.3% 21%,#ffffff0d 21.4% 29%,transparent 29.4%),linear-gradient(120deg,#18887c,#103839);
+  --surface:linear-gradient(115deg,#14635c,#104d49);
+  --page:radial-gradient(ellipse at 0 0,#177669 0,transparent 58%),linear-gradient(158deg,#0e504c,#0b3434 85%);
+  background:var(--deep);
+  color:#fff;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Tahoma,Arial,sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100dvh;background:var(--page) fixed;color:white}
+[hidden]{display:none!important}
+button,input,select,textarea{font:inherit;color:inherit;min-width:0}
+button,select{touch-action:manipulation;cursor:pointer}
+button{background:var(--surface);border:1px solid var(--edge);border-radius:14px;transition:transform .14s,background-color .14s;box-shadow:0 3px 8px #082b2b26}
+button:active:not(:disabled){transform:scale(.97)}
+button:disabled{cursor:default;opacity:.55}
+input:not([type=checkbox]),select,textarea{width:100%;font-size:16px;border-radius:12px;background:#0a3938;border:1px solid var(--edge);color:white;padding:11px}
+input::placeholder,textarea::placeholder{color:white;opacity:.72}
+input[type=date]{display:block;min-height:48px;max-width:100%;-webkit-appearance:none;appearance:none}
+input[type=date]::-webkit-date-and-time-value{min-height:1.4em;text-align:right}
+select{overflow:hidden;text-overflow:ellipsis}
+option{background:var(--deep);color:#fff}
+input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible{outline:2px solid var(--sun);outline-offset:2px}
+button.gold,button.on,.tabs button.active,.term-tabs button.active{background:var(--sun);color:#111;border-color:var(--sun)}
+button.danger,footer.error,.limit{background:#753931;color:#fff;border-color:#cf887c}
+a{color:white;text-underline-offset:3px}
+.frame{margin:4px auto;min-height:calc(100dvh - 36px);border-radius:22px;padding:12px;border:1px solid var(--edge);background:#0b343452}
+.frame header{border-radius:16px;background:var(--hero);padding:18px 12px;color:#fff;text-align:center;border:1px solid var(--edge)}
+:where(.frame,dialog) button{padding:9px 12px;font-weight:700;font-size:13px;min-height:40px}
+.frame .notice,footer,dialog{background:var(--panel);border:1px solid var(--edge);color:#fff;border-radius:12px;padding:12px}
+.frame .notice{text-align:center;font-size:14px;margin:12px 0}
+footer{position:sticky;bottom:0;display:flex;align-items:center;gap:6px;font-size:12px;z-index:4}
+.frame footer button{min-height:32px;padding:6px;font-size:12px}
+dialog{max-width:96vw;max-height:90dvh;overflow:auto}
+dialog::backdrop{background:#031e1fc9}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
