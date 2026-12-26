@@ -39,3 +39,14 @@ dialog{color:var(--text);background:#142f28;border:1px solid #b79c64;border-radi
 .landbadge{display:flex;flex-wrap:wrap;gap:5px}
 #farmSchedule{margin:7px 0 4px;color:#d5e3d5}
 #farmSchedule strong{color:#f7dc99}
+
+#terrain{cursor:zoom-in;touch-action:manipulation}
+#terrainDetail{margin:7px 0;padding:8px 10px;border:1px solid #728d70;border-radius:9px;background:#16362b;color:#f2e7bc}
+
+#farmTutorial{max-width:480px;padding:clamp(16px,5vw,26px);border-radius:18px}
+.farm-tutorial-kicker{color:var(--gold);font-size:.85rem;font-weight:700;margin-bottom:.25em}
+#farmTutorial h2{margin:.2em 0 .45em;line-height:1.4}
+#farmTutorialText{color:var(--text);line-height:1.85;margin:0 0 1em}
+.farm-tutorial-buttons{display:flex;flex-wrap:wrap;gap:8px}
+
+#barnLook{margin:7px 0 3px;font-size:.9rem}

@@ -3,9 +3,10 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>مزرعتي</title>
-<link rel="stylesheet" href="/farm/style.css?v=saudiclock1">
+<link rel="stylesheet" href="/farm/style.css?v=life1">
 <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
-<script src="/farm/world.js?v=saudiclock1" defer></script><script src="/farm/main.js?v=saudiclock1" defer></script>
+<script src="/farm/tutorial.js?v=2" defer></script>
+<script src="/farm/world.js?v=life1" defer></script><script src="/farm/main.js?v=life1" defer></script>
 </head>
 <body><main>
 <header class="mast">
@@ -14,6 +15,7 @@
 </header>
 <section class="farm-entry" aria-label="قوانين ومشاركة اللعبة">
  <a href="/farm/guide/" target="_blank" rel="noopener">📖 قوانين اللعبة</a>
+ <button type="button" id="farmTutorialOpen" class="ghost" aria-haspopup="dialog" hidden>🌱 دليل البداية</button>
  <button type="button" id="shareFarm" class="ghost" hidden>🔗 مشاركة رابط المزرعة</button>
 </section>
 <p id="guestFarmNotice" class="note" hidden>دخلت برابط مشاركة. هذه مزرعتك الخاصة؛ سوق اللاعبين والتحويلات لأعضاء القروب. زيارات المزارع للمشاهدة فقط.</p>
@@ -26,6 +28,7 @@
   <h2 id="journeyTitle">🌱 رحلة المزارع · <span id="stageName"></span></h2>
   <progress id="stageProgress" aria-label="تقدم المرحلة" value="0" max="1"></progress>
   <p id="stageGoal"></p><p id="stageTip" class="note"></p>
+  <p class="note" id="firstHarvestGift" role="status" hidden></p>
   <details><summary>كل مراحل التطوير</summary><ol id="stageList"></ol></details>
  </section>
  <nav id="tabs" aria-label="أقسام المزرعة">
@@ -38,6 +41,8 @@
    <div class="landbadge"><span id="day"></span><span id="nightLeft"></span></div>
    <button id="zoom" class="ghost" aria-pressed="false">تقريب الخريطة</button>
   </div>
+  <button type="button" class="ghost" id="barnLook" aria-controls="terrain">تفقد الحظيرة</button>
+  <p class="note" id="terrainDetail" hidden role="status"></p>
   <p class="note" id="farmSchedule">بتوقيت السعودية: الليل من <strong>٩ مساءً إلى ١ صباحًا</strong>، والنهار باقي اليوم.</p>
   <div class="urgent-banner" id="danger" hidden><strong>🐺 عواء قريب</strong><span>أدخل القطيع وقفّل الباب قبل حلول الليل.</span></div>
   <div class="quick"><button type="button" data-act="herd">إدخال القطيع</button><button type="button" id="doorControl" data-act="door">إغلاق باب الحظيرة</button><button type="button" data-act="release" class="ghost">إخراج القطيع</button></div>
@@ -52,5 +57,16 @@
 <dialog id="modal" aria-labelledby="modalTitle">
  <header><h2 id="modalTitle">المزرعة</h2><button id="closeModal" class="ghost" type="button">إغلاق</button></header>
  <div id="modalContent"></div><p id="modalStatus" role="status"></p>
+</dialog>
+<dialog id="farmTutorial" aria-labelledby="farmTutorialTitle" aria-describedby="farmTutorialText">
+ <div class="farm-tutorial-kicker" id="farmTutorialStep">دليل البداية</div>
+ <h2 id="farmTutorialTitle"></h2>
+ <p id="farmTutorialText"></p>
+ <div class="buttons farm-tutorial-buttons">
+  <button type="button" id="farmTutorialNext"></button>
+  <button type="button" id="farmTutorialTry" class="ghost" hidden>جرّب الخطوة</button>
+  <button type="button" id="farmTutorialBack" class="ghost" hidden>السابق</button>
+  <button type="button" id="farmTutorialSkip" class="ghost">تخطّي</button>
+ </div>
 </dialog>
 </body></html>
