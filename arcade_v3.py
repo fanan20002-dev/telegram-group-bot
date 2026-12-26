@@ -106,6 +106,7 @@ def set_state(cid,uid,enabled=None,blocked=None):
         group.drop(cid)
         million.drop(cid)
         pool.drop(__import__(__name__),cid)
+        live.bank.drop(cid)
 
 def get_progress(cid,uid,kind):
     row=db().execute("SELECT remaining,stage,cycle,correct,token,message_id FROM tg_arcade_v3_progress WHERE chat_id=? AND user_id=? AND kind=?",(cid,uid,kind)).fetchone()

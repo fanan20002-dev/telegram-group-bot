@@ -9,6 +9,7 @@ import arena_voice
 import arcade_usage
 import arena_finish as ending
 import arena_colors as color
+import arena_bank as bank
 from collections import deque
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
@@ -177,11 +178,21 @@ async def launch(up, ctx, key):
             return await up.effective_message.reply_text(unavailable)
         key=s.get("room",s["id"])
     elif not is_member:
+        if s["kind"]!="question_bank" or s["phase"]!="lobby" or user.is_bot or muted(s["cid"],uid):
+            return await up.effective_message.reply_text(unavailable)
+        try:
+            cm=await asyncio.wait_for(ctx.bot.get_chat_member(s["cid"],uid),4)
+            if cm.status!="left" or cm.user.id!=uid or s["phase"]!="lobby" or "ended" in s:
+                return await up.effective_message.reply_text(unavailable)
+        except Exception:
+            return await up.effective_message.reply_text(unavailable)
+        s.setdefault("bank_guests",{})[uid]=(time.monotonic()+30,user)
+    if s["kind"]=="question_bank" and s["phase"]!="lobby" and uid not in s["players"]:
         return await up.effective_message.reply_text(unavailable)
     if is_member:s["members"][uid] = (time.monotonic() + (6 if s["kind"]=="color_control" else 20), user)
     base = arena_voice.ORIGIN
-    title = {"xo":"إكس أو","color_control":"سيطرة الألوان","pool":"البلياردو 8‑Ball"}.get(s["kind"],"مسابقة المليون")
-    prefix = {"color_control":"colors","pool":"pool"}.get(s["kind"],"arena")
+    title = {"xo":"إكس أو","color_control":"سيطرة الألوان","pool":"البلياردو 8‑Ball","question_bank":bank.LABEL}.get(s["kind"],"مسابقة المليون")
+    prefix = {"color_control":"colors","pool":"pool","question_bank":"bank"}.get(s["kind"],"arena")
     button = InlineKeyboardButton("فتح " + title, web_app=WebAppInfo(url=f"{base}/{prefix}/?room={key}"))
     await up.effective_message.reply_text("🎮 " + title + " · افتح الصفحة للمشاركة في الجولة.",
                                           reply_markup=InlineKeyboardMarkup([[button]]))
@@ -201,6 +212,17 @@ async def member(s, uid, *, fresh=False):
         raise Denied("هذه المواجهة خاصة باللاعبين فقط.")
     guest=code_guest(s,uid)
     if guest:return guest
+    if s["kind"]=="question_bank" and uid in s.get("bank_guests",{}):
+        expires,user=s["bank_guests"][uid]
+        if time.monotonic()<expires:return user
+        cm=await asyncio.wait_for(s["bot"].get_chat_member(chat_id=s["cid"],user_id=uid),4)
+        if cm.user.id==uid and not cm.user.is_bot and cm.status=="left":
+            s["bank_guests"][uid]=(time.monotonic()+30,cm.user)
+            return cm.user
+        s["bank_guests"].pop(uid,None)
+        # Newly joined members now go through the normal membership check.
+        if cm.status not in ("member","administrator","creator","restricted"):
+            raise Denied("حسابك غير مسموح له بدخول هذه المسابقة.")
     cached = s["members"].get(uid)
     if not fresh and cached and time.monotonic() < cached[0]:
         return cached[1]
@@ -415,6 +437,8 @@ async def leave_game(s,uid):
         else:s["ready"].pop(uid,None)
     elif kind=="color_control":
         color.window_left(A,s,uid,reason)
+    elif kind=="question_bank":
+        bank.leave(s,uid)
     elif kind=="pool":
         winner=A.pool.opponent(s,uid) if s["phase"]!="lobby" else None
         await A.pool.finish(A,s,winner,reason)
@@ -519,6 +543,8 @@ async def dispatch_round(uid, body):
         return color.play(A,s,user,action,body,Denied)
     if s["kind"]=="pool":
         return await A.pool.play(A,s,user,action,body)
+    if s["kind"]=="question_bank":
+        return await bank.play(A,s,user,action,body,Denied)
     if action == "finish_audio":
         if (s["kind"] != "xo" or "ended" not in s or not s.get("consented")
                 or not s.get("announcement") or body.get("stamp") != s["id"]

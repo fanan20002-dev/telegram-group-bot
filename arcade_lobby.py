@@ -57,6 +57,8 @@ def farm_url(bot,cid,token):
 
 
 def install(db):
+    import arena_bank as bank
+    bank.install(db)
     db.execute("""CREATE TABLE IF NOT EXISTS tg_arcade_memory_best(
         chat_id INTEGER NOT NULL,user_id INTEGER NOT NULL,moves INTEGER NOT NULL,
         PRIMARY KEY(chat_id,user_id))""")
@@ -184,7 +186,7 @@ async def dispatch(A, bot, uid, body, token, denied):
     shared=farm_share_group(body.get("group"),token) if farming else None
     cid=shared if shared is not None else group_id(body.get("group"),token)
     guest=False
-    if cid is None or not A.enabled(cid) or not (farming or action in ("state","memory_start","memory_flip","memory_close","join_code","xo","million","color_control","pool")):
+    if cid is None or not A.enabled(cid) or not (farming or action in ("state","memory_start","memory_flip","memory_close","join_code","xo","million","color_control","pool","question_bank")):
         raise denied("صالة الألعاب غير متاحة. افتحها من قروب مفعّل.")
     # A signed group URL alone never authorizes a player. Cache only a recent
     # Telegram membership check for the farm's periodic reads; controls and mutes
@@ -224,6 +226,9 @@ async def dispatch(A, bot, uid, body, token, denied):
         return {"arena":room.get("room",room["id"]),"game":game,"joinedByCode":True}
     if action in ("xo","million","pool","color_control"):
         await A.live.new_from_lounge(action,cid,uid,body.get("size"))
+    if action == "question_bank":
+        chat=SimpleNamespace(id=cid,type="supergroup")
+        return {"arena":A.live.bank.create(A,bot,chat,user),"game":"bank"}
     if action == "color_control":
         arena = await A.live.color.create(A,bot,cid,user,body.get("size"),denied)
         return {"arena":arena,"game":"colors","practice":body.get("size")==1}
