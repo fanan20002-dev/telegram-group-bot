@@ -3,8 +3,8 @@ import logging
 import sqlite3
 
 log=logging.getLogger("groupbot.game_usage")
-GAMES=("farm","xo","million","pool","memory","color_control","question_bank")
-ROOM_GAMES=("xo","million","pool","color_control","question_bank")
+GAMES=("farm","xo","million","pool","carrom","memory","color_control","question_bank")
+ROOM_GAMES=("xo","million","pool","carrom","color_control","question_bank")
 
 
 def install(db):
@@ -16,7 +16,7 @@ def install(db):
         SELECT chat_id,'memory',user_id FROM tg_arcade_memory_best WHERE user_id>0""")
     db.execute("""INSERT OR IGNORE INTO tg_arcade_game_users
         SELECT chat_id,game,user_id FROM tg_arcade_v2_score_events
-        WHERE game IN ('xo','million','pool','color_control') AND user_id>0""")
+        WHERE game IN ('xo','million','pool','carrom','color_control') AND user_id>0""")
     db.execute("""INSERT OR IGNORE INTO tg_arcade_game_users
         SELECT p.chat_id,'million',p.user_id FROM tg_million_players p
         JOIN tg_million_games g USING(chat_id,session) WHERE g.round>0 AND p.user_id>0""")

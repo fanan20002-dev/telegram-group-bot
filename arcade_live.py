@@ -62,6 +62,7 @@ def invite_open(s):
     if kind=="xo":return s["phase"]=="invite"
     if s["phase"]!="lobby":return False
     if kind=="pool":return s.get("mode")=="human"
+    if kind=="carrom":return s.get("mode") in ("human","doubles")
     if kind=="million":return s.get("mode")=="duel"
     return kind=="color_control" and not s.get("solo")
 
@@ -117,7 +118,7 @@ def invitation_markup(s, kind):
     if kind == "color_control":
         return InlineKeyboardMarkup([[InlineKeyboardButton("انضم إلى سيطرة الألوان",callback_data=f"ax:colorjoin:{s['id']}")]])
     url = f"https://t.me/{s['bot'].username}?start=arena_{s['id']}"
-    text = {"xo":"الانتقال إلى إكس أو","color_control":"انضم إلى سيطرة الألوان","pool":"دخول طاولة البلياردو"}.get(kind,"دخول مسابقة المليون")
+    text = {"xo":"الانتقال إلى إكس أو","color_control":"انضم إلى سيطرة الألوان","pool":"دخول طاولة البلياردو","carrom":"دخول لوح الكيرم"}.get(kind,"دخول مسابقة المليون")
     return InlineKeyboardMarkup([[InlineKeyboardButton(text, url=url)]])
 
 
@@ -130,7 +131,7 @@ def close(s, reason):
     s["sent"].clear()
     s["ended"] = reason
     # Only a scored, two-player result may offer a rematch.
-    ttl = 185 if s["kind"] in ("million","pool") and s.get("replay_until") else 75
+    ttl = 185 if s["kind"] in ("million","pool","carrom") and s.get("replay_until") else 75
     if s["kind"] == "xo" and s["phase"] == "finishing" and s.get("consented") and s.get("b"):
         s["rematch_until"] = time.monotonic() + REMATCH_WINDOW
         ttl = REMATCH_WINDOW + 15
@@ -147,6 +148,8 @@ def allowed_seat(s, uid):
         return color.allowed(s,uid)
     if s["kind"] == "pool":
         return A.pool.allowed(s,uid)
+    if s["kind"] == "carrom":
+        return A.carrom.allowed(s,uid)
     if s["kind"] != "xo":
         return True
     return uid == s["a"] or uid == s.get("b") or (not s.get("b") and "ended" not in s)
@@ -156,16 +159,33 @@ async def launch(up, ctx, key):
     s = ROOMS.get(key)
     user=up.effective_user;uid=user.id
     by_code=False
+    by_watch=False
+    if not s and key.startswith("v") and getattr(A,"carrom",None):
+        s=A.carrom.watch_room(key[1:])
+        by_watch=s is not None
     if not s and key.startswith("j"):
         s=lookup_code(key[1:])
         by_code=s is not None
     unavailable="الدعوة غير متاحة أو استُخدمت. اطلب دعوة جديدة من صاحب الجلسة."
     if (not s or ("ended" in s and s.get("rematch_until",0)<=time.monotonic())
-            or uid in s.get("departed",()) or not allowed_seat(s,uid)
+            or uid in s.get("departed",()) or (not by_watch and not allowed_seat(s,uid))
             or (s["kind"]=="color_control" and not by_code and not color.opened(s,uid))):
         return await up.effective_message.reply_text(unavailable)
     is_member=await A.valid(ctx.bot,s["chat"],user)
-    if by_code:
+    if by_watch:
+        if user.is_bot or muted(s["cid"],uid) or not A.enabled(s["cid"]):
+            return await up.effective_message.reply_text(unavailable)
+        if not is_member:
+            try:
+                cm=await asyncio.wait_for(ctx.bot.get_chat_member(s["cid"],uid),4)
+                if cm.status!="left" or cm.user.id!=uid or cm.user.is_bot:
+                    return await up.effective_message.reply_text(unavailable)
+            except Exception:
+                return await up.effective_message.reply_text(unavailable)
+        if A.carrom.watch_room(key[1:]) is not s or not A.carrom.admit_watch(s,user,not is_member):
+            return await up.effective_message.reply_text(unavailable)
+        key=s["id"]
+    elif by_code:
         is_guest=not is_member
         if is_guest:
             try:
@@ -193,8 +213,8 @@ async def launch(up, ctx, key):
             return await up.effective_message.reply_text(unavailable)
     if is_member:s["members"][uid] = (time.monotonic() + (6 if s["kind"]=="color_control" else 20), user)
     base = arena_voice.ORIGIN
-    title = {"xo":"إكس أو","color_control":"سيطرة الألوان","pool":"البلياردو 8‑Ball","question_bank":bank.LABEL}.get(s["kind"],"مسابقة المليون")
-    prefix = {"color_control":"colors","pool":"pool","question_bank":"bank"}.get(s["kind"],"arena")
+    title = {"xo":"إكس أو","color_control":"سيطرة الألوان","pool":"البلياردو 8‑Ball","carrom":"الكيرم","question_bank":bank.LABEL}.get(s["kind"],"مسابقة المليون")
+    prefix = {"color_control":"colors","pool":"pool","carrom":"carrom","question_bank":"bank"}.get(s["kind"],"arena")
     button = InlineKeyboardButton("فتح " + title, web_app=WebAppInfo(url=f"{base}/{prefix}/?room={key}"))
     await up.effective_message.reply_text("🎮 " + title + " · افتح الصفحة للمشاركة في الجولة.",
                                           reply_markup=InlineKeyboardMarkup([[button]]))
@@ -214,6 +234,9 @@ async def member(s, uid, *, fresh=False):
         raise Denied("هذه المواجهة خاصة باللاعبين فقط.")
     guest=code_guest(s,uid)
     if guest:return guest
+    if s["kind"]=="carrom":
+        viewer=await A.carrom.watch_member(s,uid)
+        if viewer:return viewer
     if s["kind"]=="question_bank" and uid in s.get("bank_guests",{}):
         expires,user=s["bank_guests"][uid]
         if time.monotonic()<expires:return user
@@ -441,6 +464,8 @@ async def leave_game(s,uid):
         color.window_left(A,s,uid,reason)
     elif kind=="question_bank":
         bank.leave(s,uid)
+    elif kind=="carrom":
+        await A.carrom.leave(A,s,uid,reason)
     elif kind=="pool":
         winner=A.pool.opponent(s,uid) if s["phase"]!="lobby" else None
         await A.pool.finish(A,s,winner,reason)
@@ -460,6 +485,7 @@ async def new_from_lounge(kind,cid,uid,size=None):
     room=(A.MATCHES.get(cid) if kind=="xo" else
           A.million.SESSIONS.get(cid) if kind=="million" else
           A.pool.SESSIONS.get(cid) if kind=="pool" else
+          A.carrom.SESSIONS.get(cid) if kind=="carrom" else
           color.ACTIVE.get((cid,uid) if size==1 else cid) if kind=="color_control" else None)
     if room and room.get("pages",{}).get(uid) and has_page_seat(room,uid):
         await leave_game(room,uid)
@@ -536,6 +562,14 @@ async def dispatch_round(uid, body):
         raise Denied("لا يمكنك دخول هذه الجولة.")
     if code_guest(s,uid) and (action in ("replay","million_replay","share","invite") or action.startswith("rematch")):
         raise Denied("الدعوة الخاصة تفتح هذه الجولة فقط. اطلب دعوة جديدة.")
+    if (action=="state" and s["kind"]=="carrom" and s["phase"]=="lobby"
+            and A.carrom.watching(s,uid) and not has_page_seat(s,uid) and invite_open(s)
+            and not (s.get("code_claimant") not in (None,uid)
+                     and not has_page_seat(s,s["code_claimant"])
+                     and s.get("code_until",0)>time.monotonic() and invite_seats(s)<=1)):
+        # Opening the shared Carrom page takes a free seat, if the chosen
+        # mode is accepting players. Once full, the same link is watch-only.
+        action="join"
     life=await page_access(s,uid,action,body)
     if life is not None:return life
     if s["kind"] == "color_control":
@@ -546,6 +580,8 @@ async def dispatch_round(uid, body):
         return color.play(A,s,user,action,body,Denied)
     if s["kind"]=="pool":
         return await A.pool.play(A,s,user,action,body)
+    if s["kind"]=="carrom":
+        return await A.carrom.play(A,s,user,action,body)
     if s["kind"]=="question_bank":
         return await bank.play(A,s,user,action,body,Denied)
     if action == "finish_audio":
