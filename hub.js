@@ -3,10 +3,11 @@ tg?.ready();tg?.expand()
 const labels=['الساعة','التقويم','أذكار الصباح','أذكار المساء','مواقيت الصلاة','ملاحظاتي','حاسبة المعدل','جدول المتابعة','الطقس','مهام اليوم','حاسبة العمر','تحويل التاريخ','تحويل العملات','تحويل الوحدات','المناسبات والإجازات والرواتب','ختم القرآن']
 const fmt=(d,opts,lang='ar-SA-u-ca-gregory')=>d.toLocaleDateString(lang,{timeZone:'Asia/Riyadh',...opts})
 const dateText=d=>fmt(d,{dateStyle:'full'})+' • '+fmt(d,{dateStyle:'long'},'ar-SA-u-ca-islamic-umalqura')
-let full=true,city='riyadh',index=[0,0],selected,screen=-1,version=0
+const saudiTime=(date,seconds=true)=>date.toLocaleTimeString('ar-SA-u-nu-arab',{timeZone:'Asia/Riyadh',hourCycle:'h12',hour:'numeric',minute:'2-digit',second:seconds?'2-digit':undefined})
+let city='riyadh',index=[0,0],selected,screen=-1,version=0
 function tick(){
  const now=new Date()
- $('clock').textContent=now.toLocaleTimeString('en-GB',{timeZone:'Asia/Riyadh',hour12:!full})
+ $('clock').textContent=saudiTime(now)
  $('today').textContent=fmt(now,{dateStyle:'full'})
 }
 tick();setInterval(tick,1000)
@@ -38,8 +39,7 @@ async function openApp(i){
  if(i>=5){location.assign(['/notes/','/student/?tab=gpa','/student/?tab=study'][i-5]+location.hash);return}
  const ticket=++version;screen=i;$('home').hidden=false;tg?.BackButton?.show()
  if(i===0){
- display('<h2>نظام عرض الساعة</h2><button id="format">التبديل إلى '+(full?'١٢':'٢٤')+' ساعة</button><article>'+dateText(new Date())+'</article>')
- $('format').onclick=()=>{full=!full;tick();openApp(0)};return
+ display('<h2>توقيت السعودية • ١٢ ساعة</h2><article>'+dateText(new Date())+'</article>');return
  }
  if(i===1){selected=new Date(fmt(new Date(),{},'sv-SE')+'T09:00:00Z');calendar();return}
  display('<p>جارٍ التحميل…</p>')
@@ -194,7 +194,7 @@ async function weather(){
  const w=await feed(town)
  if(ticket!==version||town!==city)return
  const c=w.weather_code
- $('answer').textContent=(c===0?'صحو ☀️':c<=3?'غيوم 🌥️':c<=48?'ضباب':c>=95?'عواصف رعدية':c>=71&&c<=77?'ثلوج':'أمطار 🌧️')+' · '+w.temperature_2m+'°م\nالرطوبة '+w.relative_humidity_2m+'٪\nالرياح '+w.wind_speed_10m+' كم/س\n'+w.time.replace('T',' • ')
+ $('answer').textContent=(c===0?'صحو ☀️':c<=3?'غيوم 🌥️':c<=48?'ضباب':c>=95?'عواصف رعدية':c>=71&&c<=77?'ثلوج':'أمطار 🌧️')+' · '+w.temperature_2m+'°م\nالرطوبة '+w.relative_humidity_2m+'٪\nالرياح '+w.wind_speed_10m+' كم/س\n'+w.time.slice(0,10)+' • '+saudiTime(new Date(w.time+'+03:00'),false)
  }catch{if(ticket===version&&town===city)$('answer').textContent='تعذّر جلب الطقس. جرّب اختيار المدينة مجددًا.'}
  }
  $('town').onchange=()=>{city=$('town').value;$('answer').textContent='جارٍ التحديث…';refreshDaily()};refreshDaily()
