@@ -55,3 +55,14 @@ input[type=checkbox]{width:20px;height:20px;accent-color:var(--sun);vertical-ali
 .age-counts b{display:block;font:700 27px/1.3 system-ui}
 .total{background:var(--sun);color:#111;text-align:center;border-radius:14px;padding:10px}
 @media(max-width:365px){main{padding-inline:12px}.grid i{width:30px;height:32px;font-size:18px}.grid button{font-size:14px;padding:8px;gap:6px}.age-block{padding:10px}}
+#usage{margin-top:12px;border-radius:18px;background:var(--panel);border:1px solid var(--edge)}
+#usage summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:1fr 1fr;padding:13px 0}
+#usage summary::-webkit-details-marker{display:none}
+#usage summary:focus-visible{outline:2px solid var(--sun);border-radius:18px}
+#usage .metric{display:flex;align-items:center;justify-content:center;gap:11px;line-height:1.45;font-size:14px}
+#usage .metric+.metric{border-inline-start:1px solid var(--edge)}
+#usage svg{width:24px;height:24px;stroke:var(--sun);stroke-width:1.8;fill:none;stroke-linecap:round}
+#usage b{display:block;font:700 24px/1.25 system-ui;font-variant-numeric:tabular-nums}
+#usage small{padding:12px 15px;border-top:1px solid var(--edge)}
+#statsError{margin-top:6px}
+@media(max-width:365px){#usage .metric{gap:6px;font-size:13px}#usage b{font-size:21px}#usage svg{width:20px}}

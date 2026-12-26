@@ -5517,6 +5517,7 @@ async def music_search_group_handler(update, context):
     match = re.match(r"^(?:بحث|ابحث)\s+(?:عن\s+)?(.+)$", query_text, re.I)
     if not match:
         return
+    await usage_stats.track(update, DB_PATH)
     query = match.group(1).strip()
     query = re.sub(r"^(?:أغنية|اغنية|الأغنية|الاغنية|قصيدة|شيلة|أنشودة|انشودة)\s+", "", query, flags=re.I).strip()
     if len(query) < 2 or len(query) > 100:
@@ -5607,11 +5608,13 @@ async def ArabicTextCommand(update, context):
         return
     text = (update.effective_message.text or "").strip().lower()
     if await member_services.handle_text(update, context):
+        await usage_stats.track(update, DB_PATH)
         return
     # Reply with the sender's actual registered role when they ask in a group.
     # This is deliberately checked before other Arabic text commands.
     normalized_role_query = re.sub(r"[؟?!،,.]+$", "", text).strip()
     if normalized_role_query in {"رتبتي", "ما رتبتي", "وش رتبتي", "ماهي رتبتي", "ما هي رتبتي", "منصبي", "ما منصبي"}:
+        await usage_stats.track(update, DB_PATH)
         uid = update.effective_user.id
         chat_id = update.effective_chat.id
         local_role = group_role(chat_id, uid)
@@ -5639,14 +5642,17 @@ async def ArabicTextCommand(update, context):
         await update.effective_message.reply_text(f"🪪 رتبتك في هذا القروب: {shown_role}")
         return
     if text in {"اعدادات", "إعدادات", "اعدادات البوت", "إعدادات البوت", "مساعدة", "اوامر البوت", "أوامر البوت"}:
+        await usage_stats.track(update, DB_PATH)
         await public_settings(update, context)
         return
     if re.fullmatch(r"(?:رفع|ترقية)\s+(?:مشرف عام|مدير عام|مشرف|مدير)", text) or text in {"تنزيل رتبة", "إزالة الإشراف", "تنزيل مشرف"}:
+        await usage_stats.track(update, DB_PATH)
         await group_role_command(update, context)
         return
     # Mass delete: "مسح 1" through "مسح 500". Only authorized roles may execute.
     match = re.fullmatch(r"مسح\s+(\d{1,3})", text)
     if match:
+        await usage_stats.track(update, DB_PATH)
         if not has_group_permission(update.effective_chat.id, update.effective_user.id, "delete"):
             await update.effective_message.reply_text("⛔ ليس لديك صلاحية مسح الرسائل في هذا القروب.")
             return
@@ -5678,12 +5684,15 @@ async def ArabicTextCommand(update, context):
         log_action(chat_id, update.effective_user.id, "bulk_delete", f"requested={count};deleted={deleted};failed={failed}")
         return
     if text in {"قفل رسايل", "قفل رسائل", "قفل الدردشة", "قفل الدردشه", "قفل المحادثة", "قفل الشات"}:
+        await usage_stats.track(update, DB_PATH)
         await lock_all_messages_command(update, context)
         return
     if text in {"فتح رسايل", "فتح رسائل", "فتح الدردشة", "فتح الدردشه", "فتح المحادثة", "فتح الشات"}:
+        await usage_stats.track(update, DB_PATH)
         await lock_all_messages_command(update, context)
         return
     if text in ARABIC_ALIASES:
+        await usage_stats.track(update, DB_PATH)
         field, value = ARABIC_ALIASES[text]
         await set_lock(update, context, field, value)
 
@@ -6831,8 +6840,10 @@ async def my_chat_member_handler(update, context):
     actor = getattr(cm, "from_user", None) or update.effective_user
     old_status = getattr(cm.old_chat_member, "status", "left")
     new_status = getattr(cm.new_chat_member, "status", "left")
-    bot_joined = new_status in ("member", "administrator", "restricted") and old_status in ("left", "kicked")
-    bot_left = new_status in ("left", "kicked") and old_status in ("member", "administrator", "restricted")
+    was_present = usage_stats.present(cm.old_chat_member)
+    is_present = usage_stats.present(cm.new_chat_member)
+    bot_joined = is_present and not was_present
+    bot_left = was_present and not is_present
     # Capture the previous membership state before register_group marks the bot present.
     _previous_group_state = db.execute(
         "SELECT is_member FROM external_group_control WHERE chat_id=?", (int(chat.id),)
@@ -19671,6 +19682,14 @@ class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         from urllib.parse import urlparse
         path = urlparse(self.path).path
+        if path == "/apps/stats.json":
+            try:
+                result = usage_stats.totals(DB_PATH)
+            except sqlite3.Error:
+                member_services.student_services.student_web.response(self,503,{})
+                return
+            member_services.student_services.student_web.response(self,200,result)
+            return
         if member_services.student_services.notes_web.handle_get(self,path):return
         if member_services.student_services.student_web.handle_get(self,path):return
         if path == "/health":
@@ -21167,6 +21186,7 @@ async def game_play_callback(update,context):
 import arcade_v3
 arcade_v3.install(globals())
 import member_services
+import usage_stats
 member_services.install(globals())
 
 async def student_private_input(update, context):
@@ -21204,6 +21224,10 @@ def main():
         command_handlers[name] = game_command
     for name in member_services.COMMANDS:
         command_handlers[name] = member_services.command
+    from telegram.ext import TypeHandler
+    usage_stats.install(db)
+    usage_observer = usage_stats.observer(DB_PATH, set(command_handlers) | set(LOCK_MAP) | {"cancel"}, is_direct_bot_call)
+    app.add_handler(TypeHandler(Update, usage_observer), group=-30)
     for name, fn in command_handlers.items():
         app.add_handler(CommandHandler(name, fn))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.UpdateType.MESSAGE & ~filters.COMMAND, student_private_input), group=-20)

@@ -18,6 +18,7 @@ function tick(){
 tick();setInterval(tick,1000)
 function display(html){
  $("view").inert=false
+ $('usage').hidden=screen!==-1
  $('view').innerHTML=html
  $('view').getAnimations().forEach(a=>{a.cancel();a.play()})
 }
@@ -311,3 +312,33 @@ function renew(){
 setInterval(renew,30000)
 setInterval(()=>{if([8,12].includes(screen))refreshDaily?.()},900000)
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){renew();if([8,12].includes(screen))refreshDaily?.()}})
+
+// Only a signed Telegram launch can register a visit. Public previews just
+// read aggregate totals, without increasing the counter.
+let visitPending=Boolean(tg?.initData),statsBusy=false
+async function refreshStats(){
+ if(document.hidden||statsBusy)return
+ statsBusy=true
+ try{
+  if(visitPending){
+   const visit=await fetch('/api/student/visit',{
+    method:'POST',credentials:'omit',cache:'no-store',
+    headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},
+    body:'{}',signal:AbortSignal.timeout?.(8000)
+   })
+   if(visit.ok||visit.status===401)visitPending=false
+  }
+  const res=await fetch('/apps/stats.json',{cache:'no-store',signal:AbortSignal.timeout?.(8000)})
+  if(!res.ok)throw Error()
+  const {users,groups}=await res.json()
+  if(![users,groups].every(n=>Number.isSafeInteger(n)&&n>=0))throw Error()
+  $('userTotal').textContent=users.toLocaleString('ar-SA')
+  $('groupTotal').textContent=groups.toLocaleString('ar-SA')
+  $('statsError').hidden=true
+ }catch{
+  $('statsError').hidden=false
+ }finally{statsBusy=false}
+}
+refreshStats()
+setInterval(refreshStats,30000)
+document.addEventListener('visibilitychange',refreshStats)

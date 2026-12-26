@@ -12,6 +12,7 @@ import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 import httpx
+import usage_stats
 import student_web as web
 import student_art as art
 
@@ -183,6 +184,8 @@ def handle_post(handler,path,token,db_path):
         payload=json.loads(handler.rfile.read(length).decode("utf-8"))
         if not isinstance(payload,dict):raise Problem(400,"طلب غير صالح.")
         action=path[len("/api/notes/"):]
+        if action=="load":
+            usage_stats.visit(db_path,uid)
         with closing(sqlite3.connect(db_path,timeout=8)) as db:
             if action in ("preview","export"):
                 page=item(db,uid,payload.get("id"));web.check_revision(page["revision"],payload.get("revision"))

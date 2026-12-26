@@ -16,6 +16,7 @@ import time
 import unicodedata
 import uuid
 import httpx
+import usage_stats
 import student_art
 
 log=logging.getLogger("groupbot.student_web")
@@ -280,6 +281,12 @@ def handle_post(handler,path,token,db_path):
         body=json.loads(handler.rfile.read(length).decode("utf-8"))
         if not isinstance(body,dict):raise Problem(400,"طلب غير صالح.")
         action=path[len("/api/student/"):]
+        if action=="visit":
+            ok=usage_stats.visit(db_path,uid)
+            response(handler,200 if ok else 503,{"ok":ok})
+            return True
+        if action in ("load","daily"):
+            usage_stats.visit(db_path,uid)
         # Independent connection per request, sharing the mounted bot database.
         db=sqlite3.connect(db_path,timeout=8)
         try:
