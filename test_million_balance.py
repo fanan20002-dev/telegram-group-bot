@@ -270,3 +270,13 @@ class WalletSession(unittest.IsolatedAsyncioTestCase):
         await million.finish(self.s,"انتهت الأسئلة")
         self.assertEqual(self.db.execute("SELECT user_id,points,won FROM tg_arcade_v2_score_events").fetchall(),[(2,3,1)])
         self.assertEqual(million.view(self.s,2)["rankDelta"],3)
+
+
+    async def test_window_close_uses_existing_resignation_and_new_page_expires(self):
+        with patch.object(live,"A",N(million=million)):
+            await live.page_access(self.s,2,"state",{"page":"a"*32})
+            with self.assertRaises(live.Expired):
+                await live.page_access(self.s,2,"state",{"page":"b"*32})
+        self.assertEqual(million.view(self.s,2)["rankDelta"],-5)
+        self.assertEqual(million.view(self.s,1)["rankDelta"],3)
+        self.assertEqual(million.view(self.s,1)["phase"],"finished")

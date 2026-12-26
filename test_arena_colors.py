@@ -55,7 +55,7 @@ class ColorTests(unittest.IsolatedAsyncioTestCase):
         return q.answer.await_args.kwargs
 
     async def act(self,uid,action="state",**data):
-        return await live.dispatch(uid,dict(room=self.room_id,action=action,**{"device":f"{uid:032x}",**data}))
+        return await live.dispatch(uid,dict(room=self.room_id,action=action,**{"device":f"{uid:032x}","page":f"{uid:032x}",**data}))
 
     async def test_group_click_required_invite_and_private_handoff(self):
         await self.create(3)
@@ -166,3 +166,20 @@ class ColorTests(unittest.IsolatedAsyncioTestCase):
         headers=dict(c.args for c in handler.send_header.call_args_list)
         self.assertIn("microphone=(self)",headers["Permissions-Policy"])
         self.assertIn("wss://", headers["Content-Security-Policy"])
+
+
+    async def test_window_close_prevents_reentry_and_two_remaining_can_continue(self):
+        await self.create(3)
+        for uid in (2,3):
+            await self.enter(uid)
+            await self.act(uid,"join")
+        await self.act(1,"start")
+        await self.act(2,"close_page",closeMatch=self.room_id)
+        with self.assertRaises(live.Expired):await self.act(2,"state",page="b"*32)
+        active=await self.act(1,"state")
+        self.assertEqual(active["phase"],"playing")
+        self.assertTrue(active["players"][1]["left"])
+        await self.act(3,"close_page",closeMatch=self.room_id)
+        state=await self.act(1,"state")
+        self.assertEqual(state["phase"],"finished")
+        self.assertEqual(state["winners"],[1])

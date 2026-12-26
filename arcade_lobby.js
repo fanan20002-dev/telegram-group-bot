@@ -1,5 +1,6 @@
 'use strict';
 const tg = window.Telegram?.WebApp;
+const pageId=window.crypto?.randomUUID?.()??(Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2));
 const group = new URLSearchParams(location.search).get('group');
 const $ = (id) => document.getElementById(id);
 let game = null, screen = 'lobby', busy = false, denied = false, coverTimer;
@@ -104,11 +105,12 @@ async function request(action='state', data={}) {
     const response = await fetch('/api/lounge', {
       method:'POST', credentials:'omit', cache:'no-store',
       headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},
-      body:JSON.stringify({group,action,...data}),
+      body:JSON.stringify({group,action,page:pageId,...data}),
       signal:AbortSignal.timeout?.(8000),
     });
     const value = await response.json();
     if (!response.ok) {
+      if(action==="join_code"){notice(value.error||"انتهت الدعوة.");return;}
       denied = true; game = null; screen = 'lobby';
       $('retry').hidden = false;
       notice(value.error || 'الصالة غير متاحة الآن.');
@@ -116,10 +118,11 @@ async function request(action='state', data={}) {
     }
     denied = false; $('retry').hidden = true;
     if (value.arena) {
-      notice(value.practice?'بدأت الجولة الفردية.':'أُرسلت الدعوة في القروب.');
+      notice(value.joinedByCode?'جارٍ فتح الجلسة…':value.practice?'بدأت الجولة الفردية.':'أُرسلت الدعوة في القروب.');
       location.assign((value.game==='colors'?'/colors/':value.game==='pool'?'/pool/':'/arena/')+'?room='+encodeURIComponent(value.arena));
       return;
     }
+    if (action === 'memory_flip'&&screen!=='memory')return;
     if (action === 'memory_start') screen = 'memory';
     const lastRound=game?.round;
     game = value.memory;
@@ -149,8 +152,24 @@ document.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => {
   document.querySelectorAll('[data-filter]').forEach(f => f.setAttribute('aria-pressed', String(f === b)));
   document.querySelectorAll('[data-kind]').forEach(c => { c.hidden = b.dataset.filter !== 'all' && c.dataset.kind !== b.dataset.filter; });
 });
-$('back').onclick = () => { screen = 'lobby'; render(); };
+function closeMemory(){
+ const round=game?.round;
+ game=null;screen='lobby';clearTimeout(coverTimer);
+ if(round&&tg?.initData&&group)fetch('/api/lounge',{
+  method:'POST',keepalive:true,credentials:'omit',cache:'no-store',
+  headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},
+  body:JSON.stringify({group,action:'memory_close',page:pageId,round})
+ }).catch(()=>{});
+}
+$('back').onclick = () => { closeMemory(); render(); };
+window.addEventListener('pagehide',event=>{if(!event.persisted&&screen==='memory')closeMemory();});
 $('retry').onclick = () => request();
+$('joinCodeForm').onsubmit=e=>{
+ e.preventDefault();
+ const code=$('joinCode').value.trim().toUpperCase();
+ if(!/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/.test(code)){notice('أدخل كود الجلسة من ٨ رموز.');return}
+ void request('join_code',{code});
+};
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { displayed=undefined; audio?.suspend().catch(()=>{}); }
   else { if(screen==='memory')unlock(); request(); }

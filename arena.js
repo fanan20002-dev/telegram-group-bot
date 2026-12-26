@@ -1,6 +1,7 @@
 'use strict'
 const $ = id => document.getElementById(id)
 const tg = window.Telegram?.WebApp
+const pageId=window.crypto?.randomUUID?.()??(Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2));
 let room = new URLSearchParams(location.search).get('room')
 const esc = value => String(value??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const num = n => n.toLocaleString('ar-SA')
@@ -310,7 +311,7 @@ function million(s){
   return walletHUD(s)+'<div class="panel"><div class="beams"><small>الجائزة الكبرى · ريال افتراضي</small><b class="prize">١٬٠٠٠٬٠٠٠</b></div>'+
    '<div class="row status"><span>المتسابقون · '+num(s.count)+' / '+num(s.seats||2)+'</span>'+clock+'</div>'+
    '<div class="rules">'+esc(s.rules.split('\n').slice(2).join('\n'))+'</div><div class="stack">'+
-   (s.replayLobby?'<strong>بانتظار قبول منافسك للإعادة من شاشة النتيجة</strong>':joined?'<strong>'+(s.canChooseComputer&&!s.mode?'اختر الخصم':'بانتظار المتسابق الثاني')+'</strong>'+button('decline','انسحاب من التسجيل','secondary'):!s.host&&!s.mode?'<strong>بانتظار اختيار منشئ المباراة</strong>':s.count<(s.seats||2)?button('join','أوافق على القسم والشروط'):'<strong>المقعدان ممتلئان</strong>')+
+   (s.replayLobby&&joined?'<strong>بانتظار قبول المنافس أو الانضمام بالدعوة الجديدة</strong>':joined?'<strong>'+(s.canChooseComputer&&!s.mode?'اختر الخصم':'بانتظار المتسابق الثاني')+'</strong>'+button('decline','انسحاب من التسجيل','secondary'):!s.host&&!s.mode?'<strong>بانتظار اختيار منشئ المباراة</strong>':s.count<(s.seats||2)?button('join','أوافق على القسم والشروط'):'<strong>المقعدان ممتلئان</strong>')+
    (s.canChooseComputer?'<div class="help">'+button('human','👥 ضد لاعب من القروب','secondary')+button('computer','💻 ضد الكمبيوتر')+'</div>':'')+
    (s.host?button('begin','بدء المسابقة','primary',s.count<(s.seats||2)):'')+stop+'</div></div>'
  }
@@ -482,6 +483,7 @@ function render(s){
  const changedRound=previous?.phase!==s.phase||previous?.stage!==s.stage
  if(previous&&previous.stamp!==s.stamp)stopFinish()
  previous=state
+ window.ArcadeInvite?.show(s.invite);
  if(sound&&audio&&s.kind==='million'&&s.phase==='reading'){
   void preloadQuizApplause('correct');void preloadQuizApplause('final')
  }
@@ -517,14 +519,14 @@ function notice(text){
  noteTimer=setTimeout(()=>{$('notice').textContent=''},3500)
 }
 function fail(message,terminal=false){
- running=false;stopQuizResult();stopFinish();stopQuestionVoice(true);stopQuizMusic(true);clearChat();Voice.leave();previous=null;viewKey='';queued.length=0
+ window.ArcadeInvite?.show(null);running=false;stopQuizResult();stopFinish();stopQuestionVoice(true);stopQuizMusic(true);clearChat();Voice.leave();previous=null;viewKey='';queued.length=0
  const action=terminal?button('exit','العودة إلى تيليجرام'):button('retry','إعادة المحاولة')
  $('stage').innerHTML='<div class="panel">'+esc(message)+'<div class="stack">'+action+'</div></div>'
 }
 function postArena(action,extra,keepalive=false){
  return fetch('/api/arena',{method:'POST',cache:'no-store',credentials:'omit',keepalive,
   headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},
-  body:JSON.stringify({room,action,device:Voice.device,stamp:previous?.stamp,...extra}),
+  body:JSON.stringify({room,action,page:pageId,device:Voice.device,stamp:previous?.stamp,...extra}),
   signal:AbortSignal.timeout?.(action==='state'?5500:9000)})
 }
 async function request(action='state',extra={}){
@@ -639,7 +641,13 @@ document.addEventListener('visibilitychange',()=>{
  if(document.hidden)leavePage()
  else{unlock();request()}
 })
-window.addEventListener('pagehide',leavePage)
+window.addEventListener('pagehide',event=>{
+ if(!event.persisted&&room&&tg?.initData&&previous&&previous.phase!=='finished'){
+  const closeMatch=previous.kind==='million'?previous.controlStamp:previous.stamp
+  if(closeMatch)postArena('close_page',{closeMatch},true).catch(()=>{})
+ }
+ leavePage()
+})
 try{
  tg?.onEvent?.('deactivated',leavePage)
  tg?.onEvent?.('activated',()=>{if(!document.hidden)request()})

@@ -101,9 +101,11 @@ def finish(A,room,reason,score):
     room["phase"]="finished"
     if score:
         totals = counts(room)
-        highest = max(totals.values())
-        room["winners"] = [color for color,n in totals.items() if n==highest]
-        for uid,color in (() if room["solo"] else room["players"].items()):
+        eligible={uid:color for uid,color in room["players"].items() if uid not in room.get("departed",())}
+        colors=set(eligible.values()) if not room["solo"] else set(totals)
+        highest=max((totals[color] for color in colors),default=0)
+        room["winners"]=[color for color in colors if totals[color]==highest]
+        for uid,color in (() if room["solo"] else eligible.items()):
             top=color in room["winners"]
             won=top and len(room["winners"])==1
             try:
@@ -112,6 +114,21 @@ def finish(A,room,reason,score):
             except Exception:
                 log.exception("Unable to record Color Control score")
     A.live.close(room,reason)
+
+
+def window_left(A,room,uid,reason):
+    if room["phase"]=="lobby":
+        if uid==room["host"]:
+            finish(A,room,"أغلق المضيف النافذة؛ أُلغيت الدعوة.",False)
+        else:
+            arena_voice.end(room)
+            for field in ("players","names","sent","group_open"):room[field].pop(uid,None)
+            room["messages"].clear()
+    elif room["phase"]=="playing":
+        arena_voice.end(room)
+        remaining=set(room["players"])-room.get("departed",set())
+        if room["solo"] or len(remaining)<2:
+            finish(A,room,reason,not room["solo"] and bool(remaining))
 
 
 def drop(A,cid):
@@ -194,7 +211,7 @@ def update_near(room, now):
 def view(room, uid, call=None):
     seats = room["players"]
     total = counts(room)
-    names=[dict(color=color,name=room["names"][pid],score=total[color]) for pid,color in seats.items()]
+    names=[dict(color=color,name=room["names"][pid],score=total[color],left=pid in room.get("departed",())) for pid,color in seats.items()]
     if room["solo"]:names.append(dict(color=2,name="البوت",score=total[2]))
     output=dict(phase=room["phase"], size=room["size"], solo=room["solo"], host=uid==room["host"], mine=seats.get(uid,0),
                 players=names,

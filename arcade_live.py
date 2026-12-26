@@ -2,6 +2,8 @@
 import asyncio
 import json
 import logging
+import re
+import secrets
 import time
 import arena_voice
 import arena_finish as ending
@@ -33,8 +35,78 @@ class Expired(Denied):
     pass
 
 
+CODE_ALPHABET="23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+
+def new_invite_code():
+    used={s.get("invite_code") for s in ROOMS.values()}
+    while True:
+        code="".join(secrets.choice(CODE_ALPHABET) for _ in range(8))
+        if code not in used:return code
+
+
+def invite_host(s):
+    return s.get("a") if s["kind"]=="xo" else s.get("host",s.get("starter"))
+
+
+def invite_seats(s):
+    if s["kind"]=="xo":return 1-int(any(uid!=s.get("a") for uid in s.get("ready",{})))
+    return max(0,s.get("size",2)-len(s.get("players",{})))
+
+
+def invite_open(s):
+    if ("ended" in s or not A.enabled(s["cid"]) or s.get("deadline",0)<=time.monotonic()
+            or invite_seats(s)<1):return False
+    kind=s["kind"]
+    if kind=="xo":return s["phase"]=="invite"
+    if s["phase"]!="lobby":return False
+    if kind=="pool":return s.get("mode")=="human"
+    if kind=="million":return s.get("mode")=="duel"
+    return kind=="color_control" and not s.get("solo")
+
+
+def lookup_code(value,cid=None):
+    if not isinstance(value,str):return None
+    code=value.strip().upper()
+    if len(code)!=8 or not all(c in CODE_ALPHABET for c in code):return None
+    return next((s for s in ROOMS.values() if s.get("invite_code")==code
+                 and (cid is None or s["cid"]==cid) and invite_open(s)),None)
+
+
+def invite_data(s,uid):
+    if uid!=invite_host(s) or not invite_open(s):return None
+    if s.get("code_claimant"):return {"used":True}
+    code=s.get("invite_code")
+    if not code:return None
+    return {"code":code,"url":f"https://t.me/{s['bot'].username}?start=arena_j{code}"}
+
+
+def claim_code(s,user,guest=False):
+    uid=user.id
+    if (user.is_bot or uid in s.get("departed",()) or not invite_open(s)
+            or muted(s["cid"],uid)):return False
+    if uid==invite_host(s):
+        return not guest
+    claimant=s.get("code_claimant")
+    if claimant is not None:
+        return claimant==uid and time.monotonic()<s.get("code_until",0)
+    if uid in s.get("players",{}) or s["kind"]=="xo" and uid in s.get("ready",{}):
+        return not guest
+    s["code_claimant"]=uid
+    s["code_until"]=min(s["deadline"],time.monotonic()+45)
+    if guest:s["guest_user"]=user
+    if s["kind"]=="color_control":s.setdefault("group_open",{})[uid]=s["code_until"]
+    return True
+
+
+def code_guest(s,uid):
+    guest=s.get("guest_user")
+    if not guest or guest.id!=uid:return None
+    if time.monotonic()<s.get("code_until",0) or has_page_seat(s,uid):return guest
+    return None
+
+
 def invitation(s, kind):
-    s.update(kind=kind, members={}, ready={}, messages=deque(maxlen=60), sent={})
+    s.update(kind=kind, members={}, ready={}, messages=deque(maxlen=60), sent={}, pages={}, departed=set(),invite_code=new_invite_code())
     ROOMS[s["id"]] = s
     return invitation_markup(s,kind)
 
@@ -80,12 +152,32 @@ def allowed_seat(s, uid):
 
 async def launch(up, ctx, key):
     s = ROOMS.get(key)
-    uid = up.effective_user.id
-    if (not s or ("ended" in s and s.get("rematch_until", 0) <= time.monotonic())
-            or not allowed_seat(s, uid) or (s["kind"]=="color_control" and not color.opened(s,uid))
-            or not await A.valid(ctx.bot, s["chat"], up.effective_user)):
-        return await up.effective_message.reply_text("الغرفة غير متاحة لك أو انتهت. افتح مركز الألعاب في القروب.")
-    s["members"][uid] = (time.monotonic() + (6 if s["kind"]=="color_control" else 20), up.effective_user)
+    user=up.effective_user;uid=user.id
+    by_code=False
+    if not s and key.startswith("j"):
+        s=lookup_code(key[1:])
+        by_code=s is not None
+    unavailable="الدعوة غير متاحة أو استُخدمت. اطلب دعوة جديدة من صاحب الجلسة."
+    if (not s or ("ended" in s and s.get("rematch_until",0)<=time.monotonic())
+            or uid in s.get("departed",()) or not allowed_seat(s,uid)
+            or (s["kind"]=="color_control" and not by_code and not color.opened(s,uid))):
+        return await up.effective_message.reply_text(unavailable)
+    is_member=await A.valid(ctx.bot,s["chat"],user)
+    if by_code:
+        is_guest=not is_member
+        if is_guest:
+            try:
+                member_status=await asyncio.wait_for(ctx.bot.get_chat_member(s["cid"],uid),4)
+                if member_status.status!="left" or user.is_bot or muted(s["cid"],uid):
+                    return await up.effective_message.reply_text(unavailable)
+            except Exception:
+                return await up.effective_message.reply_text(unavailable)
+        if not claim_code(s,user,is_guest):
+            return await up.effective_message.reply_text(unavailable)
+        key=s.get("room",s["id"])
+    elif not is_member:
+        return await up.effective_message.reply_text(unavailable)
+    if is_member:s["members"][uid] = (time.monotonic() + (6 if s["kind"]=="color_control" else 20), user)
     base = arena_voice.ORIGIN
     title = {"xo":"إكس أو","color_control":"سيطرة الألوان","pool":"البلياردو 8‑Ball"}.get(s["kind"],"مسابقة المليون")
     prefix = {"color_control":"colors","pool":"pool"}.get(s["kind"],"arena")
@@ -106,6 +198,8 @@ def muted(cid, uid):
 async def member(s, uid, *, fresh=False):
     if not allowed_seat(s, uid):
         raise Denied("هذه المواجهة خاصة باللاعبين فقط.")
+    guest=code_guest(s,uid)
+    if guest:return guest
     cached = s["members"].get(uid)
     if not fresh and cached and time.monotonic() < cached[0]:
         return cached[1]
@@ -163,6 +257,8 @@ def rematch(s, uid, action, body):
         new.update(room=key, id=A.nonce(), names={p:s["names"][p] for p in players},
                    members={p:s["members"][p] for p in players}, ready={p:now for p in players},
                    points={p:0 for p in players}, sent={}, messages=deque(maxlen=60),
+                   pages={p:s.get("pages",{}).get(p) for p in players},departed=set(),invite_code=new_invite_code(),
+                   guest_user=s.get("guest_user"),
                    phase="board", slots=[""]*9, turn=s["a"], seq=0, deadline=now+180, consented=True)
         ROOMS[key] = A.MATCHES[cid] = new
         A.arm(new, 180)
@@ -292,7 +388,105 @@ async def xo(s, user, action, body):
     return data
 
 
-async def dispatch(uid, body):
+def valid_page(value):
+    return isinstance(value,str) and re.fullmatch(r"[a-z0-9-]{16,64}",value) is not None
+
+
+def has_page_seat(s,uid):
+    if s["kind"]=="xo":
+        return uid in (s.get("a"),s.get("b")) or uid in s.get("ready",{})
+    return uid in s.get("players",{}) or uid in (s.get("host"),s.get("starter"))
+
+
+async def leave_game(s,uid):
+    """Only a verified seat can retire itself. Preserve each game's outcome rules."""
+    if "ended" in s or s.get("phase") in ("finished","finishing") or not has_page_seat(s,uid):
+        return
+    retired=s.setdefault("departed",set())
+    if uid in retired:return
+    retired.add(uid)
+    kind=s["kind"];reason="أُغلقت نافذة اللعب فغادر أحد اللاعبين."
+    if kind=="xo":
+        if s["phase"]=="board" and uid in (s.get("a"),s.get("b")):
+            await A.board_finish(s,reason,A.other(s,uid))
+        elif uid==s.get("a"):
+            await A.finish(s,"أغلق صاحب الدعوة النافذة؛ أُلغيت المواجهة.")
+        else:s["ready"].pop(uid,None)
+    elif kind=="color_control":
+        color.window_left(A,s,uid,reason)
+    elif kind=="pool":
+        winner=A.pool.opponent(s,uid) if s["phase"]!="lobby" else None
+        await A.pool.finish(A,s,winner,reason)
+    elif kind=="million":
+        if s["phase"]!="lobby" and uid in s["players"] and len(s["players"])==2:
+            await A.million.finish(s,reason,resigned=uid)
+        elif uid==s.get("starter"):
+            await A.million.finish(s,"أغلق منشئ المسابقة النافذة.",cancelled=True)
+        elif uid in s["players"]:
+            A.million.remove_lobby_player(s,uid)
+
+
+async def new_from_lounge(kind,cid,uid,size=None):
+    # An explicit new-game request can retire an old seat even if iOS killed
+    # the document before delivering its final keepalive.
+    if kind=="color_control" and (type(size) is not int or size not in (1,2,3)):return
+    room=(A.MATCHES.get(cid) if kind=="xo" else
+          A.million.SESSIONS.get(cid) if kind=="million" else
+          A.pool.SESSIONS.get(cid) if kind=="pool" else
+          color.ACTIVE.get((cid,uid) if size==1 else cid) if kind=="color_control" else None)
+    if room and room.get("pages",{}).get(uid) and has_page_seat(room,uid):
+        await leave_game(room,uid)
+
+
+async def page_access(s,uid,action,body):
+    if uid in s.get("departed",()):
+        if action=="close_page":return {"closed":True}
+        raise Expired("غادرت هذه الجولة. افتح /games لبدء جولة جديدة.")
+    pages=s.setdefault("pages",{})
+    page=body.get("page")
+    existing=pages.get(uid)
+    if action=="close_page":
+        if existing and existing==page and body.get("closeMatch")==s["id"]:
+            await leave_game(s,uid)
+        return {"closed":True}
+    if "ended" in s or s.get("phase") in ("finished","finishing"):
+        if action.startswith("rematch") and valid_page(page) and has_page_seat(s,uid):pages[uid]=page
+        return None
+    if not has_page_seat(s,uid) and action not in ("join","accept"):
+        return None
+    if (action in ("join","accept") and uid not in (s.get("code_claimant"),invite_host(s))
+            and not has_page_seat(s,uid) and s.get("code_claimant")
+            and not has_page_seat(s,s["code_claimant"]) and s.get("code_until",0)>time.monotonic()
+            and invite_seats(s)<=1):
+        raise Denied("المقعد الأخير محجوز لصاحب كود الدعوة.")
+    if not valid_page(page):
+        raise Denied("حدّث واجهة اللعبة بإعادة فتحها من /games.")
+    if existing and existing!=page and has_page_seat(s,uid):
+        await leave_game(s,uid)
+        raise Expired("أُغلقت نافذة الجولة السابقة. ابدأ جولة جديدة من /games.")
+    if has_page_seat(s,uid) or action in ("join","accept"):
+        # A waiting spectator can claim a page only when attempting a seat.
+        if has_page_seat(s,uid) or len(pages)<128 or uid in pages:pages[uid]=page
+    return None
+
+
+async def dispatch(uid,body):
+    data=await dispatch_round(uid,body)
+    if not isinstance(data,dict):return data
+    if data.get("go") and isinstance(data.get("state"),dict):
+        room=ROOMS.get(data["go"])
+        if room:data["state"]["invite"]=invite_data(room,uid)
+    elif data.get("phase"):
+        room=ROOMS.get(body.get("room"))
+        if room:
+            data["invite"]=invite_data(room,uid)
+            if code_guest(room,uid):
+                data.pop("rematch",None)
+                data["canReplay"]=False
+    return data
+
+
+async def dispatch_round(uid, body):
     key, action = body.get("room"), body.get("action")
     if not isinstance(key,str) or not isinstance(action,str):
         raise Denied("طلب غير صالح.")
@@ -312,6 +506,10 @@ async def dispatch(uid, body):
         if uid in (s.get("a"), s.get("b")) or uid in s.get("players",{}):
             arena_voice.end(s)
         raise Denied("لا يمكنك دخول هذه الجولة.")
+    if code_guest(s,uid) and (action in ("replay","million_replay","share","invite") or action.startswith("rematch")):
+        raise Denied("الدعوة الخاصة تفتح هذه الجولة فقط. اطلب دعوة جديدة.")
+    life=await page_access(s,uid,action,body)
+    if life is not None:return life
     if s["kind"] == "color_control":
         if not color.opened(s,uid):
             raise Denied("ابدأ من زر الانضمام في القروب نفسه.")

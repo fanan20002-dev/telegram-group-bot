@@ -4,7 +4,7 @@ import base64
 import arena_voice
 from types import SimpleNamespace as NS
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import arcade_live as live
 
@@ -26,7 +26,7 @@ class PrivateMatchTests(IsolatedAsyncioTestCase):
         live.invitation(self.s,'xo')
 
     async def act(self,uid,action,**fields):
-        return await live.dispatch(uid,dict(room='test',action=action,**fields))
+        return await live.dispatch(uid,dict(room='test',action=action,**{"page":f"{uid:032x}",**fields}))
 
     async def finish_board(self):
         live.A.nonce=Mock(side_effect=['offer1','round2','offer2','round3'])
@@ -163,3 +163,68 @@ class PrivateMatchTests(IsolatedAsyncioTestCase):
             self.assertNotIn('call',self.s)
             with self.assertRaises(live.Denied):
                 await self.act(1,'voice_accept',device=a,key=key,callId=invite['id'])
+
+
+    async def test_old_room_not_resumable_in_new_page_and_opponent_sees_end(self):
+        async def finish(s,reason,winner):
+            self.assertEqual(winner,2)
+            live.A.MATCHES.pop(s["cid"],None)
+            live.close(s,reason)
+        live.A.board_finish=AsyncMock(side_effect=finish)
+        await self.act(1,"accept")
+        await self.act(2,"accept")
+        self.assertEqual((await self.act(1,"state"))["phase"],"board")
+        with self.assertRaises(live.Expired):await self.act(1,"state",page="b"*32)
+        live.A.board_finish.assert_awaited_once()
+        self.assertEqual((await self.act(2,"state"))["phase"],"finished")
+        with self.assertRaises(live.Expired):await self.act(1,"state")
+
+    async def test_close_signal_requires_same_page_and_round(self):
+        async def finish(s,reason,winner):
+            live.A.MATCHES.pop(s["cid"],None)
+            live.close(s,reason)
+        live.A.board_finish=AsyncMock(side_effect=finish)
+        await self.act(1,"accept")
+        await self.act(2,"accept")
+        await self.act(1,"close_page",page="c"*32,closeMatch="test")
+        await self.act(1,"close_page",closeMatch="stale-round")
+        live.A.board_finish.assert_not_awaited()
+        await self.act(1,"close_page",closeMatch="test")
+        await self.act(1,"close_page",closeMatch="test")
+        live.A.board_finish.assert_awaited_once()
+
+
+    async def test_private_code_reserves_one_player_and_expires(self):
+        code=self.s["invite_code"]
+        self.assertEqual(live.lookup_code(code),self.s)
+        self.assertIsNone(live.lookup_code(code,-10))
+        pending=(await self.act(1,"state"))["invite"]
+        self.assertTrue(pending["url"].endswith(code))
+        self.assertNotIn("test",pending["code"])
+        self.assertTrue(live.claim_code(self.s,NS(id=2,is_bot=False,first_name="Guest"),guest=True))
+        self.assertFalse(live.claim_code(self.s,NS(id=3,is_bot=False),guest=True))
+        self.assertTrue((await self.act(1,"state"))["invite"]["used"])
+        with self.assertRaises(live.Denied):await self.act(3,"accept")
+        await self.act(1,"accept")
+        await self.act(2,"accept")
+        self.assertIsNone(live.lookup_code(code))
+        self.assertIsNone((await self.act(1,"state"))["invite"])
+        self.assertEqual(live.code_guest(self.s,2).id,2)
+        with self.assertRaises(live.Denied):await self.act(2,"rematch")
+        another={"id":"fresh","bot":self.s["bot"]}
+        live.invitation(another,"xo")
+        self.assertNotEqual(another["invite_code"],code)
+
+    async def test_external_code_handoff_does_not_authorize_another_guest(self):
+        self.s["chat"]=NS(id=-9)
+        self.s["bot"].get_chat_member=AsyncMock(return_value=NS(status="left"))
+        live.A.valid=AsyncMock(return_value=False)
+        code=self.s["invite_code"]
+        for uid in (2,3):
+            user=NS(id=uid,is_bot=False,first_name="Guest")
+            reply=AsyncMock()
+            await live.launch(NS(effective_user=user,effective_message=NS(reply_text=reply)),NS(bot=self.s["bot"]),"j"+code)
+            if uid==2:self.assertIn("reply_markup",reply.await_args.kwargs)
+            else:self.assertNotIn("reply_markup",reply.await_args.kwargs)
+        self.assertEqual(self.s["code_claimant"],2)
+        self.assertIsNone(live.code_guest(self.s,3))
