@@ -4141,6 +4141,8 @@ async def get_verified_active_watched_groups(bot, limit=None):
 async def start(update, context):
     remember_delegated_user(update.effective_user)
     if update.effective_chat.type == ChatType.PRIVATE:
+        if context.args and context.args[0] == "apps":
+            return await member_services.show_hub(update, context)
         if context.args and context.args[0] in ("study","gpa","prayer","notes"):
             return await member_services.student_services.command(update, context, context.args[0])
         # Deep-link from an external group opens the isolated external-owner panel directly.
@@ -4178,7 +4180,7 @@ async def start(update, context):
             "⚙️ للوصول إلى لوحة الإدارة وإدارة الخدمات، استخدم الأمر:\n\n"
             "/panel\n\n"
             "✨ حــمــايــة مــوثــوقــة، وإدارة مــنــظــمــة، وتــحــكــم أكــثــر كــفــاءة.",
-            reply_markup=InlineKeyboardMarkup(member_services.public_rows())
+            reply_markup=InlineKeyboardMarkup(member_services.public_rows(update.effective_chat.type == ChatType.PRIVATE, context.bot.username))
         )
     else:
         register_group(update.effective_chat, update.effective_user)
@@ -4190,7 +4192,7 @@ async def start(update, context):
             [InlineKeyboardButton("💰 مسابقة المليون", callback_data="gm:play:million")],
             [InlineKeyboardButton("📚 خدمات الأعضاء", callback_data="public:back")],
         ]
-        rows.extend(member_services.public_rows())
+        rows.extend(member_services.public_rows(update.effective_chat.type == ChatType.PRIVATE, context.bot.username))
         if await arcade_v3.moderation.allowed(context.bot,update.effective_user.id,chat.id,"id"):
             rows.append([InlineKeyboardButton("🆔 استخراج ID عضو",callback_data=f"ax:mod:id:{chat.id}")])
         if game_enabled(chat.id):
@@ -5467,7 +5469,7 @@ async def public_settings(update, context):
         secondary.append(InlineKeyboardButton("🏆 النشاط", callback_data="public:activity"))
     secondary.append(InlineKeyboardButton("🎬 الوسائط", callback_data=f"member_media:{chat.id}"))
     rows.extend([secondary[i:i+2] for i in range(0, len(secondary), 2) if secondary[i:i+2]])
-    rows.extend(member_services.public_rows())
+    rows.extend(member_services.public_rows(update.effective_chat.type == ChatType.PRIVATE, context.bot.username))
     text = "🤖 مركز الأعضاء\n\nاختر إحدى الخدمات من لوحة الأيقونات أدناه.\n🔒 أدوات الإدارة وإعدادات النظام مخصصة للمصرّح لهم فقط."
     await msg.reply_text(text, reply_markup=InlineKeyboardMarkup(rows) if rows else None)
 
@@ -18239,7 +18241,7 @@ async def _callback_impl(update, context):
             rows.append([InlineKeyboardButton("🎮 الألعاب والتحديات", callback_data="gm:menu")])
         elif game_can_manage(uid,chat.id):
             rows.append([InlineKeyboardButton("🎮 إعدادات الألعاب",callback_data=f"ga:group:{chat.id}")])
-        rows.extend(member_services.public_rows())
+        rows.extend(member_services.public_rows(update.effective_chat.type == ChatType.PRIVATE, context.bot.username))
         await q.edit_message_text("🕹️ مركز خدمات الأعضاء\n\nاختر الخدمة المطلوبة.", reply_markup=InlineKeyboardMarkup(rows) if rows else None)
         return
     if data == "public:protection":
