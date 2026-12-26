@@ -39,7 +39,7 @@ class LoungeTests(unittest.IsolatedAsyncioTestCase):
         self.xo = AsyncMock()
         self.million = AsyncMock()
         self.A = NS(enabled=lambda cid: cid == self.cid and self.enabled, db=lambda: self.db,
-                    valid=self.allow, uidname=lambda u:"مزارع", multi_start=self.xo, MATCHES={}, live=NS(muted=lambda *a:False,valid_page=live.valid_page,new_from_lounge=AsyncMock(),lookup_code=Mock(return_value=None),claim_code=Mock(return_value=False)),
+                    CORE={"is_owner":lambda uid:False}, valid=self.allow, uidname=lambda u:"مزارع", multi_start=self.xo, MATCHES={}, live=NS(muted=lambda *a:False,valid_page=live.valid_page,new_from_lounge=AsyncMock(),lookup_code=Mock(return_value=None),claim_code=Mock(return_value=False)),
                     million=NS(SESSIONS={}, start=self.million))
 
     async def act(self, action="state", **body):
@@ -120,6 +120,27 @@ class LoungeTests(unittest.IsolatedAsyncioTestCase):
         lounge.FARM_MEMBERS.clear()
         self.bot.get_chat_member.return_value.status="left"
         with self.assertRaises(live.Denied):await self.act("farm_state")
+
+    async def test_owner_start_is_verified_and_old_wallet_is_credited_only_once(self):
+        regular=(await self.act("farm_state", is_bot_owner=True))["farmState"]
+        self.assertEqual(regular["coins"],500)
+        await self.act("farm_buy",item="feed",qty=2,op="owner-test-buy")
+        self.A.CORE["is_owner"]=lambda uid:uid==self.user.id
+        for _ in range(2):
+            owner=(await self.act("farm_state"))["farmState"]
+            self.assertEqual(owner["coins"],49_980)
+            self.assertEqual(owner["me"],regular["me"])
+            self.assertEqual(owner["stock"]["feed"],regular["stock"]["feed"]+2)
+        ledger=self.db.execute("SELECT amount FROM farm_log WHERE reason LIKE 'استكمال%'").fetchall()
+        self.assertEqual(ledger,[(49_500,)])
+        self.A.CORE["is_owner"]=lambda uid:False
+        self.assertEqual((await self.act("farm_state"))["farmState"]["coins"],49_980)
+
+    async def test_primary_owner_new_farm_gets_exactly_fifty_thousand(self):
+        self.A.CORE["is_owner"]=lambda uid:uid==self.user.id
+        for _ in range(2):
+            self.assertEqual((await self.act("farm_state"))["farmState"]["coins"],50_000)
+        self.assertEqual(self.db.execute("SELECT amount FROM farm_log").fetchall(),[(50_000,)])
 
     async def test_failed_farm_action_rolls_back_only_its_own_changes(self):
         self.A.db = lambda: SQLiteProxy(self.db)

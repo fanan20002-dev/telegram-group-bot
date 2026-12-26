@@ -176,7 +176,9 @@ async def dispatch(A, bot, uid, body, token, denied):
         raise denied("الألعاب متوقفة أو غير متاحة لك في هذا القروب.")
     if farming:
         if action=="farm_open":return {"farm":True}
-        try:return farm.dispatch(A.db(),cid,user,A.uidname(user),action[5:],body)
+        try:
+            return farm.dispatch(A.db(),cid,user,A.uidname(user),action[5:],body,
+                                 is_bot_owner=A.CORE["is_owner"](user.id))
         except farm_economy.FarmError as exc:raise denied(str(exc)) from exc
     if action in ("memory_start","memory_flip","memory_close") and not A.live.valid_page(body.get("page")):
         raise denied("أعد فتح صالة الألعاب من القروب.")

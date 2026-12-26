@@ -1,6 +1,8 @@
 """Persistent group farm; the Telegram lounge authorizes all actors before entry."""
 import logging
 from contextlib import contextmanager
+
+OWNER_START_COINS=50_000
 import farm_economy as e
 
 def install(db):
@@ -87,11 +89,23 @@ def phase_public(s,t):
     part=t%e.WORLD
     return "night" if part>=e.NIGHT else "dusk" if part>=e.DUSK else "day"
 
-def open_yard(db,cid,user,name,t):
+def open_yard(db,cid,user,name,t,*,is_bot_owner=False):
     n,title=add_profile(db,user.id,name)
     y=Yard(db,cid,user.id,t)
     if y.s is None:
-        y.s=e.start(t);y.write();y.log(e.START,"هدية بداية المزرعة")
+        y.s=e.start(t)
+        if is_bot_owner:
+            y.s.update(coins=OWNER_START_COINS,owner_start_granted=True)
+        y.write()
+        y.log(y.s["coins"],"هدية بداية المزرعة")
+    elif is_bot_owner and not y.s.get("owner_start_granted"):
+        # Credit only the difference so any existing harvests, spending and
+        # transfers are preserved. The flag lives in this same savepoint.
+        bonus=OWNER_START_COINS-e.START
+        if y.s["coins"]+bonus<=e.MAX_COINS:
+            e.add(y.s,bonus)
+            y.s["owner_start_granted"]=True
+            y.log(bonus,"استكمال رصيد بداية المزرعة لمالك البوت")
     return y,{"serial":f"{n:04d}","name":title}
 
 def timed_units(y,t):
@@ -405,11 +419,11 @@ def farm_transaction(db):
         db.execute("RELEASE SAVEPOINT farm_action")
         raise
 
-def dispatch(db,cid,user,name,action,body):
+def dispatch(db,cid,user,name,action,body,*,is_bot_owner=False):
     t=e.now()
     if action not in MUTATIONS|SOCIAL|{"state","away"}:raise e.FarmError("الإجراء غير متاح.")
     with farm_transaction(db):
-        y,me=open_yard(db,cid,user,name,t)
+        y,me=open_yard(db,cid,user,name,t,is_bot_owner=is_bot_owner)
         timed_units(y,t)
         session=body.get("tab")
         if isinstance(session,str) and e.INDEX_PATTERN.fullmatch(session) and session!=y.s.get("tab"):
