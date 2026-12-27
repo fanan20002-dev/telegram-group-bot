@@ -39,7 +39,7 @@ const idle=()=>new Promise(r=>setImmediate(r))
 ;(async()=>{
  await idle();test.equal(el('computer').hidden,false)
  el('computer').onclick();await idle();test.equal(el('game').hidden,false);test.equal(el('theirName').textContent,'الكمبيوتر');test.equal(el('gamePlayerCount').textContent,'عدد اللاعبين: ١')
- jobs.shift()(now);test.ok(painted.includes('arc'));const paints=painted.length; jobs.shift()(now+16);test.equal(painted.length,paints,'idle frames must not repaint')
+ jobs.shift()(now);test.ok(painted.includes('arc'));const paints=painted.length; test.equal(jobs.length,0,'do not schedule an idle animation loop')
  test.equal(el('viewAngle').value,'90')
  for(const [degrees,zoom] of [[0,1],[90,1],[135,1.6],[180,2.2]]){
   const check=vm.runInContext(`(()=>{const m=cameraMatrix(380,500,${degrees},${zoom},18,-60);return cameraWorld(m,...projected(m,310,220))})()`,x)
@@ -47,7 +47,7 @@ const idle=()=>new Promise(r=>setImmediate(r))
  }
  el('viewAngle').oninput({target:{value:'180'}})
  el('viewZoom').oninput({target:{value:'180'}})
- test.equal(el('viewAngle').value,'180');test.equal(el('viewZoom').value,'180')
+ test.equal(el('viewAngle').value,'180');test.equal(el('viewZoom').value,'180');test.equal(jobs.length,1,'coalesce consecutive camera events');jobs.shift()(now+16);test.ok(painted.length>paints,'camera must repaint')
  const loc=vm.runInContext('projected(getCamera(),340,195)',x)
  el('table').onpointerdown({clientX:loc[0],clientY:loc[1],pointerId:4})
  el('table').onpointerup({clientX:loc[0],clientY:loc[1],pointerId:4})

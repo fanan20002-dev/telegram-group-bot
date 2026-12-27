@@ -1,9 +1,10 @@
 """Aggregate bot usage. No names, messages, launch data or per-visit history."""
 import asyncio
 from contextlib import closing
-from functools import lru_cache
+from collections import OrderedDict
 import logging
 import sqlite3
+from threading import Lock
 
 log = logging.getLogger("groupbot.usage")
 # Only evidence of deliberate use. General group membership, moderation logs,
@@ -18,10 +19,22 @@ SOURCES = (
 )
 # Telegram's anonymous admin and channel/service identities aren't individuals.
 SYSTEM_IDS = (1087968824, 136817688, 777000)
+_recent_visits = OrderedDict()
+_recent_lock = Lock()
+
+
+def _known(path, uid):
+    key = (path, uid)
+    with _recent_lock:
+        if key not in _recent_visits:
+            return False
+        _recent_visits.move_to_end(key)
+        return True
 
 
 def install(db):
-    remember.cache_clear()
+    with _recent_lock:
+        _recent_visits.clear()
     # The bot delegates sqlite methods via a thread-local proxy.
     try:
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -48,13 +61,19 @@ def install(db):
         raise
 
 
-@lru_cache(maxsize=8192)
 def remember(path, uid):
     """Only called with a Telegram user ID from an update or verified initData."""
     if type(uid) is not int or not 0 < uid < 2**63 or uid in SYSTEM_IDS:
         return
+    if _known(path, uid):
+        return
     with closing(sqlite3.connect(path, timeout=2, isolation_level=None)) as conn:
         conn.execute("INSERT OR IGNORE INTO bot_unique_users(uid) VALUES(?)", (uid,))
+    with _recent_lock:
+        _recent_visits[(path, uid)] = None
+        _recent_visits.move_to_end((path, uid))
+        if len(_recent_visits) > 8192:
+            _recent_visits.popitem(last=False)
 
 
 def visit(path, uid):
@@ -90,7 +109,7 @@ def present(member):
 
 async def track(update, path):
     user = update.effective_user
-    if user and not user.is_bot:
+    if user and not user.is_bot and not _known(path, user.id):
         await asyncio.to_thread(visit, path, user.id)
 
 

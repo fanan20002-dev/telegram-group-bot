@@ -2,6 +2,7 @@
 const $=id=>document.getElementById(id), tg=window.Telegram?.WebApp, num=n=>Number(n).toLocaleString('ar-SA',{maximumFractionDigits:0});
 const canvas=$('board'), g=canvas.getContext('2d',{alpha:false}), W=640, M=27, P=W+2*M;
 const pageId=window.crypto?.randomUUID?.()??Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2);
+let paintPending=false, clockTimer=null, lastRoster='';
 let room=new URLSearchParams(location.search).get('room'), state=null, seen=0, deadline=0, timer, poll=null, busy=false, terminal=false, motion=null, zoomSide=0, localAngle=0, offset=0, power=.50, beforeKey='', lastDraw='', lastChat='', lastWarning='', lastSound=0, lastPot=0, sound=true;
 try{sound=localStorage.carromSound!=='off';tg?.ready();tg?.expand();tg?.setHeaderColor?.('#201815')}catch{}
 const BASE=532, HALF=184;
@@ -87,6 +88,7 @@ function positionCamera(){
  $('viewZoomOut').disabled=camera.zoom<=1;
  $('viewZoomIn').disabled=camera.zoom>=2.2;
  $('viewFlip').setAttribute('aria-pressed',String(camera.flip));
+ requestPaint();
 }
 function resetCamera(){
  Object.assign(camera,{zoom:1,flip:false,x:0,y:0});
@@ -135,7 +137,27 @@ function drawGuide(rows){
  }
  g.restore();
 }
+function requestPaint(){
+ if(paintPending||document.hidden||!state||$('game').hidden)return;
+ paintPending=true;requestAnimationFrame(paint);
+}
+function syncClock(){
+ clearTimeout(clockTimer);clockTimer=null;
+ if(document.hidden||!state||$('game').hidden)return;
+ const t=performance.now(), ready=state.phase==='ready', paused=state.phase==='paused';
+ const left=paused?Math.max(0,state.left||0):Math.max(0,Math.ceil((deadline-t)/1000));
+ const clock=$('clock'),timeText=ready||paused?num(left)+' ث':'';
+ if(clock.textContent!==timeText)clock.textContent=timeText;
+ clock.classList.toggle('urgent',ready&&left<=10);
+ if(ready&&left>0&&state.timerHuman!==false&&left<=10){
+  const key=[room,state.boardNo,state.shotSeq,state.turnName,left].join('/');
+  if(lastWarning!==key){lastWarning=key;warn()}
+ }
+ if(ready&&left>0)clockTimer=setTimeout(syncClock,Math.max(24,deadline-t-(left-1)*1000+12));
+}
 function paint(t){
+ paintPending=false;
+ if(document.hidden)return;
  if(state&&state.phase!=='lobby'&&!$('game').hidden){
   const roll=state.phase==='rolling'&&motion, rows=state.balls||[],t2=Math.max(0,(t-(roll?.start||0))/1000);
   const dpr=Math.min(2,devicePixelRatio||1), width=Math.max(1,Math.round(canvas.clientWidth*dpr));
@@ -151,7 +173,9 @@ function paint(t){
    if(state.phase==='ready'&&state.turn)drawGuide(rows);
    if(roll){
     const f=roll.frames||[],at=t2/Math.max(.02,roll.duration)*(f.length-1),i=Math.min(f.length-1,Math.floor(at)),p=at-i;
-    const a=f[i]||rows, after=new Map((f[i+1]||a).map(z=>[z[0],z]));
+    const a=f[i]||rows;
+    if(roll.cacheIndex!==i){roll.cacheIndex=i;roll.after=new Map((f[i+1]||a).map(z=>[z[0],z]));}
+    const after=roll.after;
     for(const [id,x,y] of a){const next=after.get(id);const [xx,yy]=piv(x+(next?(next[1]-x)*p:0),y+(next?(next[2]-y)*p:0),zoomSide);g.drawImage(sprite(id),xx-24,yy-24,48,48)}
    }else{
     for(const [id,x,y] of rows){const [xx,yy]=piv(x,y,zoomSide);g.drawImage(sprite(id),xx-24,yy-24,48,48)}
@@ -167,17 +191,11 @@ function paint(t){
     else if(kind==='hit'||kind==='rail')audio(kind,Number(value)||.4);
    }
   }
-  const left=state.phase==='paused'?Math.max(0,state.left||0):Math.max(0,Math.ceil((deadline-t)/1000));
-  const clock=$('clock'), timeText=['ready','paused'].includes(state.phase)?num(left)+' ث':'';
-  if(clock.textContent!==timeText)clock.textContent=timeText;clock.classList.toggle('urgent',state.phase==='ready'&&left<=10);
-  if(state.phase==='ready'&&state.timerHuman!==false&&left>0&&left<=10){
-   const key=[room,state.boardNo,state.shotSeq,state.turnName,left].join('/');
-   if(lastWarning!==key){lastWarning=key;warn()}
-  }
+  if(roll&&t2<=roll.duration+.08)requestPaint();
  }
- requestAnimationFrame(paint);
 }
-requestAnimationFrame(paint);
+if(typeof ResizeObserver==='function')new ResizeObserver(requestPaint).observe(canvas);
+window.addEventListener('resize',requestPaint,{passive:true});
 function apply(s){
  if(!s||!s.phase)return;
  const prev=state;
@@ -190,7 +208,7 @@ function apply(s){
  if(a&&s.phase!=='rolling'&&a.potted>0&&a.seq!==lastPot){lastPot=a.seq;audio('pocket',.6);cheer()}
  const key=[s.room,s.boardNo,s.shotSeq,s.turnName,s.turn].join('/');
  if(s.phase==='ready'&&key!==beforeKey){localAngle=0;offset=typeof s.offset==='number'?s.offset:0;$('aim').value='0';$('offset').value=String(offset);beforeKey=key}
- state=s;deadline=performance.now()+(s.leftMs??(s.left||0)*1000);render();
+ state=s;deadline=performance.now()+(s.leftMs??(s.left||0)*1000);render();syncClock();requestPaint();
  window.CarromVoice?.render(s.member&&!s.spectator?s.voice:null);
 }
 function render(){
@@ -220,7 +238,11 @@ function render(){
  $('queen').textContent=s.queen==='pending'?'◉ الملكة تحتاج تغطية من '+queenName:s.queen==='covered'?'◉ الملكة مغطّاة لصالح '+queenName:'◉ الملكة الحمراء على اللوح';
  $('controls').hidden=watcher||!(ready&&s.turn);$('shoot').disabled=busy;$('shoot').textContent=busy?'جارٍ الضرب…':'اضرب';
  $('pause').hidden=watcher||!ready||!s.member;$('resume').hidden=watcher||!paused||!s.member;$('resign').hidden=watcher||!closeable||!s.member;
- $('roster').replaceChildren(...(s.roster||[]).map(p=>{const el=document.createElement('span');el.className=p.turn?'on':'';el.textContent=(p.team===0?'⚪ ':'⚫ ')+p.name+(p.mine?' · أنت':'');el.title=el.textContent;return el}));
+ const roster=s.roster||[], rosterKey=JSON.stringify(roster.map(p=>[p.team,p.name,p.mine,p.turn]));
+ if(rosterKey!==lastRoster){
+  lastRoster=rosterKey;
+  $('roster').replaceChildren(...roster.map(p=>{const el=document.createElement('span');el.className=p.turn?'on':'';el.textContent=(p.team===0?'⚪ ':'⚫ ')+p.name+(p.mine?' · أنت':'');el.title=el.textContent;return el}));
+ }
  if(fin){$('resultTitle').textContent=s.result?.won?'🏆 فزت بالكيرم':s.result?.hasWinner?'الفائز: '+s.result.name:'انتهت المباراة';$('resultBody').textContent=s.result?.reason||'';$('replay').hidden=watcher||!s.canReplay}
  const items=Array.isArray(s.chat)?s.chat:null;
  $('chat').hidden=!items||fin;
@@ -269,9 +291,9 @@ $('share').onclick=()=>{
  if(tg?.openTelegramLink)tg.openTelegramLink(share);
  else window.open(share,'_blank','noopener,noreferrer');
 };
-$('offset').oninput=e=>{offset=Number(e.target.value)};
-$('aim').oninput=e=>{localAngle=Number(e.target.value)*Math.PI/180};
-$('power').oninput=e=>{power=Number(e.target.value)/100;$('powerValue').textContent=num(power*100)+'٪'};
+$('offset').oninput=e=>{offset=Number(e.target.value);requestPaint()};
+$('aim').oninput=e=>{localAngle=Number(e.target.value)*Math.PI/180;requestPaint()};
+$('power').oninput=e=>{power=Number(e.target.value)/100;$('powerValue').textContent=num(power*100)+'٪';requestPaint()};
 const fingers=new Map();let dragging=false,multi=false;
 function touchPoint(e){
  const r=canvas.getBoundingClientRect();
@@ -282,11 +304,11 @@ function aimTouch(x,y){
  if(x<0||x>W||y<0||y>W)return;
  const near=(state.balls||[]).some(([id,u,v])=>{const [xx,yy]=piv(u,v,zoomSide);return id&&Math.hypot(x-xx,y-yy)<23});
  if(!near&&Math.abs(y-BASE)<=12&&Math.abs(x-320)<=HALF+16){
-  offset=clamp((x-320)/HALF,-1,1);$('offset').value=String(offset);return;
+  offset=clamp((x-320)/HALF,-1,1);$('offset').value=String(offset);requestPaint();return;
  }
  const dx=x-(320+offset*HALF),dy=BASE-y;
  if(Math.hypot(dx,dy)<2)return;
- localAngle=Math.atan2(dx,dy);$('aim').value=String(localAngle*180/Math.PI);
+ localAngle=Math.atan2(dx,dy);$('aim').value=String(localAngle*180/Math.PI);requestPaint();
 }
 canvas.addEventListener('pointerdown',e=>{
  if(!fingers.size){dragging=false;multi=false}
@@ -319,6 +341,6 @@ $('shoot').onclick=()=>{if(state?.spectator||state?.phase!=='ready'||!state.turn
 $('rulesOpen').onclick=()=>{$('rules').showModal?.();if(!$('rules').open)$('rules').setAttribute('open','')};$('rulesClose').onclick=()=>{$('rules').close?.();$('rules').removeAttribute('open')};
 $('messageForm').onsubmit=async e=>{e.preventDefault();const input=$('message'),text=input.value.trim();if(text&&await go('chat',{text})&&input.value.trim()===text)input.value=''};
 document.addEventListener('pointerdown',unlock,{capture:true,once:true});
-document.addEventListener('visibilitychange',()=>{if(document.hidden){window.CarromVoice?.leave();clearTimeout(timer);const pending=poll;poll=null;pending?.abort()}else void go()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){window.CarromVoice?.leave();clearTimeout(timer);const pending=poll;poll=null;pending?.abort()}else{requestPaint();void go()}syncClock()});
 window.addEventListener('pagehide',e=>{window.CarromVoice?.leave();if(!e.persisted&&room&&tg?.initData&&state?.member&&state.phase!=='finished')void send('close_page',{closeMatch:room},null,true).catch(()=>{})});
 if(room&&tg?.initData)void go();else $('notice').textContent='افتح الكيرم من زر الألعاب التفاعلية في القروب.';

@@ -6,14 +6,35 @@ try{
  tg?.setBottomBarColor?.('#0b3434')
 }catch{}
 const labels=['الساعة','التقويم','أذكار الصباح','أذكار المساء','مواقيت الصلاة','ملاحظاتي','حاسبة المعدل','جدول المتابعة','الطقس','مهام اليوم','حاسبة العمر','تحويل التاريخ','تحويل العملات','تحويل الوحدات','المناسبات والإجازات والرواتب','ختم القرآن','التقويم الجامعي','ذاكرة القروب','بطاقتك']
-const fmt=(d,opts,lang='ar-SA-u-ca-gregory')=>d.toLocaleDateString(lang,{timeZone:'Asia/Riyadh',...opts})
+const dateFormats=new Map()
+const fmt=(d,opts,lang='ar-SA-u-ca-gregory')=>{
+ const key=lang+JSON.stringify(opts)
+ let cached=dateFormats.get(key)
+ if(!cached){cached=new Intl.DateTimeFormat(lang,{timeZone:'Asia/Riyadh',...opts});dateFormats.set(key,cached)}
+ return Number.isNaN(+d)?d.toLocaleDateString(lang,opts):cached.format(d)
+}
+const clockFormat=[false,true].map(seconds=>new Intl.DateTimeFormat('ar-SA-u-nu-arab',{
+ timeZone:'Asia/Riyadh',hourCycle:'h12',hour:'numeric',minute:'2-digit',second:seconds?'2-digit':undefined,
+}))
+let sharedAppData=null
+function appData(){
+ const day=fmt(new Date(),{day:'numeric',month:'numeric',year:'numeric'},'sv-SE')
+ if(sharedAppData?.day===day)return sharedAppData.pending
+ const pending=fetch('/apps/data.json').then(r=>{if(!r.ok)throw Error();return r.json()}).catch(e=>{
+  if(sharedAppData?.pending===pending)sharedAppData=null
+  throw e
+ })
+ sharedAppData={day,pending}
+ return pending
+}
 const dateText=d=>fmt(d,{dateStyle:'full'})+' • '+fmt(d,{dateStyle:'long'},'ar-SA-u-ca-islamic-umalqura')
-const saudiTime=(date,seconds=true)=>date.toLocaleTimeString('ar-SA-u-nu-arab',{timeZone:'Asia/Riyadh',hourCycle:'h12',hour:'numeric',minute:'2-digit',second:seconds?'2-digit':undefined})
-let city='riyadh',index=[0,0],selected,screen=-1,version=0,academicNew=false,academicCheck=0
+const saudiTime=(date,seconds=true)=>Number.isNaN(+date)?'توقيت غير متاح':clockFormat[+!!seconds].format(date)
+let city='riyadh',index=[0,0],selected,screen=-1,version=0,academicNew=false,academicCheck=0,shownDate=''
 function tick(){
  const now=new Date()
  $('clock').textContent=saudiTime(now)
- $('today').textContent=fmt(now,{dateStyle:'full'})
+ const label=fmt(now,{dateStyle:'full'})
+ if(label!==shownDate){shownDate=label;$('today').textContent=label}
 }
 tick();setInterval(tick,1000)
 function display(html){
@@ -43,6 +64,7 @@ function home(){
  display('<h2>تطبيقاتي</h2><div class="grid">'+labels.map((l,i)=>'<button><i>'+['🕒','📅','🌤️','🌙','🕌','📝','🎓','📚','🌦️','✅','🎂','🗓️','💱','📏','⏳','📖','🎓','📚','🎨'][i]+'</i>'+(i===16?'<span><strong id="academic-new" hidden>جديد<br></strong>'+l+'</span>':l)+'</button>').join('')+'</div>')
  document.querySelectorAll('.grid button').forEach((b,i)=>b.onclick=()=>openApp(i))
  paintAcademicNews();void refreshAcademicNews();
+ queueMicrotask(()=>void refreshStats());
 }
 $('home').onclick=home;tg?.BackButton?.onClick(home);$('hero').onclick=()=>openApp(0)
 function calendar(){
@@ -71,9 +93,7 @@ async function openApp(i){
  if(i===1){selected=new Date(fmt(new Date(),{},'sv-SE')+'T09:00:00Z');calendar();return}
  display('<p>جارٍ التحميل…</p>')
  try{
- const res=await fetch('/apps/data.json',{cache:'no-store'})
- if(!res.ok)throw Error()
- const data=await res.json()
+ const data=await appData()
  if(ticket!==version)return
  if(i===4){
  display('<h2>مواقيت الصلاة اليوم</h2><select aria-label="المدينة" id="cities"></select><div id="times"></div><small>تقديرات فلكية بطريقة أم القرى حسب توقيت السعودية</small>')
@@ -259,17 +279,18 @@ async function weather(){
  display(pick('town','المدينة')+result+'<small>توقيت السعودية · <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a></small>')
  $('answer').textContent='جارٍ التحميل…'
  try{
- const data=await (await fetch('/apps/data.json')).json()
+ const data=await appData()
  if(version!==ticket)return
  options('town',Object.entries(data.cities).map(([k,[n]])=>[k,n]),city)
+ let weatherRequest=0
  refreshDaily=async()=>{
- const town=$('town').value
+ const town=$('town').value,requestId=++weatherRequest
  try{
  const w=await feed(town)
- if(ticket!==version||town!==city)return
+ if(ticket!==version||town!==city||requestId!==weatherRequest)return
  const c=w.weather_code
  $('answer').textContent=(c===0?'صحو ☀️':c<=3?'غيوم 🌥️':c<=48?'ضباب':c>=95?'عواصف رعدية':c>=71&&c<=77?'ثلوج':'أمطار 🌧️')+' · '+w.temperature_2m+'°م\nالرطوبة '+w.relative_humidity_2m+'٪\nالرياح '+w.wind_speed_10m+' كم/س\n'+w.time.slice(0,10)+' • '+saudiTime(new Date(w.time+'+03:00'),false)
- }catch{if(ticket===version&&town===city)$('answer').textContent='تعذّر جلب الطقس. جرّب اختيار المدينة مجددًا.'}
+ }catch{if(ticket===version&&town===city&&requestId===weatherRequest)$('answer').textContent='تعذّر جلب الطقس. جرّب اختيار المدينة مجددًا.'}
  }
  $('town').onchange=()=>{city=$('town').value;$('answer').textContent='جارٍ التحديث…';refreshDaily()};refreshDaily()
  }catch{if(version===ticket)$('answer').textContent='تعذّر تحميل المدن'}
@@ -335,9 +356,9 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden){renew();i
 
 // Only a signed Telegram launch can register a visit. Public previews just
 // read aggregate totals, without increasing the counter.
-let visitPending=Boolean(tg?.initData),statsBusy=false
+let visitPending=Boolean(tg?.initData),statsBusy=false,statsLast=0
 async function refreshStats(){
- if(document.hidden||statsBusy)return
+ if(document.hidden||screen!==-1||statsBusy||Date.now()-statsLast<29000)return
  statsBusy=true
  try{
   if(visitPending){
@@ -354,11 +375,11 @@ async function refreshStats(){
   if(![users,groups].every(n=>Number.isSafeInteger(n)&&n>=0))throw Error()
   $('userTotal').textContent=users.toLocaleString('ar-SA')
   $('groupTotal').textContent=groups.toLocaleString('ar-SA')
+  statsLast=Date.now()
   $('statsError').hidden=true
  }catch{
   $('statsError').hidden=false
  }finally{statsBusy=false}
 }
-refreshStats()
 setInterval(refreshStats,30000)
 document.addEventListener('visibilitychange',refreshStats)
