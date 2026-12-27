@@ -178,7 +178,9 @@ def hub_button():
 
 def public_rows(private=False, username=None):
     if private:
-        return [[hub_button()]]
+        from arcade_private import button
+        hub=hub_button()
+        return [[hub],[button(hub.web_app.url)]]
     if username:
         return [[InlineKeyboardButton("التطبيقات التفاعلية",url=f"https://t.me/{username}?start=apps")]]
     return [[btn("التطبيقات التفاعلية","svc:hub")]]

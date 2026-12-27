@@ -136,7 +136,7 @@ async def finish(A,s,winner,reason):
     SESSIONS.pop(s["cid"],None)
     cancel_timer(s);s["phase"]="finished";s["rev"]+=1
     name=players(s).get(winner,"")
-    points=2 if winner is not None and winner>0 else 0
+    points=2 if s["cid"]<0 and winner is not None and winner>0 else 0
     s["note"]=reason;s["finished"]={"winner":winner,"name":name,"points":points,"reason":reason}
     s["replay_until"]=time.monotonic()+180
     if points:

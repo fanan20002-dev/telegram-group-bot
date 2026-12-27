@@ -199,7 +199,7 @@ function render(){
  $('lobby').hidden=!lobby;$('game').hidden=lobby||fin;$('result').hidden=!fin;document.body?.classList.toggle('playing',!lobby&&!fin);
  $('notice').textContent=s.note||'';
  const watcher=Boolean(s.spectator), canShare=!watcher&&s.member&&Boolean(shareURL(s.shareUrl))&&!fin, spectatorCount=Number(s.spectatorCount)||0;
- const hostEntry=s.host&&s.member&&!watcher&&!fin;
+ const hostEntry=!s.privateSolo&&s.host&&s.member&&!watcher&&!fin;
  $('watchBar').hidden=(!canShare&&!watcher&&!spectatorCount&&!hostEntry)||fin;
  $('entryToggle').hidden=!hostEntry;
  $('entryToggle').textContent=s.entryOpen===false?'فتح الدخول':'قفل الدخول';
@@ -208,10 +208,10 @@ function render(){
  $('watchStatus').textContent=(watcher?'👁 مشاهدة مباشرة':'')+(spectatorCount?(watcher?' · ':'')+num(spectatorCount)+' مشاهد':'')+(s.entryOpen===false?(watcher||spectatorCount?' · ':'')+'الدخول مقفل':'');
  window.ArcadeInvite?.show?.(s.invite);
  if(lobby){
-  $('seatCount').textContent=s.mode?'اللاعبون المنضمون '+num(s.count||0)+' من '+num(s.capacity||2):'فردي، زوجي، أو تدريب ضد الكمبيوتر.';
-  for(const k of ['human','doubles','computer'])$(k).hidden=!s.host||Boolean(s.mode);
+  $('seatCount').textContent=s.mode?'اللاعبون المنضمون '+num(s.count||0)+' من '+num(s.capacity||2):s.privateSolo?'تدريب خاص ضد الكمبيوتر.':'فردي، زوجي، أو تدريب ضد الكمبيوتر.';
+  for(const k of ['human','doubles','computer'])$(k).hidden=(!s.host||Boolean(s.mode)||Boolean(s.privateSolo&&k!=='computer'));
   $('join').hidden=s.entryOpen===false||!!s.member||!(s.mode==='human'||s.mode==='doubles')||(s.count>=s.capacity);
-  $('invite').hidden=!s.host||s.invitePosted||!s.mode;$('cancel').hidden=!s.host;
+  $('invite').hidden=!!s.privateSolo||!s.host||s.invitePosted||!s.mode;$('cancel').hidden=!s.host;
  }
  $('turn').textContent=paused?'⏸️ توقف مؤقت':s.phase==='between'?'جارٍ تجهيز اللوح التالي…':ready?(s.turn?'دورك في الضرب':'الدور على '+(s.turnName||'المنافس')):'القطع تتحرك…';
  $('boardNo').textContent='الجولة '+num(s.boardNo||1);

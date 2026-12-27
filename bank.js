@@ -296,7 +296,7 @@ function render(){
  $('status').textContent=s.notice||(waiting?(s.host?'ادعُ اللاعبين أو ابدأ فورًا ضد الكمبيوتر.':s.joined?'انتظر بدء المسابقة.':'انضم إلى المسابقة.'):
   inGame?(s.joined?'رابط الدعوة متاح لأعضاء القروب أثناء المسابقة.':'المسابقة جارية. انضم، وتبدأ مشاركتك من السؤال التالي.'):
   s.phase==='finished'?'انتهت المسابقة بدون إجابات صحيحة.':'انتهت المسابقة.');
- $('join').hidden=!s.canJoin;$('start').hidden=$('startComputer').hidden=!waiting||!s.host;
+ $('join').hidden=!s.canJoin;$('startComputer').hidden=!waiting||!s.host;$('start').hidden=!!s.privateSolo||$('startComputer').hidden;
  $('share').hidden=$('copy').hidden=!s.share;
  if(!s.share)$('link').hidden=true;
  const code=s.share;

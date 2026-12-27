@@ -56,6 +56,7 @@ def invite_seats(s):
 
 
 def invite_open(s):
+    if s["cid"]>0:return False
     if ("ended" in s or not A.enabled(s["cid"]) or s.get("deadline",0)<=time.monotonic()
             or invite_seats(s)<1):return False
     kind=s["kind"]
@@ -109,7 +110,7 @@ def code_guest(s,uid):
 
 
 def invitation(s, kind):
-    s.update(kind=kind, members={}, ready={}, messages=deque(maxlen=60), sent={}, pages={}, departed=set(),invite_code=new_invite_code())
+    s.update(kind=kind, members={}, ready={}, messages=deque(maxlen=60), sent={}, pages={}, departed=set(),invite_code=new_invite_code() if s.get("cid",-1)<0 else None)
     ROOMS[s["id"]] = s
     return invitation_markup(s,kind)
 
@@ -167,7 +168,7 @@ async def launch(up, ctx, key):
         s=lookup_code(key[1:])
         by_code=s is not None
     unavailable="الدعوة غير متاحة أو استُخدمت. اطلب دعوة جديدة من صاحب الجلسة."
-    if (not s or ("ended" in s and s.get("rematch_until",0)<=time.monotonic())
+    if (not s or s["cid"]>0 or ("ended" in s and s.get("rematch_until",0)<=time.monotonic())
             or uid in s.get("departed",()) or (not by_watch and not allowed_seat(s,uid))
             or (s["kind"]=="color_control" and not by_code and not color.opened(s,uid))):
         return await up.effective_message.reply_text(unavailable)
@@ -528,11 +529,14 @@ async def dispatch(uid,body):
     if not isinstance(data,dict):return data
     if data.get("go") and isinstance(data.get("state"),dict):
         room=ROOMS.get(data["go"])
-        if room:data["state"]["invite"]=invite_data(room,uid)
+        if room:
+            data["state"]["invite"]=invite_data(room,uid)
+            if room["cid"]>0:data["state"]["privateSolo"]=True
     elif data.get("phase"):
         room=ROOMS.get(body.get("room"))
         if room:
             data["invite"]=invite_data(room,uid)
+            if room["cid"]>0:data["privateSolo"]=True
             if code_guest(room,uid):
                 data.pop("rematch",None)
                 data["canReplay"]=False
@@ -546,6 +550,17 @@ async def dispatch_round(uid, body):
     s = ROOMS.get(key)
     if not s:
         raise Expired("انتهت صلاحية هذه الغرفة. اكتب /games في القروب لبدء جولة جديدة.")
+    if s["cid"]>0:
+        from arcade_private import guard
+        user=guard(s,uid,action,Denied)
+        life=await page_access(s,uid,action,body)
+        if life is not None:return life
+        kind=s["kind"]
+        if kind=="color_control":return color.play(A,s,user,action,body,Denied)
+        if kind=="pool":return await A.pool.play(A,s,user,action,body)
+        if kind=="carrom":return await A.carrom.play(A,s,user,action,body)
+        if kind=="question_bank":return await bank.play(A,s,user,action,body,Denied)
+        return await A.million.play(s,user,action,body.get("stamp"))
     if not A.enabled(s["cid"]):
         arena_voice.end(s)
         raise Denied("الألعاب متوقفة حاليًا في هذا القروب.")
@@ -617,6 +632,9 @@ async def dispatch_round(uid, body):
 
 async def dispatch_with_counts(uid,body,token,lounge):
     if lounge:
+        if body.get("group")=="private":
+            from arcade_private import dispatch as practice
+            return await practice(A,BOT,uid,body,Denied)
         data=await A.lounge.dispatch(A,BOT,uid,body,token,Denied)
         # Dispatch has already checked Telegram identity, group and access.
         key=body.get("group")

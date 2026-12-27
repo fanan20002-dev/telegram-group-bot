@@ -314,7 +314,7 @@ function render(){
    usageBadge.textContent='عدد اللاعبين: '+usageCount.toLocaleString('ar-SA');
  }
  if($('shareFarm'))$('shareFarm').hidden=!state.shareUrl;
- if($('guestFarmNotice'))$('guestFarmNotice').hidden=!state.guest;
+ if($('guestFarmNotice')){const note=$('guestFarmNotice');note.hidden=!state.guest;if(state.privateSolo)note.textContent='مزرعة فردية خاصة بحسابك. البيع والشراء من السوق المباشر، من دون تداول مع اللاعبين.';}
  yardControls(state);journey(state);
  $('app').hidden=false;$('who').textContent=state.me.name;$('serial').textContent=codeFmt(state.me.serial);$('money').textContent=num(state.coins)+' عملة';
  $('day').textContent=state.phase==='night'?'☾ ليل':state.phase==='dusk'?'🌇 غروب':'☀ نهار';
@@ -324,6 +324,7 @@ function render(){
 
  $('worldPanel').hidden=active!=='world';$('panel').hidden=active==='world';
  for(const tab of document.querySelectorAll('#tabs [data-tab]')){
+   tab.hidden=!!state.privateSolo&&['neighbors','estates'].includes(tab.dataset.tab);
    tab.setAttribute('aria-selected',String(tab.dataset.tab===active));
  }
  if(active==='world'){renderWorld();showSceneFocus();}

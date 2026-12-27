@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>الألعاب التفاعلية</title>
-<link rel="stylesheet" href="/lounge/style.css?v=farm-card2">
+<link rel="stylesheet" href="/lounge/style.css?v=private2">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script defer src="/lounge/main.js?v=carrom1"></script>
+<script defer src="/lounge/main.js?v=private2"></script>
 </head>
 <body>
 <main>
@@ -22,7 +22,17 @@
       <input id="joinCode" maxlength="8" autocapitalize="characters" autocorrect="off" autocomplete="off" placeholder="كود الجلسة" dir="ltr" aria-label="كود الجلسة من ثمانية رموز">
       <button type="submit">دخول بالكود</button>
     </form>
-    <div class="cards">
+    <div id="soloCards" class="cards" hidden>
+      <article><h2>🌾 مزرعتي</h2><p>مزرعة خاصة في حسابك. ازرع وربِّ الحيوانات وتعامل مع السوق المباشر.</p><button data-game="farm_open" type="button">افتح مزرعتي</button></article>
+      <article><h2>❌⭕ إكس أو</h2><p>ضع ثلاث علامات متتالية قبل الكمبيوتر.</p><button data-game="xo_practice" type="button">العب ضد الكمبيوتر</button></article>
+      <article><h2>🏆 مسابقة المليون</h2><p>أجب عن أسئلة المسابقة ضد الكمبيوتر. الجوائز افتراضية.</p><button data-game="million" type="button">افتح مسابقة المليون</button></article>
+      <article><h2>🎙️ بنك الأسئلة</h2><p>اختبر معلوماتك في جولة فردية ضد الكمبيوتر.</p><button data-game="question_bank" type="button">افتح بنك الأسئلة</button></article>
+      <article><h2>🎱 البلياردو 8‑Ball</h2><p>تدرّب ضد الكمبيوتر من دون دعوة لاعب أو قروب.</p><button data-game="pool" type="button">افتح طاولة البلياردو</button></article>
+      <article><h2>🎯 الكيرم</h2><p>تمرّن على لوح خاص ضد الكمبيوتر.</p><button data-game="carrom" type="button">افتح لوح الكيرم</button></article>
+      <article><h2>🃏 تحدي الذاكرة</h2><p>طابق أزواج البطاقات الستة قبل انتهاء الوقت.</p><button data-game="memory_start" type="button">العب الآن</button></article>
+      <article><h2>🎨 سيطرة الألوان</h2><p>سيطر على اللوحة قبل الكمبيوتر في ٣٠ ثانية.</p><button data-game="color_control" data-size="1" type="button">العب ضد الكمبيوتر</button></article>
+    </div>
+    <div id="groupCards" class="cards">
       <article data-kind="group"><div class="farm-card-heading"><h2>🌾 مزرعتي</h2><a class="farm-card-link" href="/farm/guide/" target="_blank" rel="noopener">📖 قوانين اللعبة</a></div><small class="eyebrow" id="count-farm" hidden></small><p>عالم دائم: ازرع وربِّ الحيوانات وتاجر مع القروب. مزرعتك وعملاتك محفوظة.</p><div class="farm-card-tools" aria-label="اقرأ أو شارك قبل اللعب">
         <a class="farm-card-link" href="/farm/manual.pdf" target="_blank" rel="noopener" download>📄 الدليل PDF</a>
         <a class="farm-card-link" id="shareFarmFromLobby" target="_blank" rel="noopener noreferrer" hidden>🔗 مشاركة الرابط</a>
@@ -35,6 +45,10 @@
       <article data-kind="solo"><h2>🃏 تحدي الذاكرة</h2><small class="eyebrow" id="count-memory" hidden></small><p>طابق أزواج البطاقات الستة بأقل عدد من المحاولات.</p><button data-game="memory_start" type="button">العب الآن</button></article>
       <article data-kind="group"><h2>🎨 سيطرة الألوان</h2><small class="eyebrow" id="count-color_control" hidden></small><p>٣٠ ثانية للسيطرة على اللوحة، مع كتابة ومكالمة اختيارية.</p><div class="actions"><button data-game="color_control" data-size="1" type="button">لحالك ضد البوت</button><button data-game="color_control" data-size="2" type="button">لاعبان</button><button data-game="color_control" data-size="3" type="button">٣ لاعبين</button></div></article>
     </div>
+  </section>
+  <section id="soloXO" hidden aria-label="إكس أو ضد الكمبيوتر">
+    <h2>❌⭕ إكس أو ضد الكمبيوتر</h2><p id="xoStatus" role="status"></p><div id="xoBoard"></div>
+    <div class="actions"><button id="xoAgain" type="button">جولة جديدة</button><button id="xoBack" type="button">رجوع للألعاب</button></div>
   </section>
   <section id="memory" hidden aria-label="تحدي الذاكرة">
     <div class="memory-head"><h2>🃏 تحدي الذاكرة</h2><button id="sound" type="button" aria-pressed="true">🔊 المؤثرات</button></div>

@@ -61,7 +61,7 @@ def watching(s,uid):
 def watch_room(key):
     if not isinstance(key,str) or len(key)!=24:
         return None
-    return next((s for s in SESSIONS.values() if s["mode"] is not None and s.get("entryOpen",True)
+    return next((s for s in SESSIONS.values() if s["cid"]<0 and s["mode"] is not None and s.get("entryOpen",True)
                  and secrets.compare_digest(s["watchKey"],key)),None)
 
 
@@ -188,7 +188,7 @@ def room_view(s,uid,seen=None):
     view["entryOpen"]=s.get("entryOpen",True)
     view["spectatorCount"]=sum(w not in s["players"] and time.monotonic()-entry["seen"]<30
                                for w,entry in s["watchers"].items())
-    if uid in s["players"] and uid>0 and s["mode"] and s.get("entryOpen",True) and "ended" not in s:
+    if s["cid"]<0 and uid in s["players"] and uid>0 and s["mode"] and s.get("entryOpen",True) and "ended" not in s:
         view["shareUrl"]=f"https://t.me/{s['bot'].username}?start=arena_v{s['watchKey']}"
     if (viewer or uid in s["players"]) and state not in ("lobby","finished") and (s["mode"]!="computer" or viewer or view["spectatorCount"]):
         view["chat"]=[dict(mine=sender==uid,name=s["players"].get(sender,s.get("chatNames",{}).get(sender,"متفرّج")),
@@ -398,7 +398,7 @@ async def replay(A,s,user):
         made=True
     if new.get("replay_from")!=s["id"]:
         raise live.Denied("يوجد لوح كيرم آخر مفتوح.")
-    if made:
+    if made and new["cid"]<0:
         try:
             await invite(new)
         except Exception:

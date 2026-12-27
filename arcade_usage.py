@@ -52,7 +52,7 @@ def totals(db,cid):
 
 
 def add_room(db,room,view):
-    if room is None or not isinstance(view,dict) or not view.get("phase"):return
+    if room is None or room["cid"]>0 or not isinstance(view,dict) or not view.get("phase"):return
     kind=room["kind"]
     if kind not in ROOM_GAMES:return
     try:

@@ -34,3 +34,5 @@ progress.urgent{accent-color:#ff9e86}
 
 .farm-card-heading{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:7px;margin-bottom:5px}
 .farm-card-heading h2{margin:0}
+#xoBoard{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;max-width:370px;margin:12px auto 16px}
+#xoBoard button{aspect-ratio:1;padding:3px;font-size:clamp(1.35rem,8vw,2.5rem);line-height:1}
