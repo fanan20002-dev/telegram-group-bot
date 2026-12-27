@@ -10,6 +10,10 @@ ASSETS = {
     "/cards/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/cards/app.css": ("app.css", "text/css; charset=utf-8"),
     "/cards/qr.js": ("qr.js", "text/javascript; charset=utf-8"),
+    "/cards/gallery.js": ("gallery.js", "text/javascript; charset=utf-8"),
+    "/cards/extra-cards.js": ("extra-cards.js", "text/javascript; charset=utf-8"),
+    "/cards/flags-atlas.webp": ("flags-atlas.webp", "image/webp"),
+    "/cards/FLAG-LICENSE.txt": ("FLAG-LICENSE.txt", "text/plain; charset=utf-8"),
     "/cards/scenes-nature.webp": ("scenes-nature.webp", "image/webp"),
     "/cards/scenes-occasion.webp": ("scenes-occasion.webp", "image/webp"),
     "/cards/scenes-modern.webp": ("scenes-modern.webp", "image/webp"),
@@ -17,15 +21,19 @@ ASSETS = {
     "/cards/scenes-bouquets.webp": ("scenes-bouquets.webp", "image/webp"),
     "/cards/scenes-babies.webp": ("scenes-babies.webp", "image/webp"),
     "/cards/scenes-places.webp": ("scenes-places.webp", "image/webp"),
+    "/cards/scenes-cities.webp": ("scenes-cities.webp", "image/webp"),
+    "/cards/scenes-weds.webp": ("scenes-weds.webp", "image/webp"),
+    "/cards/scenes-rings.webp": ("scenes-rings.webp", "image/webp"),
+    "/cards/scenes-baby-portraits.webp": ("scenes-baby-portraits.webp", "image/webp"),
     "/cards/NotoNaskhArabic.woff": ("NotoNaskhArabic.woff", "font/woff"),
     "/cards/NotoSansArabic.woff": ("NotoSansArabic.woff", "font/woff"),
     "/cards/NotoSansArabicBold.woff": ("NotoSansArabicBold.woff", "font/woff"),
     "/cards/NotoKufiArabic.woff": ("NotoKufiArabic.woff", "font/woff"),
 }
 CSP = (
-    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "default-src 'none'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; "
     "img-src 'self' blob: data:; font-src 'self' blob: data:; "
-    "connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; "
+    "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; "
     "frame-ancestors 'self' https://web.telegram.org"
 )
 

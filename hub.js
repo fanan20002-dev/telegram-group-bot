@@ -59,7 +59,7 @@ function calendar(){
 }
 async function openApp(i){
  window.scrollTo(0,0)
- if(i===18){location.assign('/cards/');return}
+ if(i===18){location.assign('/cards/'+location.hash);return}
  if(i===17){location.assign('/memory/'+location.hash);return}
  if(i===16){location.assign('/academic/'+location.hash);return}
  if(i>=8){screen=i;version++;tg?.BackButton?.show();$("home").hidden=false;daily(i);return}
