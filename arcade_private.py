@@ -52,6 +52,9 @@ async def dispatch(A, bot, uid, body, denied):
     if action in ("state","memory_start","memory_flip","memory_close"):
         if not A.live.valid_page(body.get("page")):raise denied("أعد فتح الصالة من خاص البوت.")
         return A.lounge.play(A.db(),cid,uid,action,body)
+    if action=="xo_practice":
+        if not A.live.valid_page(body.get("page")):raise denied("أعد فتح الصالة من خاص البوت.")
+        return {"xoPractice":True}
     if action=="farm_open":return {"farm":True}
     if action.startswith("farm_"):
         import arena_farm as farm

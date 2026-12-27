@@ -1,4 +1,4 @@
-"""Aggregate unique participants, scoped to an enabled Telegram group."""
+"""Unique game users across modes, alongside existing per-group game counters."""
 import logging
 import sqlite3
 
@@ -20,16 +20,50 @@ def install(db):
     db.execute("""INSERT OR IGNORE INTO tg_arcade_game_users
         SELECT p.chat_id,'million',p.user_id FROM tg_million_players p
         JOIN tg_million_games g USING(chat_id,session) WHERE g.round>0 AND p.user_id>0""")
+    db.execute("""CREATE TABLE IF NOT EXISTS tg_arcade_unique_players(
+        user_id INTEGER PRIMARY KEY CHECK(user_id>0)
+    )""")
+    # Backfill only players evidenced by persisted records. A visit to the menu is not play.
+    db.execute("""INSERT OR IGNORE INTO tg_arcade_unique_players
+        SELECT user_id FROM tg_arcade_game_users WHERE user_id>0""")
+    db.execute("""INSERT OR IGNORE INTO tg_arcade_unique_players
+        SELECT uid FROM farm_yards WHERE typeof(uid)='integer' AND uid>0""")
+    db.execute("""INSERT OR IGNORE INTO tg_arcade_unique_players
+        SELECT user_id FROM tg_arcade_v2_score_events WHERE typeof(user_id)='integer' AND user_id>0""")
+    db.execute("""CREATE TRIGGER IF NOT EXISTS tg_arcade_unique_score_players
+        AFTER INSERT ON tg_arcade_v2_score_events
+        WHEN typeof(NEW.user_id)='integer' AND NEW.user_id>0
+        BEGIN
+          INSERT OR IGNORE INTO tg_arcade_unique_players VALUES(NEW.user_id);
+        END""")
+    db.execute("""CREATE TRIGGER IF NOT EXISTS tg_arcade_unique_farm_players
+        AFTER INSERT ON farm_yards
+        WHEN typeof(NEW.uid)='integer' AND NEW.uid>0
+        BEGIN
+          INSERT OR IGNORE INTO tg_arcade_unique_players VALUES(NEW.uid);
+        END""")
     db.commit()
 
 
+def _record_unique(db, users):
+    rows = [(uid,) for uid in users if type(uid) is int and 0<uid<2**63]
+    if rows:
+        db.executemany("INSERT OR IGNORE INTO tg_arcade_unique_players VALUES(?)",rows)
+
+
+def unique_total(db):
+    return db.execute("SELECT COUNT(*) FROM tg_arcade_unique_players").fetchone()[0]
+
+
 def record(db,cid,kind,users):
-    humans={uid for uid in users if type(uid) is int and uid>0}
+    humans={uid for uid in users if type(uid) is int and 0<uid<2**63}
     if kind not in GAMES or not humans:return
     db.execute("SAVEPOINT game_usage")
     try:
-        db.executemany("INSERT OR IGNORE INTO tg_arcade_game_users VALUES(?,?,?)",
-                       [(cid,kind,uid) for uid in humans])
+        if cid < 0:
+            db.executemany("INSERT OR IGNORE INTO tg_arcade_game_users VALUES(?,?,?)",
+                           [(cid,kind,uid) for uid in humans])
+        _record_unique(db,humans)
         db.execute("RELEASE SAVEPOINT game_usage")
     except BaseException:
         db.execute("ROLLBACK TO SAVEPOINT game_usage")
@@ -52,7 +86,7 @@ def totals(db,cid):
 
 
 def add_room(db,room,view):
-    if room is None or room["cid"]>0 or not isinstance(view,dict) or not view.get("phase"):return
+    if room is None or not isinstance(view,dict) or not view.get("phase"):return
     kind=room["kind"]
     if kind not in ROOM_GAMES:return
     try:
@@ -78,7 +112,8 @@ def add_room(db,room,view):
             if players:
                 record(db,room["cid"],kind,players)
                 room["usage_counted"]=True
-        view["playerCount"]=total(db,room["cid"],kind)
+        if room["cid"]<0:
+            view["playerCount"]=total(db,room["cid"],kind)
     except sqlite3.Error:
         # A counter must never interrupt a live match.
         log.warning("Live player count unavailable")
@@ -87,14 +122,22 @@ def add_room(db,room,view):
 def add_lounge(db,cid,uid,action,view):
     if cid is None or not isinstance(view,dict):return
     try:
+        private = cid > 0
         if isinstance(view.get("farmState"),dict):
-            view["farmState"]["playerCount"]=total(db,cid,"farm")
+            if not private:
+                view["farmState"]["playerCount"]=total(db,cid,"farm")
         elif action in ("state","memory_start","memory_flip","memory_close"):
             memory=view.get("memory")
             if isinstance(memory,dict):
-                if action=="memory_start":record(db,cid,"memory",(uid,))
-                memory["playerCount"]=total(db,cid,"memory")
-            else:
+                if action=="memory_start":
+                    record(db,cid,"memory",(uid,))
+                if not private:
+                    memory["playerCount"]=total(db,cid,"memory")
+            elif not private:
                 view["playerCounts"]=totals(db,cid)
+        elif private and action=="xo_practice" and view.get("xoPractice") is True:
+            record(db,cid,"xo",(uid,))
+        if action in ("state","memory_start","xo_practice"):
+            view["uniqueGameUsers"]=unique_total(db)
     except sqlite3.Error:
         log.warning("Lounge player count unavailable")

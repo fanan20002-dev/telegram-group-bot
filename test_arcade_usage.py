@@ -61,6 +61,22 @@ class UsageTests(unittest.IsolatedAsyncioTestCase):
         with sqlite3.connect(self.path) as reopened:
             self.assertEqual(usage.total(reopened,-2,"color_control"),3)
 
+    def test_unique_growth_across_groups_games_and_restarts(self):
+        # Same historical farmer exists in two different groups, and one scored in another.
+        self.assertEqual(usage.unique_total(self.db),5)
+        usage.record(self.db,-1,"pool",(17,22,0,-1,True))
+        usage.record(self.db,-2,"color_control",(22,23))
+        usage.record(self.db,22,"xo",(22,))
+        self.assertEqual(usage.unique_total(self.db),7)
+        self.db.execute("INSERT INTO farm_yards VALUES (-2,23,'{}',1)")
+        self.db.execute("INSERT INTO farm_yards VALUES (-2,24,'{}',1)")
+        self.db.execute("INSERT INTO tg_arcade_v2_score_events VALUES (-2,'chess',25)")
+        self.db.commit()
+        self.assertEqual(usage.unique_total(self.db),9)
+        usage.install(self.db)
+        with sqlite3.connect(self.path) as reopened:
+            self.assertEqual(usage.unique_total(reopened),9)
+
     async def test_authorized_count_wrappers_for_room_memory_farm(self):
         cid=-1001234; uid=29; token="offline-test"
         key=lounge.link_key(cid,token)
@@ -75,6 +91,7 @@ class UsageTests(unittest.IsolatedAsyncioTestCase):
                 return await live.dispatch_with_counts(uid,{"action":act,"group":key,"page":"a"*32,**kwargs},token,True)
             first=await call("state")
             self.assertEqual(first["playerCounts"]["memory"],0)
+            self.assertEqual(first["uniqueGameUsers"],5)
             self.assertEqual(first["playerCounts"]["farm"],0)
             self.assertTrue(first["farmShare"].startswith("https://t.me/count_test_bot?start=lounge_f_"))
             self.assertEqual(self.db.execute("SELECT count(*) FROM farm_yards").fetchone()[0],2)
@@ -83,7 +100,9 @@ class UsageTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(started["memory"]["playerCount"],1)
             f=await call("farm_state")
             self.assertEqual(f["farmState"]["playerCount"],1)
-            self.assertEqual((await call("state",page="b"*32))["playerCounts"]["farm"],1)
+            refreshed=await call("state",page="b"*32)
+            self.assertEqual(refreshed["playerCounts"]["farm"],1)
+            self.assertEqual(refreshed["uniqueGameUsers"],6)
             with self.assertRaises(live.Denied):
                 await call("state",group=lounge.link_key(-100999,token))
             self.assertEqual(self.db.execute("SELECT user_id FROM tg_arcade_game_users WHERE chat_id=?",(cid,)).fetchall(),[(uid,)])
