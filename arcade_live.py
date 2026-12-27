@@ -9,6 +9,7 @@ import time
 from urllib.parse import urlencode
 import arena_voice
 import arcade_usage
+import arcade_season
 import arena_finish as ending
 import arena_colors as color
 import arena_bank as bank
@@ -606,6 +607,21 @@ async def page_access(s,uid,action,body):
     return None
 
 
+def competitive_board(s,uid):
+    if (s.get("cid",0)>=0 or s.get("kind") not in arcade_usage.ROOM_GAMES
+            or not A.enabled(s["cid"]) or not has_page_seat(s,uid)
+            or code_guest(s,uid) or s.get("solo") or s.get("mode")=="computer"):
+        return False
+    if s["kind"]=="question_bank" and bank.COMPUTER_ID in s.get("players",{}):
+        return False
+    return True
+
+
+def season_board(s,uid):
+    owner=int(A.CORE.get("OWNER_ID",0) or 0)
+    return arcade_season.board(A.db(),s["cid"],s["kind"],uid,A.extra.title,excluded=owner)
+
+
 async def dispatch(uid,body):
     data=await dispatch_round(uid,body)
     if not isinstance(data,dict):return data
@@ -613,11 +629,13 @@ async def dispatch(uid,body):
         room=ROOMS.get(data["go"])
         if room:
             data["state"]["invite"]=invite_data(room,uid)
+            data["state"]["groupLeaderboard"]=competitive_board(room,uid)
             if room["cid"]>0:data["state"]["privateSolo"]=True
     elif data.get("phase"):
         room=ROOMS.get(body.get("room"))
         if room:
             data["invite"]=invite_data(room,uid)
+            data["groupLeaderboard"]=competitive_board(room,uid)
             if room["cid"]>0:data["privateSolo"]=True
             if code_guest(room,uid):
                 data.pop("rematch",None)
@@ -632,6 +650,11 @@ async def dispatch_round(uid, body):
     s = ROOMS.get(key)
     if not s:
         raise Expired("انتهت صلاحية هذه الغرفة. اكتب /games في القروب لبدء جولة جديدة.")
+    if action=="leaderboard":
+        if not competitive_board(s,uid):
+            raise Denied("هذا الترتيب متاح للاعبي القروب فقط.")
+        await member(s,uid,fresh=True)
+        return season_board(s,uid)
     if s["cid"]>0:
         from arcade_private import guard
         user=guard(s,uid,action,Denied)

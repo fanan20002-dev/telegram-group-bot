@@ -1,0 +1,17 @@
+[data-group-leaderboard]:not([hidden]){display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:.4em .8em;border:1px solid #a5884f;border-radius:.75rem;background:#142b28;color:#fff2c9;font:inherit;font-weight:700}
+.game-leaderboard{color:#fff6e6;background:#122624;border:1px solid #c6aa6b;border-radius:1rem;width:min(31rem,calc(100% - 1.5rem));max-width:calc(100% - 1.5rem);max-height:min(82vh,42rem);max-height:min(82dvh,42rem);padding:1rem;box-sizing:border-box;overflow:auto;overscroll-behavior:contain;font:inherit;direction:rtl}
+.game-leaderboard::backdrop{background:#061310bd}
+.game-leaderboard header{display:flex;align-items:center;justify-content:space-between;gap:.6rem}
+.game-leaderboard h2{font-size:1.2rem;margin:0}
+.game-leaderboard button{font:inherit;color:inherit;background:#23413b;border:1px solid #73918b;border-radius:.65rem;padding:.35rem .75rem;min-height:40px}
+.game-leaderboard p{margin:.65rem 0}
+.game-leaderboard .leaderboard-mine{color:#f6d78d;font-weight:700}
+.game-leaderboard p:empty{display:none}
+.game-leaderboard ol{margin:0;padding-inline-start:1.45rem}
+.game-leaderboard li{padding:.55rem .2rem;border-block-end:1px solid #4c655d;overflow-wrap:anywhere}
+.game-leaderboard li>div{display:inline-grid;vertical-align:top;gap:.17rem}
+.game-leaderboard li>div:first-child{width:64%}
+.game-leaderboard li small{color:#c0d6c9}
+
+.apps-nav:has([data-group-leaderboard]:not([hidden])){gap:.5rem;flex-wrap:wrap}
+[data-group-leaderboard][hidden]{display:none!important}

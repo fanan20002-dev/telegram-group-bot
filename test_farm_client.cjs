@@ -17,6 +17,7 @@ const x=vm.createContext({window:{addEventListener(){},Telegram:{WebApp:{initDat
  requestAnimationFrame(f){frame=f;return 1},setTimeout(){return 1},clearTimeout(){},setInterval(){},
  fetch:async(url,opt)=>{
   const b=JSON.parse(opt.body);calls.push(b)
+  if(b.action==='farm_leaderboard')return {ok:true,json:async()=>({farmLeaderboard:[{rank:1,name:'<مزارع>',coins:760}]})};
   if(b.action==='farm_state'&&holdPoll){
     holdPoll=false;
     await new Promise(resolve=>{releasePoll=resolve});
@@ -76,6 +77,17 @@ const idle=()=>new Promise(r=>setImmediate(r))
 
  vm.runInContext("gameTab('wallet')",x)
  assert.ok(el('panel').innerHTML.includes('حوّل برقم المزارع'))
+ assert.ok(el('panel').innerHTML.includes('ترتيب عملات مزرعتي'))
+ await tap('leaderboard');
+ assert.equal(calls.at(-1).action,'farm_leaderboard');
+ assert.equal(calls.at(-1).op,undefined);
+ assert.ok(el('modalContent').innerHTML.includes('&lt;مزارع&gt;'));
+ assert.ok(el('modalContent').innerHTML.includes('٧٦٠'));
+ assert.equal(vm.runInContext('state.coins',x),500);
+ el('closeModal').onclick();
+ state={...state,guest:true};
+ await vm.runInContext("call('state')",x);
+ assert.ok(!el('panel').innerHTML.includes('ترتيب عملات مزرعتي'));
  vm.runInContext("gameTab('market')",x)
  assert.ok(el('panel').innerHTML.includes('سوق القرية'))
  vm.runInContext("gameTab('estates')",x);

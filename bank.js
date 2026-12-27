@@ -29,7 +29,7 @@ async function request(action='state',extra={}){
   if(!resp.ok){
    $('notice').textContent=data.error||'تعذّر الاتصال بالمسابقة.';
    if([401,410].includes(resp.status)||(resp.status===403&&action==='state')){
-    running=false;stopSounds();window.ArcadeInvite?.show(null);document.documentElement?.classList.remove('playing');$('game').hidden=$('chat').hidden=$('meta').hidden=$('winner').hidden=$('players').hidden=true;
+    running=false;stopSounds();window.ArcadeInvite?.show(null);window.GameLeaderboard?.show(null);document.documentElement?.classList.remove('playing');$('game').hidden=$('chat').hidden=$('meta').hidden=$('winner').hidden=$('players').hidden=true;
     for(const id of ['join','start','startComputer','share','copy','stop','link'])$(id).hidden=true;
     $('gate').hidden=false;$('status').textContent='هذه المسابقة لم تعد متاحة.';
    }
@@ -280,6 +280,7 @@ function tick(){
 let buttonsKey='', lastChat='', lastLeaders='';
 function render(){
  const s=state;
+ window.GameLeaderboard?.show(s,s.room||room);
  const end=['finished','cancelled'].includes(s.phase);
  const waiting=s.phase==='lobby';
  const inGame=['loading','tie_preparing','tie_intro','reading','open','result'].includes(s.phase);

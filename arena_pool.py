@@ -134,20 +134,23 @@ def room_view(s,uid,seen=None):
 
 async def finish(A,s,winner,reason):
     if SESSIONS.get(s["cid"]) is not s:return
+    ranked=s["cid"]<0 and s["phase"]!="lobby" and s["mode"]=="human" and len(players(s))==2
     SESSIONS.pop(s["cid"],None)
     cancel_timer(s);s["phase"]="finished";s["rev"]+=1
     name=players(s).get(winner,"")
-    points=2 if s["cid"]<0 and winner is not None and winner>0 else 0
+    points=3 if ranked and winner is not None and winner>0 else 0
     s["note"]=reason;s["finished"]={"winner":winner,"name":name,"points":points,"reason":reason}
     s["replay_until"]=time.monotonic()+180
-    if points:
-        # Same per-user totals, daily/weekly tables, and title hook as the other games.
-        A.CORE["game_record"](s["cid"],"pool:"+s["id"],winner,name,GAME,points,True)
+    if ranked:
+        for uid, display in players(s).items():
+            if uid>0:
+                A.CORE["game_record"](s["cid"],"pool:"+s["id"],uid,display,GAME,
+                                      0 if winner is None else 3 if uid==winner else -1,uid==winner)
     live.close(s,reason)
     if s["mid"]:
         try:
             await s["bot"].edit_message_text(chat_id=s["cid"],message_id=s["mid"],
-                text=f"🎱 انتهت مباراة البلياردو.\n{reason}"+(f"\nالفائز: {name}"+(" · نقطتان" if points else "") if name else ""))
+                text=f"🎱 انتهت مباراة البلياردو.\n{reason}"+(f"\nالفائز: {name}"+(" · ٣ نقاط" if points else "") if name else ""))
         except Exception:
             log.debug("Pool result card unavailable")
 

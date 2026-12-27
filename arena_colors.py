@@ -97,6 +97,15 @@ def timed(A,room):
         finish(A,room,"انتهت الدعوة قبل اكتمال الجولة.",False)
 
 
+def record_points(A,room,uid,points):
+    if room["cid"]>=0 or room["solo"] or uid<=0:
+        return
+    try:
+        A.CORE["game_record"](room["cid"],room["id"],uid,room["names"][uid],"color_control",points,points==3)
+    except Exception:
+        log.exception("Unable to record Color Control score")
+
+
 def finish(A,room,reason,score):
     cid=room["cid"]
     if ACTIVE.get(room["slot"]) is not room or room["phase"]=="finished":
@@ -113,14 +122,9 @@ def finish(A,room,reason,score):
         colors=set(eligible.values()) if not room["solo"] else set(totals)
         highest=max((totals[color] for color in colors),default=0)
         room["winners"]=[color for color in colors if totals[color]==highest]
-        for uid,color in (() if room["solo"] else eligible.items()):
+        for uid,color in eligible.items():
             top=color in room["winners"]
-            won=top and len(room["winners"])==1
-            try:
-                A.CORE["game_record"](cid,room["id"],uid,room["names"][uid],"color_control",
-                                      3 if won else 2 if top else 1,won)
-            except Exception:
-                log.exception("Unable to record Color Control score")
+            record_points(A,room,uid,3 if top and len(room["winners"])==1 else 0 if top else -1)
     A.live.close(room,reason)
 
 
@@ -133,6 +137,7 @@ def window_left(A,room,uid,reason):
             for field in ("players","names","sent","group_open"):room[field].pop(uid,None)
             room["messages"].clear()
     elif room["phase"]=="playing":
+        record_points(A,room,uid,-1)
         arena_voice.end(room)
         remaining=set(room["players"])-room.get("departed",set())
         if room["solo"] or len(remaining)<2:

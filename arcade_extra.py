@@ -6,8 +6,8 @@ from telegram.constants import ChatType
 from telegram.error import BadRequest
 log=logging.getLogger("groupbot.arcade.extra")
 A=None;CORE=None
-TITLES=((0,"🌱 لاعب جديد"),(50,"🎮 مبتدئ"),(100,"⭐ لاعب نشيط"),(250,"🥉 منافس"),(500,"🥈 محترف"),(1000,"🥇 بطل الألعاب"),(2000,"💎 اللاعب المتميز"),(3000,"🔥 اللاعب الأسطوري"),(5000,"👑 ملك الألعاب"),(10000,"🏆 إمبراطور الألعاب"))
-MENU="🎮 مركز الألعاب والترفيه\nالعب واجمع النقاط لترتقي بالألقاب!\n🏆 نخبة الأبطال تعرض أفضل 10 لاعبين؛ 🏅 تدرج الألقاب يوضح النقاط المطلوبة. النقاط افتراضية ومحفوظة لكل قروب. الفوز +3، الخسارة +1، التعادل +2؛ المليون لها نظام مستقل."
+TITLES=((50,"🎮 مبتدئ"),(100,"⭐ لاعب نشيط"),(250,"🥉 منافس"),(500,"🥈 محترف"),(1000,"🥇 بطل الألعاب"),(2000,"💎 اللاعب المتميز"),(3000,"🔥 اللاعب الأسطوري"),(5000,"👑 ملك الألعاب"),(10000,"🏆 إمبراطور الألعاب"))
+MENU="🎮 مركز الألعاب والترفيه\nالعب واجمع النقاط لترتقي بالألقاب!\n🏆 نخبة الأبطال تعرض أفضل 10 لاعبين؛ 🏅 تدرج الألقاب يوضح النقاط المطلوبة. النقاط افتراضية ومحفوظة لكل قروب. بداية الموسم ٥ نقاط؛ الفوز +3، الخسارة أو الانسحاب −1، والتعادل 0. الجوائز الافتراضية منفصلة."
 BOARDS={};REFRESH={};BOT=None
 SNAKES={};BALLOTS={};BALLOT_IDS={};BALLOT_TIMERS={}
 SUITS="♠♥♦♣";RANKS=("7","8","9","J","Q","K","10","A")
@@ -21,12 +21,15 @@ def kb(rows):return InlineKeyboardMarkup(rows)
 def tag():return uuid.uuid4().hex[:14]
 def safe_name(x):return " ".join(str(x or "عضو").split())[:60]
 def total(cid,uid):
+    season_total=CORE.get("game_points_total")
+    if season_total is not None:return int(season_total(cid,uid))
     return int(CORE["db"].execute("SELECT COALESCE(SUM(points),0) FROM tg_arcade_v2_score_events WHERE chat_id=? AND user_id=?",(cid,uid)).fetchone()[0])
-def title(points):return next((t for n,t in reversed(TITLES) if points>=n),TITLES[0][1])
+def title(points):return next((t for n,t in reversed(TITLES) if points>=n),"بدون لقب")
 def next_title(points):return next(((n,t) for n,t in TITLES if points<n),None)
 def ladder():
-    return "🏅 تدرج الألقاب (ثابت لكل القروبات)\nاجمع النقاط في أي لعبة لترتقي تلقائيًا. لا تُصفّر ألقابك.\n\n"+"\n".join(f"{n:,} نقطة — {t}" for n,t in TITLES)
+    return "🏅 تدرج الألقاب (ثابت لكل القروبات)\nاجمع النقاط في أي لعبة لترتقي تلقائيًا. أول لقب عند 50 نقطة.\n\n"+"\n".join(f"{n:,} نقطة — {t}" for n,t in TITLES)
 def million_badge(cid,uid):
+    if CORE.get("game_points_total") is not None and total(cid,uid)<50:return ""
     return " | 👑 مليونير الألعاب" if CORE["db"].execute("SELECT 1 FROM tg_million_players WHERE chat_id=? AND user_id=? AND status='winner' LIMIT 1",(cid,uid)).fetchone() else ""
 def elite(cid):
     rows=CORE["game_scores"](cid)
@@ -35,6 +38,7 @@ def elite(cid):
     if not rows:lines.append("لا توجد مشاركات مسجلة بعد.")
     return "\n".join(lines)
 def mytitle(cid,uid):
+    if CORE.get("is_owner",lambda _:False)(uid):return "حساب مالك البوت مستثنى من النقاط والألقاب والترتيب."
     pts=total(cid,uid); nxt=next_title(pts)
     return f"⭐ نقاطي ولقبي\n{pts:,} نقطة\n{title(pts)}{million_badge(cid,uid)}\n"+(f"اللقب التالي: {nxt[1]}\nالمتبقي: {nxt[0]-pts:,} نقطة." if nxt else "بلغت أعلى لقب!")
 def elite_kb():
@@ -73,13 +77,15 @@ def install(a,g):
     old=g["game_record"]
     def record(cid,event_id,uid,name,game,points,won=False):
         before=total(cid,uid)
-        old(cid,event_id,uid,name,game,points,won)
+        recorded=old(cid,event_id,uid,name,game,points,won)
         after=total(cid,uid)
         if after!=before:score_changed(cid,uid,name,before,after)
+        return recorded
     g["game_record"]=record
     old_text=g["game_score_text"]
     def score_text(cid,period="all",uid=None):
         text=old_text(cid,period,uid)
+        if uid is not None and CORE.get("is_owner",lambda _:False)(uid):return text
         return mytitle(cid,uid)+"\n\n"+text if uid is not None and period=="all" else text
     g["game_score_text"]=score_text
 async def titles_callback(up,ctx,parts):
@@ -128,7 +134,7 @@ def snake_card(s):
     body=set(s["body"]);head=s["body"][0]
     grid="\n".join("".join("🐍" if (x,y)==head else "🟩" if (x,y) in body else "🍎" if (x,y)==s["food"] else "⬛" for x in range(8)) for y in range(8))
     pref=f"ax:n:{s['id']}:{s['step']}:"
-    text=f"🐍 الثعبان الجماعي — أي عضو يمكنه التحريك\nنقاط الجولة: {s['points']} | كل تفاحة +3 | الاصطدام +1\n{grid}\nاختر اتجاهًا للتحرك مربعًا واحدًا، ولا تصطدم بالجدار أو بجسم الثعبان."
+    text=f"🐍 الثعبان الجماعي — أي عضو يمكنه التحريك\nنقاط الجولة: {s['points']} | كل تفاحة +3 | الاصطدام ينهي الجولة\n{grid}\nاختر اتجاهًا للتحرك مربعًا واحدًا، ولا تصطدم بالجدار أو بجسم الثعبان."
     return text,kb([[bn("⬆️",pref+"u")],[bn("⬅️",pref+"l"),bn("⬇️",pref+"d"),bn("➡️",pref+"r")],[bn("⏹ إيقاف اللعبة",f"ax:n:{s['id']}:stop:end")]])
 async def snake_start(up,ctx):
     chat,user=up.effective_chat,up.effective_user
@@ -185,12 +191,15 @@ async def snake_callback(up,ctx,parts):
     if move!="end" and time.monotonic()-s["moves"].get(user.id,-1e9)<0.8:return await q.answer("انتظر لحظة حتى يشارك الآخرون.")
     s["moves"][user.id]=time.monotonic();res="ended" if move=="end" else snake_move(s,move)
     if res in ("invalid","reverse"):return await q.answer("اختر اتجاهًا صالحًا.")
-    if res in ("eat","full","collision"):
-        won=res!="collision";pts=A.group.WIN_POINTS if won else A.group.LOSS_POINTS
-        event=f"snake:{s['id']}:{s['step']}"+(":collision" if not won else "")
-        CORE["game_record"](chat.id,event,user.id,A.uidname(user),"snake",pts,won)
-        s["scores"][user.id]=s["scores"].get(user.id,0)+pts;s["names"][user.id]=A.uidname(user)
-        if not won:s["points"]+=pts
+    if res in ("eat","full"):
+        s["scores"][user.id]=s["scores"].get(user.id,0)+3;s["names"][user.id]=A.uidname(user)
+    if res=="full":
+        # Board completion is a cooperative win, limited to players who collected food.
+        for uid in s["scores"]:
+            CORE["game_record"](chat.id,f"snake-result:{s['id']}",uid,s["names"][uid],"snake",A.group.WIN_POINTS,True)
+    elif res=="collision":
+        # Do not punish teammates for another player's move.
+        CORE["game_record"](chat.id,f"snake-result:{s['id']}",user.id,A.uidname(user),"snake",A.group.LOSS_POINTS,False)
     if res in ("collision","ended","full"):
         SNAKES.pop(key,None)
         if s.get("wait_task"):s["wait_task"].cancel()
@@ -199,12 +208,12 @@ async def snake_callback(up,ctx,parts):
             try:await q.answer()
             except Exception:pass
         ranking="\n".join(f"{s['names'][u]} — {v} نقطة" for u,v in sorted(s["scores"].items(),key=lambda x:-x[1])[:10]) or "لا نقاط في هذه الجولة."
-        text=f"🐍 {'🏆 اكتملت اللوحة! +3' if res=='full' else '💥 اصطدام! +1 لمن اصطدم' if res=='collision' else 'أوقف منشئ اللعبة الجولة'}\n{s['points']} نقطة محفوظة.\n{ranking}"
+        text=f"🐍 {'🏆 اكتملت اللوحة! +3 لكل من جمع تفاحة' if res=='full' else '💥 اصطدام! −1 لمن اصطدم' if res=='collision' else 'أوقف منشئ اللعبة الجولة'}\n{s['points']} نقطة داخل الجولة.\n{ranking}"
         markup=kb([[bn("🔄 جولة جديدة","gm:play:snake"),bn("⬅️ الألعاب","gm:menu")]])
         try:await q.edit_message_text(text,reply_markup=markup)
         except Exception:await ctx.bot.send_message(chat_id=chat.id,text=text,reply_markup=markup)
         return
-    await q.answer("🍎 +3" if res=="eat" else None)
+    await q.answer("🍎 +3 داخل الجولة" if res=="eat" else None)
     if SNAKES.get(key) is not s:return
     text,markup=snake_card(s);await q.edit_message_text(text,reply_markup=markup)
 
@@ -377,7 +386,7 @@ async def baloot_callback(up,ctx,parts):
     if act=="stop":
         if not A.groupchat(chat) or chat.id!=m["cid"] or parts[3]!=m["id"]:return await q.answer("هذا الزر لمباراة أخرى.",show_alert=True)
         if user.id!=m["players"][0]:return await q.answer("إيقاف اللعبة لمن بدأها فقط.",show_alert=True)
-        return await baloot_finish(m,"🃏 أوقف منشئ اللعبة المباراة؛ النقاط المكتسبة محفوظة.",query=q)
+        return await baloot_finish(m,"🃏 أوقف منشئ اللعبة المباراة؛ لا نقاط تصنيف.",query=q)
     if m["token"]!=parts[3]:return await q.answer("انتهى الدور.")
     if not private and (chat.id!=m["cid"] or q.message.message_id!=m["mid"]):return await q.answer("هذا الزر لمباراة أخرى.")
     if private and (chat.id!=user.id or not act.startswith("c")):return await q.answer("استخدم أزرار القروب.")
@@ -429,7 +438,7 @@ async def baloot_callback(up,ctx,parts):
             winner=int(m["scores"][1]>m["scores"][0])
             for i,uid in enumerate(m["players"]):
                 CORE["game_record"](m["cid"],f"baloot:{m['id']}",uid,m["names"][uid],"baloot",A.group.WIN_POINTS if i%2==winner else A.group.LOSS_POINTS,i%2==winner)
-            return await baloot_finish(m,f"🏆 فاز الفريق {winner+1}: {seat_name(m,winner)} و{seat_name(m,winner+2)}\n{m['scores'][0]} — {m['scores'][1]}\n+3 نقاط ألعاب لكل فائز، و+1 لكل خاسر.")
+            return await baloot_finish(m,f"🏆 فاز الفريق {winner+1}: {seat_name(m,winner)} و{seat_name(m,winner+2)}\n{m['scores'][0]} — {m['scores'][1]}\n+3 نقاط ألعاب لكل فائز، و−1 لكل خاسر.")
         m["dealer"]=(m["dealer"]+1)%4;deal_state(m);m.pop("last_trick",None)
         return await baloot_show(m,f"نتيجة الجولة السابقة: {pts[0]} — {pts[1]}",True)
     await q.answer("العب من المكان المخصص لهذا الدور.",show_alert=True)

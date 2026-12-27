@@ -187,7 +187,7 @@ def apply_answer(cid,uid,kind,s,item,correct,selection,name):
     before=extra.total(cid,uid)
     token=s["token"];idx=s["remaining"][0];s["stage"]+=1
     s["correct"]+=int(correct)
-    points=group.WIN_POINTS if correct else group.LOSS_POINTS
+    points=group.QUESTION_CORRECT_POINTS if correct else group.QUESTION_WRONG_POINTS
     # Progress and score commit together, so repeats cannot grant double points.
     try:
         cur=db().execute("""INSERT OR IGNORE INTO tg_arcade_v3_answers(chat_id,user_id,kind,token,question_index,correct,selection,stage,score,played_at)
@@ -332,10 +332,10 @@ def invite_text(m):
     kind=m["kind"];a=mname(m,m["a"]);b=mname(m,m.get("target")) if m.get("target") else "أي لاعب آخر"
     base=f"{label(kind)} · {waiting.WAITING_TITLE}\n{a} يتحدى {b}\n\n"
     if kind=="duel":
-        return base+"15 سؤالًا عشوائيًا؛ 3 نقاط لكل إجابة صحيحة ونقطة لكل إجابة خاطئة. لكل سؤال 60 ثانية. بعد اكتمال التحدي يكتم الخاسر 5 دقائق، إلا مالك البوت أو من لا يمكن كتمه. التعادل بلا عقوبة.\nللمتحدّى فقط: اكتب «موافق» في العام خلال دقيقتين، أو «رفض». مشاركة المتحدّي بعد قراءة هذه الشروط تعني موافقته عليها. الانسحاب قبل انتهاء التحدي يلغي العقوبة."
+        return base+"15 سؤالًا عشوائيًا؛ للترتيب الداخلي 3 نقاط لكل إجابة صحيحة ونقطة لكل إجابة خاطئة. في التصنيف: الفوز +3، الخسارة أو الانسحاب −1، التعادل 0. لكل سؤال 60 ثانية. بعد اكتمال التحدي يكتم الخاسر 5 دقائق، إلا مالك البوت أو من لا يمكن كتمه. التعادل بلا عقوبة.\nللمتحدّى فقط: اكتب «موافق» في العام خلال دقيقتين، أو «رفض». مشاركة المتحدّي بعد قراءة هذه الشروط تعني موافقته عليها. الانسحاب قبل انتهاء التحدي لا يؤدي إلى الكتم."
     if kind=="chair":
-        return base+"أرسل /chair بالرد على رسالة العضو المطلوب تحدّيه.\n13 سؤالًا يطرحها المتحدّي، ومهلة 35 ثانية للإجابة عن كل سؤال. الفوز بإكمال 13 إجابة = 3 نقاط؛ الخسارة = نقطة واحدة. رفض أو تجاوز سؤال آمن من البنك أو الانسحاب أثناءه يعد خسارة وكتم كتابة لمدة 15 دقيقة في القروب فقط؛ يحق للإشراف فك الكتم، ومالك البوت مستثنى. الأسئلة الحساسة ممنوعة، والأسئلة المخصصة لا تؤدي إلى كتم عند رفضها أو تركها.\nللمتحدّى فقط: اكتب «موافق» في العام خلال دقيقتين أو «رفض»."
-    return base+"مواجهة ثنائية، دون أي عقوبة كتم. الفوز +3، الخسارة +1، التعادل +2 لكل لاعب. اضغط قبول للانضمام خلال دقيقتين، أو اكتب «موافق» إذا كانت الدعوة موجّهة إليك."
+        return base+"أرسل /chair بالرد على رسالة العضو المطلوب تحدّيه.\n13 سؤالًا يطرحها المتحدّي، ومهلة 35 ثانية للإجابة عن كل سؤال. الفوز بإكمال 13 إجابة = 3 نقاط؛ الخسارة = خصم نقطة واحدة. رفض أو تجاوز سؤال آمن من البنك أو الانسحاب أثناءه يعد خسارة وكتم كتابة لمدة 15 دقيقة في القروب فقط؛ يحق للإشراف فك الكتم، ومالك البوت مستثنى. الأسئلة الحساسة ممنوعة، والأسئلة المخصصة لا تؤدي إلى كتم عند رفضها أو تركها.\nللمتحدّى فقط: اكتب «موافق» في العام خلال دقيقتين أو «رفض»."
+    return base+"مواجهة ثنائية، دون أي عقوبة كتم. الفوز +3، الخسارة أو الانسحاب −1، التعادل 0. اضغط قبول للانضمام خلال دقيقتين، أو اكتب «موافق» إذا كانت الدعوة موجّهة إليك."
 
 async def multi_start(update,context,kind):
     chat,user=update.effective_chat,update.effective_user
@@ -489,18 +489,21 @@ async def duel_advance(m):
     m["previous"]=" | ".join(f"{mname(m,u)}: {'✅' if m['answers'].get(u)==m['correct'] else '❌'}" for u in (m["a"],m["b"]))+" — الإجابة: "+m["options"][m["correct"]]
     for uid in (m["a"],m["b"]):
         correct=m["answers"].get(uid)==m["correct"]
-        pts=group.WIN_POINTS if correct else group.LOSS_POINTS if uid in m["answers"] else 0
+        pts=group.QUESTION_CORRECT_POINTS if correct else group.QUESTION_WRONG_POINTS if uid in m["answers"] else 0
         m["points"][uid]+=pts
-        if pts:CORE["game_record"](m["cid"],f"duel:{m['id']}:{m['round']}",uid,mname(m,uid),"duel",pts,correct)
     m["round"]+=1
     if m["misses"]>=2:
         match_record(m,"abandoned",m["points"][m["a"]],m["points"][m["b"]])
-        await finish(m,"أُلغي التحدي لعدم مشاركة الطرفين؛ النقاط المكتسبة محفوظة، ولا كتم.");return
+        await finish(m,"أُلغي التحدي لعدم مشاركة الطرفين؛ بلا نقاط تصنيف ولا كتم.");return
     if m["round"]<15:
         m["phase"]="duel";await duel_show(m);return
     a,b=m["a"],m["b"];pa,pb=m["points"][a],m["points"][b];winner=a if pa>pb else b if pb>pa else None
     text=f"🏆 انتهى التحدي (15/15)\n{mname(m,a)}: {pa} نقطة\n{mname(m,b)}: {pb} نقطة"
     match_record(m,f"winner:{winner}" if winner else "draw",pa,pb)
+    if len(m["participants"])>=2:
+        group.record_outcome(m["cid"],f"duel-result:{m['id']}","duel",m["names"],m["participants"],{winner} if winner else set())
+        text+=("\nالتصنيف: +3 للفائز، −1 للخاسر." if winner else "\nالتصنيف: 0 لكل لاعب.")
+    else:text+="\nلم يجب طرفا المواجهة؛ بلا نقاط تصنيف."
     if winner:
         text+=f"\n🎉 الفائز: {mname(m,winner)}"
         text+="\n"+await temporary_mute(m,other(m,winner),5)
@@ -533,7 +536,7 @@ async def chair_answer(m,skip=False):
     if m["round"]>=13:await finish_chair(m,"أُكملت الأسئلة الثلاثة عشر.",penalty=False)
     else:await chair_ask(m)
 
-async def finish_chair(m,reason,penalty=False,cancelled=False):
+async def finish_chair(m,reason,penalty=False,cancelled=False,withdrawer=None):
     if MATCHES.get(m["cid"]) is not m or m["phase"]=="finishing":return
     m["phase"]="finishing";cancel_timer(m["cid"])
     won=m["completed"]==13 and not m["skipped"]
@@ -542,10 +545,13 @@ async def finish_chair(m,reason,penalty=False,cancelled=False):
         CORE["game_record"](m["cid"],f"chair:{m['id']}:result",m["b"],mname(m,m["b"]),"chair",pts,won)
         m["points"][m["b"]]+=pts
     text=f"🪑 انتهى كرسي الاعتراف\n{reason}\n{mname(m,m['b'])}: {m['completed']}/13 إجابة\n⭐ النقاط: {m['points'][m['b']]}"
-    if cancelled:text+="\nألغيت المواجهة بسبب المتحدّي، دون نقاط أو كتم."
+    if cancelled and withdrawer is not None:
+        CORE["game_record"](m["cid"],f"chair:{m['id']}:result",withdrawer,mname(m,withdrawer),"chair",group.LOSS_POINTS,False)
+        text+="\nانسحب المتحدّي؛ خُصمت منه نقطة، دون كتم."
+    elif cancelled:text+="\nألغيت المواجهة دون نقاط أو كتم."
     elif won:text+="\n🏆 فاز بكرسي الاعتراف! +3 نقاط."
     else:
-        text+="\nخسارة: +1 نقطة."
+        text+="\nخسارة: خُصمت نقطة واحدة."
         if penalty:text+="\n"+await temporary_mute(m,m["b"],15)
         else:text+="\nدون كتم؛ النقاط السابقة محفوظة."
     match_record(m,"cancelled" if cancelled else "win" if won else "incomplete",0,m["points"][m["b"]])
@@ -577,7 +583,7 @@ async def board_show(m):
     await edit_m(m,board_text(m),board_markup(m));arm(m,180)
 
 async def board_finish(m,reason,winner=None):
-    if MATCHES.get(m["cid"]) is not m:return
+    if MATCHES.get(m["cid"]) is not m or m.get("phase")=="finishing":return
     m["phase"]="finishing";cancel_timer(m["cid"])
     if m["kind"]=="xo":
         m["announcement"]=live.ending.result(winner,m["a"],mname(m,winner) if winner else "")
@@ -585,7 +591,7 @@ async def board_finish(m,reason,winner=None):
         pts=(group.DRAW_POINTS if winner is None else group.WIN_POINTS if uid==winner else group.LOSS_POINTS)
         m["points"][uid]=pts;CORE["game_record"](m["cid"],m["id"],uid,mname(m,uid),m["kind"],pts,uid==winner)
     match_record(m,f"winner:{winner}" if winner else "draw",m["points"][m["a"]],m["points"][m["b"]])
-    await finish(m,f"{label(m['kind'])}\n{reason}\n"+(f"🏆 {mname(m,winner)} فاز! +3 نقاط؛ الخاسر +1 نقطة." if winner else "🤝 تعادل — نقطتان لكل لاعب."))
+    await finish(m,f"{label(m['kind'])}\n{reason}\n"+(f"🏆 {mname(m,winner)} فاز! +3 نقاط؛ الخاسر −1 نقطة." if winner else "🤝 تعادل — بلا زيادة أو خصم."))
 
 async def chess_move(m,move):
     board=m["board"]
@@ -703,9 +709,13 @@ async def handle_text(update,context):
     if user.id not in (m["a"],m.get("b")):return
     if text=="انسحاب":
         if not await valid(context.bot,chat,user):return
-        if m["kind"]=="chair":return await finish_chair(m,"انسحب أحد الطرفين؛ انتهى التحدي.",penalty=(user.id==m["b"] and m["phase"]=="answer" and bool(m.get("safe_question"))),cancelled=(user.id==m["a"]))
+        if m["kind"]=="chair":return await finish_chair(m,"انسحب أحد الطرفين؛ انتهى التحدي.",penalty=(user.id==m["b"] and m["phase"]=="answer" and bool(m.get("safe_question"))),cancelled=(user.id==m["a"]),withdrawer=user.id if user.id==m["a"] and m["used"] else None)
         if m["kind"] in BOARD_GAMES:return await board_finish(m,"استسلام أحد اللاعبين.",other(m,user.id))
-        return await finish(m,"انسحب أحد الطرفين؛ لا كتم والنقاط محفوظة.")
+        winner=other(m,user.id)
+        m["phase"]="finishing";cancel_timer(m["cid"])
+        group.record_outcome(m["cid"],f"duel-result:{m['id']}","duel",m["names"],(user.id,winner),{winner})
+        match_record(m,f"winner:{winner}",group.WIN_POINTS if winner==m["a"] else group.LOSS_POINTS,group.WIN_POINTS if winner==m["b"] else group.LOSS_POINTS)
+        return await finish(m,f"انسحب أحد الطرفين؛ فاز {mname(m,winner)} (+3) وخُصمت نقطة من المنسحب، دون كتم.")
     if m["kind"]!="chair" or not await valid(context.bot,chat,user):return
     if m["phase"]=="ask" and user.id==m["a"]:
         if text=="أسئلة":

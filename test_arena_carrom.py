@@ -83,7 +83,7 @@ class CarromRooms(unittest.IsolatedAsyncioTestCase):
         out=await self.play(1,"resign")
         self.assertFalse(out["result"]["won"])
         self.assertTrue(carrom.room_view(self.s,2)["result"]["won"])
-        self.assertEqual(self.record.call_count,1)
+        self.assertEqual({c.args[2]:c.args[5] for c in self.record.call_args_list},{1:-1,2:3})
         new=await self.play(2,"replay")
         self.assertNotEqual(new["go"],self.s["id"])
         self.assertEqual(new["state"]["capacity"],2)
@@ -111,7 +111,7 @@ class CarromRooms(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(carrom.room_view(self.s,1)["team"],1)
         self.assertEqual(carrom.room_view(self.s,2)["team"],0)
         await carrom.finish(self.a,self.s,0,"اختبار")
-        self.assertEqual([c.args[2] for c in self.record.call_args_list],[1,3])
+        self.assertEqual({c.args[2]:c.args[5] for c in self.record.call_args_list},{1:3,2:-1,3:3,4:-1})
 
 
     async def test_viewer_shared_link_after_match_starts_chat_but_not_control(self):

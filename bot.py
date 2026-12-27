@@ -14,6 +14,7 @@ from difflib import SequenceMatcher
 import html
 import staff_start_welcome
 import bot_rating
+import arcade_season
 import runtime_memory
 import weekly_ad_schedule
 import io
@@ -21049,6 +21050,7 @@ CREATE TABLE IF NOT EXISTS tg_arcade_v2_daily_results(
 );
 """)
 db.commit()
+arcade_season.install(db)
 
 
 def game_group_row(cid):
@@ -21148,30 +21150,51 @@ def game_day():
 
 
 def game_record(cid, event_id, uid, name, game, points, won=False):
-    # Unique event per player prevents double awards from repeated button presses.
-    db.execute("INSERT OR IGNORE INTO tg_arcade_v2_score_events(chat_id,event_id,user_id,display_name,game,points,won,play_date) VALUES(?,?,?,?,?,?,?,?)",
-               (cid,event_id,uid,name,game,int(points),int(won),game_day().isoformat()))
-    db.commit()
+    if is_owner(uid):return False
+    return arcade_season.record(db,cid,event_id,uid,name,game,int(points),game_day().isoformat())
 
 
-def game_scores(cid, period="all", uid=None):
+def game_points_total(cid,uid):
+    return arcade_season.total(db,cid,uid)
+
+
+def game_scores(cid, period="all", uid=None, game=None):
     date = game_day()
     start = (date-timedelta(days=date.weekday())).isoformat() if period=="week" else date.replace(day=1).isoformat() if period=="month" else "0001-01-01"
-    where = "chat_id=? AND play_date>=?"
-    params = [cid,start]
-    if uid is not None:
-        where += " AND user_id=?"; params.append(uid)
-    return db.execute(f"""SELECT user_id,SUM(points),COUNT(*),SUM(won),
-        (SELECT display_name FROM tg_arcade_v2_score_events recent WHERE recent.chat_id=e.chat_id AND recent.user_id=e.user_id ORDER BY recent.rowid DESC LIMIT 1)
-        FROM tg_arcade_v2_score_events e WHERE {where} GROUP BY user_id
-        ORDER BY SUM(points) DESC,SUM(won) DESC,user_id LIMIT 10""",params).fetchall()
+    return arcade_season.rankings(db,cid,game=game,uid=uid,start=start,excluded=OWNER_ID)
+
+
+def group_game_score_text(cid,kind):
+    label = GAME_LABELS.get(kind) or ("بنك الأسئلة" if kind=="question_bank" else arcade_v3.label(kind))
+    rows = game_scores(cid,game=kind)
+    lines=[f"🏆 ترتيب {label}", "نقاط اللعبة في الموسم الجديد · رصيد البداية ٥", ""]
+    lines.extend(f"{i}. {name} · {arcade_v3.extra.title(game_points_total(cid,uid))} · {pts} نقطة | {wins} فوز"
+                 for i,(uid,pts,_,wins,name) in enumerate(rows,1))
+    if not rows:lines.append("ما فيه نتائج مسجّلة لهذه اللعبة للحين.")
+    return "\n".join(lines)
+
+
+def game_boards_keyboard(page):
+    games=list(GAME_LABELS)+([] if "question_bank" in GAME_LABELS else ["question_bank"])
+    games+=["logo_"+key for key in sorted(arcade_v3.logos.TITLES)]
+    page=max(0,min(page,(len(games)-1)//10))
+    labels=[game_button(GAME_LABELS.get(g) or ("بنك الأسئلة" if g=="question_bank" else
+                  arcade_v3.label(g)), "gm:bygame:"+g) for g in games[page*10:(page+1)*10]]
+    rows=[labels[i:i+2] for i in range(0,len(labels),2)]
+    nav=[]
+    if page:nav.append(game_button("السابق",f"gm:boards:{page-1}"))
+    if (page+1)*10<len(games):nav.append(game_button("التالي",f"gm:boards:{page+1}"))
+    if nav:rows.append(nav)
+    rows.append([game_button("⬅️ الألعاب","gm:menu")])
+    return InlineKeyboardMarkup(rows)
 
 
 def game_score_text(cid, period="all", uid=None):
+    if uid is not None and is_owner(uid):return "حساب مالك البوت مستثنى من النقاط والألقاب والترتيب."
     rows = game_scores(cid,period,uid)
     title = {"all":"الإجمالي","week":"هذا الأسبوع","month":"هذا الشهر"}[period]
     if uid is not None:
-        pts,plays,wins = (rows[0][1],rows[0][2],rows[0][3]) if rows else (0,0,0)
+        pts,plays,wins = (rows[0][1],rows[0][2],rows[0][3]) if rows else (arcade_season.START_POINTS,0,0)
         return f"⭐ نقاطي — {title}\nالنقاط: {pts}\nالمشاركات المسجلة: {plays}\nمرات الفوز: {wins}"
     lines = [f"🏆 متصدرو الألعاب — {title}",""]
     lines.extend(f"{i}. {row[4]} — {row[1]} نقطة | {row[3]} فوز" for i,row in enumerate(rows,1))
@@ -21477,6 +21500,17 @@ async def game_play_callback(update,context):
         await q.answer("الألعاب غير متاحة لك حاليًا.",show_alert=True); return
     if action=="menu":
         return await arcade_v3.group.show_menu(update,context)
+    if action=="boards" and len(parts)==3 and parts[2].isdecimal() and len(parts[2])<=3:
+        await q.answer()
+        return await q.edit_message_text("🏆 اختر اللعبة لعرض ترتيب الموسم والألقاب.",reply_markup=game_boards_keyboard(int(parts[2])))
+    if action=="bygame" and len(parts)==3:
+        kind=parts[2]
+        if kind not in GAME_LABELS and kind!="question_bank" and not (
+                kind.startswith("logo_") and kind[5:] in arcade_v3.logos.TITLES):
+            return await q.answer("اللعبة غير متاحة.",show_alert=True)
+        await q.answer()
+        return await q.edit_message_text(group_game_score_text(cid,kind),reply_markup=InlineKeyboardMarkup([
+            [game_button("⬅️ ترتيب الألعاب","gm:boards:0")]]))
     if action in ("top","me") and len(parts)==3 and parts[2] in ("all","week","month"):
         if action=="me":
             await q.answer(arcade_v3.extra.mytitle(cid,user.id) if parts[2]=="all" else game_score_text(cid,parts[2],user.id),show_alert=True)

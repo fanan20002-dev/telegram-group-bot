@@ -195,7 +195,7 @@ async def dispatch(A, bot, uid, body, token, denied):
     # A signed group URL alone never authorizes a player. Cache only a recent
     # Telegram membership check for the farm's periodic reads; controls and mutes
     # are still checked again immediately before each sync transaction.
-    cached=FARM_MEMBERS.get((cid,uid)) if farming else None
+    cached=FARM_MEMBERS.get((cid,uid)) if farming and action!="farm_leaderboard" else None
     if cached and time.monotonic()<cached[0]:
         user=cached[1];allowed=True
     else:
@@ -215,7 +215,8 @@ async def dispatch(A, bot, uid, body, token, denied):
         if action=="farm_open":return {"farm":True}
         try:
             result=farm.dispatch(A.db(),cid,user,A.uidname(user),action[5:],body,
-                                 is_bot_owner=A.CORE["is_owner"](user.id),guest=guest)
+                                 is_bot_owner=A.CORE["is_owner"](user.id),guest=guest,
+                                 owner_id=A.CORE.get("OWNER_ID"))
             if isinstance(result.get("farmState"),dict):
                 result["farmState"]["shareUrl"]=farm_url(bot,cid,token)
             return result

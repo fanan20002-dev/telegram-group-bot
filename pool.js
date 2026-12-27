@@ -401,6 +401,7 @@ $('clearTarget').onclick=()=>{$('ball').value='';$('pocket').value='';paintTarge
 function render(){
  const s=state;
  if(!s)return;
+ window.GameLeaderboard?.show(s,s.room||room);
  const usageBadge=$('gamePlayerCount'),usageCount=s.playerCount;
  if(usageBadge&&Number.isInteger(usageCount)&&usageCount>=0){
    usageBadge.hidden=false;
@@ -439,7 +440,7 @@ function render(){
  paintTarget();
  if(end){
   $('resultTitle').textContent=s.result.won?'🏆 فزت بالبلياردو':s.result.hasWinner?'الفائز: '+s.result.name:'انتهت المباراة';
-  $('resultText').textContent=s.result.reason+(s.result.points>0?' · أضيفت نقطتان لرصيد الفائز.':'');
+  $('resultText').textContent=s.result.reason+(s.result.points>0?' · حُدّث رصيد نقاط الجولة.':'');
   $('replay').hidden=!s.canReplay;
  }
  renderChat(s.chat);
@@ -487,7 +488,7 @@ async function send(action,extra,keepalive=false,signal){
   headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},
   body:JSON.stringify({room,action,page:pageId,rev:state?.rev,seen,...extra}),signal:signal||AbortSignal.timeout?.(8500)});
  const data=await r.json();
- if(!r.ok){if(action==='state'&&!signal?.aborted&&[401,403,410].includes(r.status)){state=null;terminal=true;audioOff();window.ArcadeInvite?.show(null);for(const id of ['lobby','game','chat','result'])$(id).hidden=true;}throw Error(data.error||'تعذّر تحديث الطاولة.')}
+ if(!r.ok){if(action==='state'&&!signal?.aborted&&[401,403,410].includes(r.status)){state=null;terminal=true;audioOff();window.ArcadeInvite?.show(null);window.GameLeaderboard?.show(null);for(const id of ['lobby','game','chat','result'])$(id).hidden=true;}throw Error(data.error||'تعذّر تحديث الطاولة.')}
  return data;
 }
 function planRefresh(){

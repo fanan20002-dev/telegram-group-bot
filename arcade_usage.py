@@ -42,6 +42,14 @@ def install(db):
         BEGIN
           INSERT OR IGNORE INTO tg_arcade_unique_players VALUES(NEW.uid);
         END""")
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tg_arcade_competition_season1'").fetchone():
+        db.execute("""CREATE TRIGGER IF NOT EXISTS tg_arcade_unique_season1_players
+            AFTER INSERT ON tg_arcade_competition_season1
+            BEGIN
+              INSERT OR IGNORE INTO tg_arcade_unique_players VALUES(NEW.user_id);
+              INSERT OR IGNORE INTO tg_arcade_game_users SELECT NEW.chat_id,NEW.game,NEW.user_id
+                WHERE NEW.game IN ('xo','million','pool','carrom','color_control','question_bank');
+            END""")
     db.commit()
 
 

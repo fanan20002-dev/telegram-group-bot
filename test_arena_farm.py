@@ -54,6 +54,34 @@ class FarmTests(unittest.TestCase):
         self.assertEqual(self.go(1,cid=-100888)["me"]["serial"],self.n1)
         self.assertEqual(self.go(1)["coins"],508)
 
+    def test_coin_leaderboard_read_only_scoped_and_excludes_owner_and_guests(self):
+        for uid in range(3,15):self.go(uid)
+        self.edit(1,coins=8100, peakCoins=50000)
+        self.edit(2,coins=200)
+        f.dispatch(self.db,self.c,N(id=98),"مالك البوت","state",{},is_bot_owner=True)
+        self.go(99,cid=-100888)
+        f.dispatch(self.db,self.c,N(id=97),"ضيف","state",{},guest=True)
+        self.edit(97,coins=97000)
+        snapshot={table:self.db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
+                  for table in ("farm_yards","farm_profiles","farm_log","farm_ops")}
+        # A member can open the rankings before opening a farm. No wallet is created.
+        board=f.dispatch(self.db,self.c,N(id=96),"قارئ","leaderboard",{},owner_id=98)["farmLeaderboard"]
+        self.assertEqual(len(board),10)
+        self.assertEqual(board[0],{"rank":1,"name":"لاعب 1","coins":8100})
+        self.assertEqual([x["rank"] for x in board],list(range(1,11)))
+        self.assertEqual([x["coins"] for x in board],[8100]+[500]*9)
+        self.assertTrue(all(set(x)=={"rank","name","coins"} for x in board))
+        for table,old in snapshot.items():
+            self.assertEqual(self.db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall(),old)
+        with self.assertRaises(e.FarmError):
+            f.dispatch(self.db,self.c,N(id=97),"ضيف","leaderboard",{},owner_id=98,guest=True)
+        with self.assertRaises(e.FarmError):
+            f.dispatch(self.db,98,N(id=98),"خاص","leaderboard",{},owner_id=98)
+        with self.assertRaises(e.FarmError):
+            f.dispatch(self.db,self.c,N(id=96),"قارئ","leaderboard",{})
+        isolated=f.dispatch(self.db,-100888,N(id=96),"قارئ","leaderboard",{},owner_id=98)["farmLeaderboard"]
+        self.assertEqual(isolated,[{"rank":1,"name":"لاعب 99","coins":500}])
+
     def test_transfer_confirmable_by_code_and_idempotent(self):
         self.assertEqual(self.go(1,"find",to="٠٠٠٢")["found"]["serial"],self.n2)
         for _ in range(2):self.go(1,"transfer",to=self.n2,amount=120,op="repeat-the-same-id")

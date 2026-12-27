@@ -105,7 +105,7 @@ class ColorTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("chat",s)
         self.assertFalse(self.room["messages"])
         await self.act(2)
-        self.assertEqual(self.record.call_count,2)
+        self.assertEqual({c.args[2]:c.args[5] for c in self.record.call_args_list},{1:3,2:-1})
 
     async def test_three_party_voice_decline_and_unanimous_consent(self):
         await self.create(3)
@@ -232,3 +232,4 @@ class ColorTests(unittest.IsolatedAsyncioTestCase):
         state=await self.act(1,"state")
         self.assertEqual(state["phase"],"finished")
         self.assertEqual(state["winners"],[1])
+        self.assertEqual([(c.args[2],c.args[5]) for c in self.record.call_args_list],[(2,-1),(3,-1),(1,3)])

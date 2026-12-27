@@ -577,7 +577,27 @@ def farm_transaction(db):
         db.execute("RELEASE SAVEPOINT farm_action")
         raise
 
-def dispatch(db,cid,user,name,action,body,*,is_bot_owner=False,guest=False):
+def coin_leaderboard(db,cid,owner_id):
+    # Both yards share these coins. Read the stored wallet only: no ticking,
+    # rewards, transfers, or private profile serials on this path.
+    rows=db.execute("""
+      SELECT p.name, json_extract(y.state,'$.coins') AS coins
+      FROM farm_yards y JOIN farm_profiles p ON p.uid=y.uid
+      WHERE y.cid=? AND y.uid!=?
+        AND NOT EXISTS(SELECT 1 FROM farm_guest_yards g WHERE g.cid=y.cid AND g.uid=y.uid)
+        AND json_type(y.state,'$.coins')='integer'
+      ORDER BY coins DESC,y.uid ASC LIMIT 10
+    """,(cid,owner_id))
+    return [{"rank":rank,"name":name,"coins":coins} for rank,(name,coins) in enumerate(rows,1)]
+
+
+def dispatch(db,cid,user,name,action,body,*,is_bot_owner=False,guest=False,owner_id=None):
+    if action=="leaderboard":
+        if guest or type(cid) is not int or cid>=0:
+            raise e.FarmError("ترتيب عملات مزرعتي متاح لأعضاء القروب فقط.")
+        if type(owner_id) is not int or owner_id<=0:
+            raise e.FarmError("ترتيب عملات مزرعتي غير متاح حاليًا.")
+        return {"farmLeaderboard":coin_leaderboard(db,cid,owner_id)}
     t=e.now()
     if action not in MUTATIONS|SOCIAL|estate.READ|{"state","away"}:raise e.FarmError("الإجراء غير متاح.")
     if guest and action not in BARN|WORK_ACTIONS|estate.ACTIONS|{"state","away","buy","sell","unlist","visit","message","mail_block","buy_yard"}:
