@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#102a38">
+<title>هروب الفقمة · ممرّات الجليد</title>
+<link rel="stylesheet" href="/apps/navigation.css?v=1">
+<link rel="stylesheet" href="/seal/style.css?v=1">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script defer src="/apps/navigation.js?v=1"></script>
+<script defer src="/seal/engine.js?v=1"></script>
+<script defer src="/seal/scene.js?v=1"></script>
+<script defer src="/seal/main.js?v=1"></script>
+</head>
+<body>
+<main>
+<nav class="top"><a id="back" href="/lounge/?mode=solo">↩ الألعاب</a><button id="instructions" type="button">طريقة اللعب</button><button id="sound" type="button" aria-pressed="true">🔊 الصوت</button></nav>
+<header><div class="eyebrow">الألعاب التفاعلية · ممرّات الجليد</div><h1>هروب الفقمة <span aria-hidden="true">🦭</span></h1><p id="subtitle">اجمع السمك وافتح بوابة النجاة قبل أن يمسك بك المطاردان.</p></header>
+<section class="stats" aria-label="حالة الجولة">
+<div><span>المرحلة</span><strong id="stage" dir="ltr">١ / ٣٠</strong></div>
+<div><span>النقاط</span><strong id="score">٠</strong></div>
+<div><span>باقي السمك</span><strong id="food">—</strong></div>
+</section>
+<p id="roles" hidden></p>
+<div class="frame">
+  <canvas id="board" role="img" aria-label="متاهة الفقمة الجليدية"></canvas><canvas id="flat" width="560" height="560" role="img" aria-label="متاهة الفقمة الجليدية" hidden></canvas>
+  <div class="overlay" id="overlay"><div class="frost">
+    <p class="eyebrow" id="tag">الملجأ الجليدي</p><h2 id="title">ابدأ المطاردة</h2>
+    <p id="notice" role="status">٣٠ مرحلة تزداد صعوبة. كل سمكة بـ١٠ نقاط.</p>
+    <button type="button" id="primary">ابدأ اللعب</button>
+    <button type="button" id="share" hidden>مشاركة رابط الجولة</button>
+  </div></div>
+</div>
+<div class="legend"><span>🟢 الفقمة</span><span>🔴 المطارد</span><span>🟣 الكمبيوتر</span><span>🔒 البوابة</span></div>
+<section class="controls" aria-label="التحكم">
+<p id="hint" role="status">اسحب المقبض بإبهامك أو اضغط أحد الأسهم.</p>
+<div class="inputs">
+  <div id="stick" aria-label="عصا الاتجاهات، اسحب في أي اتجاه"><span aria-hidden="true">✥</span><i></i></div>
+  <div class="arrows" dir="ltr" aria-label="أسهم الاتجاهات">
+    <button type="button" data-dir="up" aria-label="فوق">▲</button>
+    <button type="button" data-dir="left" aria-label="يسار">◀</button>
+    <button type="button" data-dir="down" aria-label="تحت">▼</button>
+    <button type="button" data-dir="right" aria-label="يمين">▶</button>
+  </div>
+</div>
+<button id="pause" type="button" hidden>إيقاف مؤقت</button>
+</section>
+<section id="chat" hidden aria-label="دردشة اللاعبين"><h2>💬 دردشة الجولة</h2><ol id="messages" aria-live="polite"></ol><form id="chatForm"><input id="chatText" aria-label="الرسالة" placeholder="اكتب رسالة…" maxlength="160" autocomplete="off"><button type="submit">إرسال</button></form></section>
+<dialog id="rules" aria-labelledby="rulesTitle">
+<h2 id="rulesTitle">طريقة اللعب</h2>
+<ol><li>حرّك الفقمة بالعصا أو الأسهم. ارفع إصبعك لإيقاف الحركة.</li>
+<li>كل سمكة تعطيك ١٠ نقاط. لازم تجمعها كلها عشان تفتح بوابة الخروج.</li>
+<li>في اللعب الفردي يطاردك الكمبيوتر من جهتين. اهرب عبر ٣٠ متاهة تزداد صعوبة، وتُحفظ مرحلتك على الجهاز.</li>
+<li>للعب الثنائي افتح «الألعاب» من قروبك. المضيف هو الفقمة، والثاني مطارد بجانب الكمبيوتر. لك دقيقتان لدعوة اللاعب، وتبدأ الجولة تلقائيًا عند دخوله.</li>
+<li>المطارد يفوز إذا أمسك بالفقمة أو انتهى وقت الجولة. الفقمة تفوز إذا خرجت. الفائز يقدر يكمل في المرحلة التالية ضد الكمبيوتر بنفس دوره.</li>
+<li>الدردشة للاعبين أثناء الجولة. نقاط السمك لا تدخل في ترتيب القروب.</li></ol>
+<button type="button" id="rulesClose">رجوع للعبة</button>
+</dialog></main>
+</body>
+</html>

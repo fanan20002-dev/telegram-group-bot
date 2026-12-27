@@ -187,7 +187,7 @@ async function playFinish(s, manual=false){
   .catch(()=>null)
  try{
   finishFx=effect('bell')||[]
-  const [buffer]=await Promise.all([Promise.race([track,pause(3200).then(()=>null)]),pause(540)])
+  const [buffer]=await Promise.all([Promise.race([track,pause(5700).then(()=>null)]),pause(540)])
   if(!active())return
   if(buffer){
    const source=audio.createBufferSource()
@@ -198,21 +198,7 @@ async function playFinish(s, manual=false){
     source.start()
     setTimeout(resolve,Math.ceil(buffer.duration*1000)+400)
    })
-  }else{
-   // Never send a player's name to a network voice provider.
-   const synth=window.speechSynthesis
-   const voice=synth?.getVoices().find(v=>v.localService&&/^ar(?:-|$)/i.test(v.lang))
-   if(voice&&window.SpeechSynthesisUtterance){
-    const utterance=new window.SpeechSynthesisUtterance(s.announcement.speech)
-    utterance.voice=voice;utterance.lang=voice.lang;job.speech=utterance
-    await new Promise(resolve=>{
-     utterance.onend=utterance.onerror=resolve
-     synth.speak(utterance)
-     setTimeout(()=>{if(active()&&job.speech){synth.cancel();resolve()}},7200)
-    })
-    job.speech=null
-   }else if(manual)notice('الصوت العربي غير متاح الآن، والنتيجة ظاهرة على الشاشة.')
-  }
+  }else if(manual)notice('صوت المذيع غير متاح الآن. النتيجة ظاهرة، ويمكنك تجربة سماعها مرة ثانية.')
   if(active()&&s.announcement.outcome==='win')finishFx=effect('applause')||[]
  }catch{
   if(active()&&s.announcement.outcome==='win')finishFx=effect('applause')||[]

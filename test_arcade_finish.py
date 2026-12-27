@@ -1,15 +1,14 @@
 """Winner announcement and audio authorization for completed XO rounds."""
-import base64
-import io
 import time
 import unittest
-import wave
 from collections import deque
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
 
 import arcade_live as live
 import arcade_v3 as arcade
+import arcade_private as private
+import bank_narrator
 import arena_finish as ending
 
 
@@ -47,25 +46,37 @@ class FinishTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(live.Denied):
             await self.act()
         self.room.update(ended="تعادل", announcement=ending.result(None,1), phase="finishing")
-        with patch.object(ending,"speech_wav",return_value="test-fixture") as synth:
+        with patch.object(ending,"xo_result_wav",return_value="test-fixture") as synth:
             self.assertEqual(await self.act(1),{"wav":"test-fixture"})
             self.assertEqual(await self.act(2),{"wav":"test-fixture"})
             for uid, stamp in [(3,"round-a"),(1,"old-round")]:
                 with self.assertRaises(live.Denied):
                     await self.act(uid,stamp)
-            synth.assert_called_once_with("انتهت المباراة بالتعادل.")
+            synth.assert_called_once_with(self.room["announcement"],"اللاعب أو")
             self.core.enabled=lambda _:False
             with self.assertRaises(live.Denied):
                 await self.act()
 
-    def test_arabic_voice_wav_and_display_name_cleanup(self):
-        event=ending.result(2,1,"⭐ نورة\u202e ⭐")
-        self.assertEqual(event["speech"],"الفائز هو: نورة.")
-        encoded=ending.speech_wav(event["speech"])
-        self.assertTrue(encoded)
-        with wave.open(io.BytesIO(base64.b64decode(encoded))) as clip:
-            self.assertEqual((clip.getnchannels(),clip.getsampwidth()),(1,2))
-            self.assertGreater(clip.getnframes(),clip.getframerate())
-            self.assertLess(clip.getnframes(),3*clip.getframerate())
-        self.assertEqual(ending.result(None,1)["outcome"],"draw")
-        self.assertIn("اللاعب إكس",ending.result(1,1,"✨")["speech"])
+    def test_xo_uses_exact_bank_provider_and_does_not_cache_unavailable_audio(self):
+        ending._bank_result_audio.cache_clear()
+        self.addCleanup(ending._bank_result_audio.cache_clear)
+        with patch.object(bank_narrator,"audio",side_effect=[None,None,"wav"]) as synth:
+            event=ending.result(2,1,"⭐ نورة\u202e ⭐")
+            self.assertEqual(event["speech"],"الفائز هو: نورة.")
+            self.assertIsNone(ending.xo_result_wav(event,"اللاعب أو"))
+            self.assertEqual(ending.xo_result_wav(event,"اللاعب أو"),"wav")
+            self.assertEqual(ending.xo_result_wav(event,"اللاعب أو"),"wav")
+        self.assertEqual([c.args[0] for c in synth.call_args_list],
+                         ["الفائز هو: نورة.","الفائز هو: اللاعب أو.","الفائز هو: نورة."])
+
+    async def test_solo_xo_only_accepts_a_fixed_outcome_and_same_provider(self):
+        app=NS(live=NS(valid_page=lambda page:page=="signed-page"))
+        request={"action":"xo_practice_audio","page":"signed-page","outcome":"loss","speech":"do not read"}
+        ending._bank_result_audio.cache_clear()
+        self.addCleanup(ending._bank_result_audio.cache_clear)
+        with patch.object(bank_narrator,"audio",return_value="same-voice") as synth:
+            self.assertEqual(await private.dispatch(app,None,1,request,live.Denied),{"wav":"same-voice"})
+            synth.assert_called_once_with(ending.PRACTICE_PHRASES["loss"])
+        for invalid in (dict(request,outcome="arbitrary"),dict(request,outcome=[]),dict(request,page="")):
+            with self.assertRaises(live.Denied):
+                await private.dispatch(app,None,1,invalid,live.Denied)

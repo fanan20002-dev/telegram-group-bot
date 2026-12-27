@@ -3,7 +3,7 @@ import logging
 import sqlite3
 
 log=logging.getLogger("groupbot.game_usage")
-GAMES=("farm","xo","million","pool","carrom","memory","color_control","question_bank")
+GAMES=("farm","xo","million","pool","carrom","memory","color_control","question_bank","seal")
 ROOM_GAMES=("xo","million","pool","carrom","color_control","question_bank")
 
 
@@ -145,7 +145,9 @@ def add_lounge(db,cid,uid,action,view):
                 view["playerCounts"]=totals(db,cid)
         elif private and action=="xo_practice" and view.get("xoPractice") is True:
             record(db,cid,"xo",(uid,))
-        if action in ("state","memory_start","xo_practice"):
+        elif private and action=="seal_practice" and view.get("sealPractice") is True:
+            record(db,cid,"seal",(uid,))
+        if action in ("state","memory_start","xo_practice","seal_practice"):
             view["uniqueGameUsers"]=unique_total(db)
     except sqlite3.Error:
         log.warning("Lounge player count unavailable")
