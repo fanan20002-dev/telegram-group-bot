@@ -4175,6 +4175,9 @@ async def start(update, context):
             return await card_studio.launch(update, context)
         if context.args and context.args[0] == "apps":
             return await member_services.show_hub(update, context)
+        if context.args and context.args[0] == "games":
+            from arcade_private import entry
+            return await entry(update, context)
         if context.args and context.args[0] in ("study","gpa","prayer","notes"):
             return await member_services.student_services.command(update, context, context.args[0])
         # Deep-link from an external group opens the isolated external-owner panel directly.
@@ -20167,6 +20170,12 @@ async def weekly_group_ad_worker(app):
     """Deliver the regular announcement and the owner-approved one-off at 21:00 Riyadh."""
     tz = ZoneInfo("Asia/Riyadh")
     ad_text = MADAR_INTRO_TEXT
+    bot_url = "https://t.me/" + (app.bot.username or "khaled211_bot")
+    # Public group messages use URL buttons; the actual mini apps launch in the bot's private chat.
+    markup = InlineKeyboardMarkup([
+        [InlineKeyboardButton("التطبيقات التفاعلية", url=f"{bot_url}?start=apps")],
+        [InlineKeyboardButton("الألعاب التفاعلية", url=f"{bot_url}?start=games")],
+    ])
     one_off_targets = (datetime(2026, 12, 31, 21, 0, tzinfo=tz),)
     while True:
         try:
@@ -20201,6 +20210,7 @@ async def weekly_group_ad_worker(app):
                         chat_id=chat_id,
                         text=ad_text,
                         parse_mode="HTML",
+                        reply_markup=markup,
                         disable_web_page_preview=True
                     )
                     db.execute(
