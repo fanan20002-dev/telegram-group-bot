@@ -14,6 +14,8 @@ from difflib import SequenceMatcher
 import html
 import staff_start_welcome
 import bot_rating
+import runtime_memory
+import weekly_ad_schedule
 import io
 import httpx
 import group_memory
@@ -82,23 +84,7 @@ def _resolve_database_path():
     # A startup snapshot protects against accidental schema/code changes. Keep only three recent snapshots.
     if os.path.isfile(target) and os.path.getsize(target) > 0:
         try:
-            backup_dir = os.path.join(parent, ".bot_backups")
-            os.makedirs(backup_dir, mode=0o700, exist_ok=True)
-            os.chmod(backup_dir, 0o700)
-            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            backup_path = os.path.join(backup_dir, f"bot_prestart_{stamp}.db")
-            src = sqlite3.connect(target, timeout=30)
-            dst = sqlite3.connect(backup_path, timeout=30)
-            try:
-                src.backup(dst)
-            finally:
-                dst.close()
-                src.close()
-            os.chmod(backup_path, 0o600)
-            backups = sorted((os.path.join(backup_dir, n) for n in os.listdir(backup_dir) if n.startswith("bot_prestart_") and n.endswith(".db")), key=os.path.getmtime, reverse=True)
-            for stale in backups[3:]:
-                try: os.remove(stale)
-                except OSError: pass
+            backup_security.keep_local_snapshot(target, kind="prestart")
         except Exception:
             log.exception("Automatic pre-start database backup failed; continuing without modifying existing records")
     return target
@@ -705,6 +691,7 @@ CREATE TABLE IF NOT EXISTS member_daily_reports_sent(
     chat_id INTEGER NOT NULL, activity_date TEXT NOT NULL, sent_at TEXT NOT NULL,
     PRIMARY KEY(chat_id,activity_date)
 );
+CREATE TABLE IF NOT EXISTS bot_ad_completed_slots (ad_date TEXT PRIMARY KEY, completed_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS bot_ad_deliveries (chat_id INTEGER NOT NULL, ad_date TEXT NOT NULL, sent_at TEXT NOT NULL, PRIMARY KEY(chat_id, ad_date));
 """)
 db.commit()
@@ -20418,7 +20405,6 @@ async def weekly_group_ad_worker(app):
     ])
     moved_date = datetime(2026, 12, 27, tzinfo=tz).date()
     moved_until = datetime(2026, 12, 27, 13, 0, tzinfo=tz)
-    one_off_targets = (datetime(2026, 12, 31, 21, 0, tzinfo=tz),)
     while True:
         try:
             current = datetime.now(tz)
@@ -20439,18 +20425,19 @@ async def weekly_group_ad_worker(app):
                     )
                     db.commit()
                     external_now = followup.rowcount == 1
-            days_until_sunday = (6 - current.weekday()) % 7
-            target_date = current.date() + timedelta(days=days_until_sunday)
-            target = datetime.combine(target_date, datetime.min.time(), tzinfo=tz).replace(
-                hour=21, minute=0, second=0, microsecond=0
-            )
-            if target <= current or target.date() == moved_date:
-                target += timedelta(days=7)
-            target = min((target, *(extra for extra in one_off_targets if extra > current)))
             if owner_now or external_now:
                 target = current
             else:
-                await asyncio.sleep(max(1, (target - current).total_seconds()))
+                target = weekly_ad_schedule.next_slot(
+                    current, lambda day: db.execute(
+                        "SELECT 1 FROM bot_ad_completed_slots WHERE ad_date=?", (day,)
+                    ).fetchone() is not None
+                )
+                delay = (target - current).total_seconds()
+                if delay > 0:
+                    # Recompute after waking, including after a long suspension.
+                    await asyncio.sleep(delay)
+                    continue
 
             # The date key allows the approved extra slot but prevents a second send to a group in that slot.
             ad_date = target.date().isoformat()
@@ -20507,6 +20494,10 @@ async def weekly_group_ad_worker(app):
                 log.info("Madar owner immediate announcement date=%s sent=%d failed=%d already_sent=%d unverified=%d",
                          ad_date, sent_count, failed_count, skipped_count, unverified_count)
             else:
+                # A restart before this checkpoint resumes only unsent groups.
+                # An ordinary Telegram send failure does not trigger a second broadcast.
+                db.execute("INSERT OR IGNORE INTO bot_ad_completed_slots VALUES(?,?)", (ad_date, now()))
+                db.commit()
                 log.info("Weekly Madar announcement date=%s sent=%d failed=%d already_sent=%d",
                          ad_date, sent_count, failed_count, skipped_count)
         except asyncio.CancelledError:
@@ -20860,6 +20851,22 @@ async def daily_system_audit_worker(app):
         await asyncio.sleep(24 * 60 * 60)
 
 
+async def runtime_memory_worker(app):
+    high = False
+    while True:
+        reading = runtime_memory.read_usage()
+        if reading:
+            used, limit = reading
+            fraction = used / limit
+            if fraction >= .80 and not high:
+                log.warning("Bot memory usage above threshold: %.0f%% of %d MiB",
+                            fraction * 100, limit // (1024 * 1024))
+                high = True
+            elif fraction < .72:
+                high = False
+        await asyncio.sleep(60)
+
+
 async def academic_reminder_worker(app):
     await academic_calendar.worker(app, DB_PATH)
 
@@ -20892,6 +20899,7 @@ async def post_init(app):
         (daily_system_audit_worker, "daily-system-audit-worker"),
         (member_services.worker, "member-services-clock-calendar-worker"),
         (academic_reminder_worker, "academic-calendar-reminder-worker"),
+        (runtime_memory_worker, "runtime-memory-worker"),
         # Disabled per owner request: stop scheduled morning/evening group greetings.
     ]
     # Application is a library object: do not assign undocumented private attributes.

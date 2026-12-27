@@ -32,6 +32,7 @@ class GulfQuestionVoice:
         opt=ort.SessionOptions()
         opt.intra_op_num_threads=threads;opt.inter_op_num_threads=1
         opt.enable_cpu_mem_arena=False
+        opt.enable_mem_pattern=False
         self.voice=ort.InferenceSession(str(folder/"model.onnx"),sess_options=opt,providers=["CPUExecutionProvider"])
         self.style=np.fromfile(folder/"voices.bin",dtype="<f4").reshape(-1,1,256)
         self.tokens={}

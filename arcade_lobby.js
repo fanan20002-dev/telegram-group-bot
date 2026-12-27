@@ -184,10 +184,6 @@ async function request(action='state', data={}) {
       users.textContent='إجمالي مستخدمي الألعاب: '+num(value.uniqueGameUsers);
     }
     if(value.xoPractice&&solo){startXO();return;}
-    if(value.playerCounts){
-      for(const kind of ['farm','xo','million','pool','carrom','memory','color_control','question_bank'])
-        paintPlayerCount('count-'+kind,value.playerCounts[kind]);
-    }
     if(value.farm){location.assign("/farm/?group="+encodeURIComponent(group));return;}
     if (value.arena) {
       notice(value.joinedByCode?'جارٍ فتح الجلسة…':value.practice?'بدأت الجولة الفردية.':value.game==='bank'?'جارٍ فتح بنك الأسئلة…':'أُرسلت الدعوة في القروب.');
