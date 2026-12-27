@@ -1,0 +1,80 @@
+import ast
+import asyncio
+import sqlite3
+from collections import defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace as Obj
+from unittest.mock import AsyncMock
+
+import staff_start_welcome as welcome
+
+def test_greeting_in_riyadh_escapes_user_and_shows_only_grants():
+    moment = datetime(2026, 12, 27, 22, 59, tzinfo=timezone.utc)
+    value = welcome.greeting(Obj(first_name="<خالد>"), [("<الملتقى>", ["حذف الرسائل"])], moment)
+    assert "&lt;خالد&gt;" in value and "&lt;الملتقى&gt;" in value
+    assert "الاثنين، ٢٨ ديسمبر ٢٠٢٦" in value and "٢٢:٥٩" not in value
+    assert "حذف الرسائل" in value and "الحظر" not in value
+    assert "صلاحياتك الحالية" not in welcome.greeting(Obj(first_name="محمد"), [], moment)
+
+
+def test_telegram_admin_index_checks_scope_and_invalidates():
+    async def run():
+        admin = Obj(user=Obj(id=8, is_bot=False), status="administrator", can_delete_messages=True,
+                    can_restrict_members=False)
+        creator = Obj(user=Obj(id=9, is_bot=False), status="creator")
+        ordinary = Obj(user=Obj(id=10, is_bot=False), status="member", can_delete_messages=True)
+        index = welcome.AdminIndex()
+        bot = Obj(get_chat_administrators=AsyncMock(return_value=[admin, creator, ordinary]))
+        assert await index.matches(bot, 8, {-42: "Group"}) == {-42: ("حذف الرسائل",)}
+        assert await index.matches(bot, 9, {-42: "Group"}) == {-42: ()}
+        assert await index.matches(bot, 10, {-42: "Group"}) == {}
+        assert await index.matches(bot, 8, {}) == {}
+        bot.get_chat_administrators.assert_awaited_once()
+        index.invalidate(-42)
+        bot.get_chat_administrators.return_value = [creator]
+        assert await index.matches(bot, 8, {-42: "Group"}) == {}
+    asyncio.run(run())
+
+
+def test_private_start_does_not_expose_staff_text_to_ordinary_members():
+    source = Path(__file__).with_name("bot.py")
+    nodes = {x.name: x for x in ast.parse(source.read_text()).body if isinstance(x, ast.AsyncFunctionDef)}
+    db = sqlite3.connect(":memory:")
+    db.executescript("""
+    CREATE TABLE external_group_control(chat_id,title,is_external,added_by,is_member,enabled);
+    CREATE TABLE staff_capabilities(user_id,capability,chat_id);
+    CREATE TABLE group_roles(chat_id,user_id,role);
+    INSERT INTO external_group_control VALUES(-1,'ملتقى',0,11,1,1),(-2,'مغلق',0,11,1,0),(-3,'خارجي',1,11,1,1);
+    INSERT INTO staff_capabilities VALUES(21,'members',-1),(21,'members',-2),(21,'members',-3),(21,'unknown',0);
+    """)
+    staff = welcome.AdminIndex()
+    for cid in (-1,-3):
+        staff.remember(cid, [])
+    scope = dict(db=db, defaultdict=defaultdict, asyncio=asyncio, staff_start_welcome=welcome,
+                 _staff_start_admins=staff, can_use_capability=lambda u,c,g: True,
+                 is_owner=lambda u:u==11, is_deputy_owner=lambda u:False,
+                 is_delegated_owner=lambda u:False, is_general_manager=lambda u:False,
+                 is_protection_manager=lambda u:False, external_owner_staff_group_rows=lambda u:[],
+                 STAFF_CAPABILITY_LABELS={"members":"إدارة الأعضاء"},
+                 MADAR_INTRO_TEXT="الترحيب العام\nالخدمات العامة", ChatType=Obj(PRIVATE="private"),
+                 member_services=Obj(public_rows=lambda *a: []), InlineKeyboardMarkup=lambda x:x,
+                 remember_delegated_user=lambda u:None)
+    exec(compile(ast.Module(body=[nodes["staff_start_permissions"],nodes["start"]],type_ignores=[]),
+                 str(source),"exec"),scope)
+    async def run():
+        for uid, expected in ((20,False),(21,True),(11,True)):
+            reply = AsyncMock()
+            u = Obj(effective_user=Obj(id=uid,first_name="خالد"),
+                    effective_chat=Obj(type="private"),effective_message=Obj(reply_text=reply))
+            await scope["start"](u,Obj(args=[],bot=Obj(username="bot")))
+            reply.assert_awaited_once()
+            text = reply.await_args.args[0]
+            assert ("يا خالد" in text) == expected
+            assert "الخدمات العامة" in text
+            if uid == 21:
+                assert "<b>ملتقى:</b> إدارة الأعضاء" in text
+                assert "مغلق" not in text and "خارجي" not in text and "unknown" not in text
+            if uid == 20:
+                assert text == scope["MADAR_INTRO_TEXT"]
+    asyncio.run(run())

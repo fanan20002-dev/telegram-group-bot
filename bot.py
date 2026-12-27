@@ -12,6 +12,7 @@ import random
 import json
 from difflib import SequenceMatcher
 import html
+import staff_start_welcome
 import io
 import httpx
 import group_memory
@@ -1406,6 +1407,7 @@ def capability_group_ids(uid, capability):
 
 
 _telegram_admin_cache = {}
+_staff_start_admins = staff_start_welcome.AdminIndex()
 
 async def is_telegram_group_admin(bot, uid, chat_id):
     """تحقق من صلاحية مشرف Telegram مع ذاكرة مؤقتة قصيرة لتجنب طلب API لكل رسالة."""
@@ -2568,6 +2570,7 @@ async def sync_group_link_record(bot, chat_id, *, member_event=False):
         owner_id, owner_name, owner_username = None, "", ""
         try:
             admins = await bot.get_chat_administrators(chat_id)
+            _staff_start_admins.remember(chat_id, admins)
             creator = next((a.user for a in admins if getattr(a, "status", "") == "creator"), None)
             if creator:
                 owner_id = int(creator.id)
@@ -4281,6 +4284,67 @@ async def penalties_cmd(update, context):
         )
 
 
+async def staff_start_permissions(bot, uid):
+    """Select only explicit, relevant grants for this private greeting."""
+    primary = is_owner(uid)
+    eligible = (primary or is_deputy_owner(uid) or is_delegated_owner(uid)
+                or is_general_manager(uid) or is_protection_manager(uid))
+    rows = db.execute(
+        "SELECT chat_id,title,is_external,added_by FROM external_group_control WHERE chat_id<0 "
+        "AND is_member=1 AND enabled=1 ORDER BY title,chat_id"
+    ).fetchall()
+    groups = {int(cid): (title or "قروب مسجّل", bool(external), added_by) for cid,title,external,added_by in rows}
+    scoped = defaultdict(list)
+    botwide = []
+    group_caps = {"games","tag","publish","protection","media_links","members","welcome","stats",
+                  "settings","mass_ban","message_lock","reentry","join_approval"}
+    for cap, cid in db.execute(
+            "SELECT capability,chat_id FROM staff_capabilities WHERE user_id=? ORDER BY capability,chat_id", (uid,)):
+        label = STAFF_CAPABILITY_LABELS.get(cap)
+        if not label:
+            continue
+        if cid in groups and not groups[cid][1] and can_use_capability(uid,cap,cid):
+            scoped[cid].append(label)
+        elif not cid and can_use_capability(uid,cap,0):
+            if cap in group_caps:
+                for gid in sorted(capability_group_ids(uid,cap)):
+                    if gid in groups and not groups[gid][1] and can_use_capability(uid,cap,gid):
+                        scoped[gid].append(label)
+            else:
+                botwide.append(label)
+    role_groups = db.execute("SELECT chat_id,role FROM group_roles WHERE user_id=?", (uid,)).fetchall()
+    role_labels = {"delete":"حذف الرسائل","mute":"الكتم","unmute":"فك الكتم","kick":"طرد الأعضاء",
+                   "ban":"الحظر","unban":"فك الحظر","pin":"التثبيت","protection":"أوامر الحماية",
+                   "manage_roles":"إدارة الرتب","logs":"السجلات","welcome":"إعدادات الترحيب","stats":"الإحصائيات"}
+    for cid, role in role_groups:
+        if cid in groups and not groups[cid][1]:
+            try:
+                member = await asyncio.wait_for(bot.get_chat_member(chat_id=cid,user_id=uid), timeout=.4)
+                status = str(getattr(member,"status",""))
+                present = status in ("member","administrator","creator") or (
+                    status == "restricted" and getattr(member,"is_member",False))
+            except Exception:
+                present = False
+            if present:
+                scoped[cid].extend(role_labels[k] for k in sorted(GROUP_ROLE_PERMISSIONS.get(role, ()))
+                                   if k in role_labels)
+    external_staff = external_owner_staff_group_rows(uid)
+    eligible = eligible or bool(external_staff) or any(ext and owner == uid for _, ext, owner in groups.values())
+    for cid, _ in external_staff:
+        for cap,label in EXTERNAL_OWNER_CAPS.items():
+            if external_owner_can(uid,cid,cap) and (
+                    cap not in {"protection","tag"} or external_group_cap_enabled(cid,cap)):
+                scoped[cid].append(label)
+    if not primary:
+        current_admin = await _staff_start_admins.matches(bot,uid,groups)
+        eligible = eligible or bool(current_admin)
+        for cid, permissions in current_admin.items():
+            scoped[cid].extend(permissions)
+    rights = [("في البوت", botwide)] if botwide else []
+    rights.extend((title, scoped[cid]) for cid,(title,_,_) in groups.items() if scoped.get(cid))
+    return eligible or bool(rights), rights
+
+
 async def start(update, context):
     remember_delegated_user(update.effective_user)
     if update.effective_chat.type == ChatType.PRIVATE:
@@ -4327,8 +4391,16 @@ async def start(update, context):
                 f"🆘 الدعم الفني — {group_row[0] if group_row else support_chat_id}\nاكتب وصف المشكلة التي تواجهها مع البوت. أرسل /cancel للإلغاء."
             )
             return
+        intro_text = MADAR_INTRO_TEXT
+        try:
+            eligible, rights = await staff_start_permissions(context.bot, update.effective_user.id)
+            if eligible:
+                intro_text = (staff_start_welcome.greeting(update.effective_user, rights)
+                              + "\n\n" + MADAR_INTRO_TEXT.split("\n", 1)[1])
+        except Exception:
+            log.exception("Could not determine staff welcome for /start")
         await update.effective_message.reply_text(
-            MADAR_INTRO_TEXT,
+            intro_text,
             parse_mode="HTML",
             disable_web_page_preview=True,
             reply_markup=InlineKeyboardMarkup(member_services.public_rows(update.effective_chat.type == ChatType.PRIVATE, context.bot.username))
@@ -7137,6 +7209,8 @@ async def chat_member_handler(update, context):
     old = cm.old_chat_member.status
     new = cm.new_chat_member.status
     member = cm.new_chat_member.user
+    if old != new and (old in ("creator", "administrator") or new in ("creator", "administrator")):
+        _staff_start_admins.invalidate(chat_id)
     membership_actor = getattr(cm, "from_user", None)
     try:
         moderation_register.observe(db, cm)
