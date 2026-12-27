@@ -1,10 +1,47 @@
 'use strict';
 const tg = window.Telegram?.WebApp;
 const pageId=window.crypto?.randomUUID?.()??(Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2));
-const group = new URLSearchParams(location.search).get('group');
+const query=new URLSearchParams(location.search);
+const solo=query.get('mode')==='solo';
+const group=solo?'private':query.get('group');
 const $ = (id) => document.getElementById(id);
 let game = null, screen = 'lobby', busy = false, denied = false, coverTimer;
 let deadline = 0, displayed, displayUrgent, audio, enabled = true;
+if(solo){
+  $('soloCards').hidden=false;
+  $('groupCards').hidden=true;
+  $('joinCodeForm').hidden=true;
+  document.querySelector('nav').hidden=true;
+  document.querySelector('header .eyebrow').textContent='ألعابك في الخاص';
+  document.querySelector('header p').textContent='العب فردي أو ضد الكمبيوتر. الجولات الجماعية تبدأ من قروب مفعّل فقط.';
+  $('status').textContent='جارٍ تجهيز ألعابك…';
+}
+const lines=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+let xoCells=[], xoLocked=false, xoTimer;
+const xoWinner=()=>lines.map(l=>xoCells[l[0]]&&l.every(i=>xoCells[i]===xoCells[l[0]])?xoCells[l[0]]:'').find(Boolean)||'';
+function drawXO(){
+  $('soloXO').hidden=screen!=='xo';
+  if(screen!=='xo')return;
+  const won=xoWinner(),full=xoCells.every(Boolean);
+  $('xoStatus').textContent=won==='X'?'فزت!':won==='O'?'فاز الكمبيوتر.':full?'تعادل.':xoLocked?'دور الكمبيوتر…':'دورك: اختر خانة.';
+  $('xoBoard').replaceChildren(...xoCells.map((x,i)=>{
+    const b=document.createElement('button');b.type='button';b.textContent=x||'·';
+    b.setAttribute('aria-label','خانة '+num(i+1)+(x?' '+x:''));b.disabled=xoLocked||full||Boolean(won||x);
+    b.onclick=()=>{xoCells[i]='X';xoLocked=true;drawXO();
+      if(!xoWinner()&&!xoCells.every(Boolean))xoTimer=setTimeout(()=>{
+        if(screen!=='xo')return;
+        const free=xoCells.map((v,n)=>v?-1:n).filter(n=>n>=0);
+        const step=(sign)=>free.find(n=>{xoCells[n]=sign;const hit=xoWinner()===sign;xoCells[n]='';return hit;});
+        const move=step('O')??step('X')??(free.includes(4)?4:free[Math.floor(Math.random()*free.length)]);
+        if(move!==undefined)xoCells[move]='O';xoLocked=false;drawXO();
+      },400);
+    };
+    return b;
+  }));
+}
+function startXO(){clearTimeout(xoTimer);screen='xo';xoCells=Array(9).fill('');xoLocked=false;notice('');render();}
+$('xoAgain').onclick=startXO;
+$('xoBack').onclick=()=>{clearTimeout(xoTimer);game=null;screen='lobby';render()};
 try { enabled = localStorage.arenaAudio !== 'off'; } catch {}
 const board = $('board');
 const cells = Array.from({length:12}, (_, i) => {
@@ -96,6 +133,7 @@ function notice(s) { $('status').textContent = s; }
 function render() {
   $('lobby').hidden = denied || screen !== 'lobby';
   $('memory').hidden = denied || screen !== 'memory' || !game;
+  drawXO();
   document.querySelectorAll('[data-game]').forEach(b => { b.disabled = busy; });
   if (!game) return;
   paintPlayerCount('gamePlayerCount',game.playerCount);
@@ -113,7 +151,7 @@ function render() {
   renderClock();
 }
 async function request(action='state', data={}) {
-  if (busy || document.hidden || !tg?.initData || !group) return;
+  if (busy || document.hidden || !tg?.initData || !group || screen==='xo') return;
   busy = true;
   render();
   clearTimeout(coverTimer);
@@ -168,6 +206,7 @@ async function request(action='state', data={}) {
 document.querySelectorAll('[data-game]').forEach(b => b.onclick = () => {
   if (busy||denied) return;
   Promise.resolve(unlock()).then(()=>effect('enter'));
+  if(solo&&b.dataset.game==='xo_practice'){startXO();return;}
   request(b.dataset.game,b.dataset.size?{size:Number(b.dataset.size)}:{});
 });
 document.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => {
@@ -197,7 +236,7 @@ document.addEventListener('visibilitychange', () => {
   else { if(screen==='memory')unlock(); request(); }
 });
 if (!tg?.initData || !group) {
-  notice('افتح الصالة من /games داخل قروبك في تيليجرام.');
+  notice(solo?'افتح الألعاب التفاعلية من خاص البوت في تيليجرام.':'افتح الصالة من /games داخل قروبك في تيليجرام.');
 } else {
   denied = true;
   request();

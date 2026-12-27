@@ -211,6 +211,24 @@ async def start(up,ctx):
         sent=await send_card(s,"lobby","💰 مسابقة المليون · مواجهة بين لاعبين | ٢٥ سؤالًا\nافتح اللعبة للموافقة خلال دقيقة. تبدأ عند انضمام اللاعبين. الجوائز افتراضية فقط.",live.invitation(s,"million"));s["mid"]=sent.message_id;s["deadline"]=time.monotonic()+60
         arm(s,60,begin)
     except Exception:drop(cid);raise
+def private_room(chat,bot,user):
+    cid=chat.id
+    if type(cid) is not int or cid!=user.id or cid<=0 or chat.type!="private":
+        raise ValueError("invalid private game scope")
+    s=dict(cid=cid,chat=chat,bot=bot,id=token(),stamp=token(),starter=user.id,
+           mode=None,phase="lobby",round=0,players={},mid=0,visual=False)
+    SESSIONS[cid]=s
+    try:
+        db().execute("INSERT INTO tg_million_games(chat_id,session,started_at,status,starter) VALUES(?,?,?,'lobby',?)",
+                     (cid,s["id"],now(),user.id));db().commit()
+        live.invitation(s,"million")
+        s["deadline"]=time.monotonic()+60
+        arm(s,60,begin)
+    except BaseException:
+        if SESSIONS.get(cid) is s:drop(cid)
+        raise
+    return s
+
 async def begin(s):
     million_result_voice.warm()
     if not running(s) or s["phase"]!="lobby":return
@@ -410,7 +428,7 @@ async def finish(s,why,cancelled=False,resigned=None):
             elif p["status"]=="active":
                 wallet.settle(p,"duel_tie" if s["duelTie"] else "completed")
             persist(s,uid,p)
-        earned=rank_events(s,s["duelWinner"],resigned) if len(rows)==DUEL_SEATS else []
+        earned=rank_events(s,s["duelWinner"],resigned) if s["cid"]<0 and len(rows)==DUEL_SEATS else []
         s["rankChanges"]={uid:points for uid,_,_,points in earned}
         db().commit()
         for uid,name,before,points in earned:A.extra.score_changed(s["cid"],uid,name,before,before+points)

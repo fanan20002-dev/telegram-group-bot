@@ -326,7 +326,7 @@ def finish(s,winner=None,tie_draw=False):
     if winner is not None:
         name=spoken_name(s["players"][winner]["name"],"المتسابق")
         speak(s,f"انتهت مسابقة بنك الأسئلة. مبارك لك يا {name}، أنت الفائز!")
-        if winner!=COMPUTER_ID:s["photo_job"]=asyncio.create_task(photo(s,winner))
+        if s["cid"]<0 and winner!=COMPUTER_ID:s["photo_job"]=asyncio.create_task(photo(s,winner))
     stop(s,"انتهت المسابقة.")
 
 
@@ -338,7 +338,7 @@ def view(s,uid,client_roster=None):
     finalists=s.get("finalists",())
     show_question=p is not None and (not finalists or uid in finalists)
     waiting=bool(p and not finalists and s["phase"] in CHAT_PHASES and p.get("first_round",1)>s["round"] and s["round"]>0)
-    chat_live=s["phase"] in CHAT_PHASES and p is not None
+    chat_live=s["cid"]<0 and s["phase"] in CHAT_PHASES and p is not None
     chat=[dict(name=s["players"].get(sender,{}).get("name","لاعب"),mine=sender==uid,text=text) for sender,text in list(s["messages"])[-14:]] if chat_live else []
     people=[dict(name=p["name"],score=p["correct"],host=u==s["host"],computer=u==COMPUTER_ID,left=u in s["departed"]) for u,p in s["players"].items()] if client_roster!=s["roster_version"] else None
     return dict(phase=s["phase"], stamp=s.get("stamp",s["id"]), match=s["id"],
@@ -353,7 +353,7 @@ def view(s,uid,client_roster=None):
         correct=s.get("correct") if show_question and result else None, applauseIn=(s["applause_at"]-time.monotonic()) if s.get("applause_at") else None, winner=winner["name"] if winner else None,
         winnerScore=winner["correct"] if winner else None,winnerComputer=s.get("win")==COMPUTER_ID,
         leaders=[dict(name=s["players"][u]["name"],points=s["players"][u]["correct"]) for u in ranked_ids[:8] if s["players"][u]["correct"]],
-        share=f"https://t.me/{s['bot'].username}?start=arena_{s['id']}" if p and can_join(s,uid) else None)
+        share=f"https://t.me/{s['bot'].username}?start=arena_{s['id']}" if s["cid"]<0 and p and can_join(s,uid) else None)
 
 
 async def play(A,s,user,action,body,denied):

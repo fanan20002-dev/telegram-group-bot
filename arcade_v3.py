@@ -45,7 +45,7 @@ def kb(rows):return InlineKeyboardMarkup(rows)
 def nonce():return uuid.uuid4().hex[:16]
 def groupchat(chat):return bool(chat and chat.type in (ChatType.GROUP,ChatType.SUPERGROUP))
 async def valid(bot,chat,user):return await CORE["game_valid_player"](bot,chat,user)
-def enabled(cid):return CORE["game_enabled"](cid)
+def enabled(cid):return (type(cid) is int and cid>0) or CORE["game_enabled"](cid)
 async def say(update,text,**kw):
     q=update.callback_query
     if q:
@@ -410,6 +410,11 @@ async def command(update,context):
     msg=update.effective_message
     if not msg or not getattr(msg,"text",None):return
     cmd=msg.text.split()[0].split("@",1)[0].lstrip("/").lower()
+    if getattr(update.effective_chat,"type",None)==ChatType.PRIVATE and cmd in ("games","xo","million","pool","carrom"):
+        from arcade_private import entry
+        uid=update.effective_user.id
+        admin=CORE["game_admin_markup"](uid) if cmd=="games" and (CORE["is_owner"](uid) or CORE["game_admin_groups"](uid)) else None
+        return await entry(update,context,admin)
     if cmd in ("xo","million"):
         if groupchat(update.effective_chat) and CORE["chat_text_lock_enabled"](update.effective_chat.id):return
         return await say(update,"افتح /games داخل القروب واختر اللعبة من مركز الألعاب.")

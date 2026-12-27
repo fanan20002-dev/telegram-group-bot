@@ -305,15 +305,15 @@ function duelFinal(s){
 }
 function million(s){
  const stop=s.host?button('stop','إيقاف المسابقة','secondary action'):''
- const controls=stop+(s.player&&s.status==='active'&&s.phase!=='lobby'?button('resign','انسحاب · خصم ٥ نقاط','secondary action'):'')
+ const controls=stop+(s.player&&s.status==='active'&&s.phase!=='lobby'?button('resign',s.privateSolo?'انسحاب':'انسحاب · خصم ٥ نقاط','secondary action'):'')
  if(s.phase==='lobby'){
   const joined=s.status==='active'
   return walletHUD(s)+'<div class="panel"><div class="beams"><small>الجائزة الكبرى · ريال افتراضي</small><b class="prize">١٬٠٠٠٬٠٠٠</b></div>'+
    '<div class="row status"><span>المتسابقون · '+num(s.count)+' / '+num(s.seats||2)+'</span>'+clock+'</div>'+
    '<div class="rules">'+esc(s.rules.split('\n').slice(2).join('\n'))+'</div><div class="stack">'+
-   (s.replayLobby&&joined?'<strong>بانتظار قبول المنافس أو الانضمام بالدعوة الجديدة</strong>':joined?'<strong>'+(s.canChooseComputer&&!s.mode?'اختر الخصم':'بانتظار المتسابق الثاني')+'</strong>'+button('decline','انسحاب من التسجيل','secondary'):!s.host&&!s.mode?'<strong>بانتظار اختيار منشئ المباراة</strong>':s.count<(s.seats||2)?button('join','أوافق على القسم والشروط'):'<strong>المقعدان ممتلئان</strong>')+
-   (s.canChooseComputer?'<div class="help">'+button('human','👥 ضد لاعب من القروب','secondary')+button('computer','💻 ضد الكمبيوتر')+'</div>':'')+
-   (s.host?button('begin','بدء المسابقة','primary',s.count<(s.seats||2)):'')+stop+'</div></div>'
+   (s.replayLobby&&joined?'<strong>بانتظار قبول المنافس أو الانضمام بالدعوة الجديدة</strong>':joined?'<strong>'+(s.canChooseComputer&&!s.mode?'اختر الخصم':'بانتظار المتسابق الثاني')+'</strong>'+(s.privateSolo?'':button('decline','انسحاب من التسجيل','secondary')):!s.host&&!s.mode?'<strong>بانتظار اختيار منشئ المباراة</strong>':s.count<(s.seats||2)?button('join','أوافق على القسم والشروط'):'<strong>المقعدان ممتلئان</strong>')+
+   (s.canChooseComputer?'<div class="help">'+(s.privateSolo?'':button('human','👥 ضد لاعب من القروب','secondary'))+button('computer','💻 ضد الكمبيوتر')+'</div>':'')+
+   (s.host&&!s.privateSolo?button('begin','بدء المسابقة','primary',s.count<(s.seats||2)):'')+stop+'</div></div>'
  }
  if(s.phase==='reading'||s.phase==='publishing'){
   const reading=s.phase==='reading'

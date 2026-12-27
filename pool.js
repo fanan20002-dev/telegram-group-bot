@@ -395,8 +395,8 @@ function render(){
  document.body?.classList?.toggle('match-active',!lobby&&!end);
  if(lobby){
   $('lobbyTitle').textContent=s.host?'اختر خصمك':'تحدي البلياردو في القروب';
-  $('lobbyInfo').textContent=s.mode==='human'?'بانتظار لاعب من القروب.':'اللعب ضد لاعب أو الكمبيوتر؛ أول من ينهي ٨ قانونيًا يفوز.';
-  $('human').hidden=!s.host;$('computer').hidden=!s.host;$('cancel').hidden=!s.host;
+  $('lobbyInfo').textContent=s.mode==='human'?'بانتظار لاعب من القروب.':s.privateSolo?'اللعب ضد الكمبيوتر؛ أول من ينهي ٨ قانونيًا يفوز.':'اللعب ضد لاعب أو الكمبيوتر؛ أول من ينهي ٨ قانونيًا يفوز.';
+  $('human').hidden=!!s.privateSolo||!s.host;$('computer').hidden=!s.host;$('cancel').hidden=!s.host;
   $('join').hidden=s.member||s.mode!=='human'||s.count!==1;$('invite').hidden=!s.host||s.invitePosted||s.mode!=='human';
  }
  $('myName').textContent=s.myName;$('theirName').textContent=s.otherName;
