@@ -4139,6 +4139,23 @@ async def get_verified_active_watched_groups(bot, limit=None):
 
 # Personal study assistant commands and reminder workflows removed.
 
+MADAR_INTRO_TEXT = (
+    "🔰 <b>أهلًا بك في مدار القروبات</b>\n"
+    "بوت تيليجرام لإدارة القروبات وحمايتها، مع تطبيقات يومية وألعاب تفاعلية للأعضاء.\n\n"
+    "🛡️ <b>خدمات المشرفين:</b> إدارة الأعضاء والصلاحيات وطلبات الانضمام، الحماية والإشراف، "
+    "سجل العمليات والتنبيهات، والإحصائيات والردود الآلية.\n\n"
+    "👥 <b>للأعضاء قسمان:</b>\n"
+    "📱 <b>التطبيقات التفاعلية:</b> التقويم الجامعي (انتظام وعن بُعد)، ذكّرني، الأذكار، "
+    "التقويم الهجري والميلادي، الساعة الرقمية، و«بطاقتك» لتصميم الدعوات والتهاني.\n"
+    "🎮 <b>الألعاب التفاعلية:</b> بنك الأسئلة، مسابقة المليون، بلياردو 8-Ball، الكيرم، إكس أو، ومزرعتي.\n\n"
+    "⚙️ <b>طريقة التشغيل</b>\n"
+    "• <b>في الخاص:</b> افتح مدار القروبات (<a href=\"https://t.me/khaled211_bot\">مدار القروبات</a>) "
+    "واضغط «ابدأ» للوصول إلى التطبيقات واللعب الفردي.\n"
+    "• <b>في القروب:</b> أضف البوت وعيّنه مشرفًا. استخدم /panel لفتح لوحة الإدارة، "
+    "أو /games لبدء جولة جماعية."
+)
+
+
 async def start(update, context):
     remember_delegated_user(update.effective_user)
     if update.effective_chat.type == ChatType.PRIVATE:
@@ -4179,17 +4196,9 @@ async def start(update, context):
             )
             return
         await update.effective_message.reply_text(
-            "🔰 مــرحــبــاً بــك فــي بــوت حــمــايــة ومــســاعــدة الــقــروبــات\n\n"
-            "منصة متكاملة لإدارة القروبات وتعزيز الحماية والتنظيم، صُممت لتسهيل المهام الإدارية وتوفير أدوات تحكم ومتابعة فعّالة.\n\n"
-            "أبرز الخدمات:\n"
-            "🔹 إدارة القروبات والأعضاء والصلاحيات.\n"
-            "🔹 أنظمة الحماية والإشراف.\n"
-            "🔹 إدارة طلبات الانضمام.\n"
-            "🔹 سجل العمليات والتنبيهات.\n"
-            "🔹 الإحصائيات والردود الآلية.\n\n"
-            "⚙️ للوصول إلى لوحة الإدارة وإدارة الخدمات، استخدم الأمر:\n\n"
-            "/panel\n\n"
-            "✨ حــمــايــة مــوثــوقــة، وإدارة مــنــظــمــة، وتــحــكــم أكــثــر كــفــاءة.",
+            MADAR_INTRO_TEXT,
+            parse_mode="HTML",
+            disable_web_page_preview=True,
             reply_markup=InlineKeyboardMarkup(member_services.public_rows(update.effective_chat.type == ChatType.PRIVATE, context.bot.username))
         )
     else:
@@ -20152,11 +20161,7 @@ async def global_ban_enforcement_worker(app):
 async def weekly_group_ad_worker(app):
     """Send one bot advertisement every Monday at 22:00 Riyadh time to active internal and external groups."""
     tz = ZoneInfo("Asia/Riyadh")
-    ad_text = (
-        "🔰 بوت حماية ومساعدة القروبات\n\n"
-        "إدارة منظمة وحماية للقروبات، مع أدوات لإدارة الأعضاء والإشراف وطلبات الانضمام وسجل العمليات.\n\n"
-        "للتعرّف على البوت: @khaled211_bot"
-    )
+    ad_text = MADAR_INTRO_TEXT
     while True:
         try:
             current = datetime.now(tz)
@@ -20176,16 +20181,19 @@ async def weekly_group_ad_worker(app):
                 "SELECT chat_id FROM external_group_control WHERE is_external=1 AND is_member=1 AND enabled=1"
             ).fetchall()
             external_ids = {int(r[0]) for r in external_rows} - internal_ids
+            sent_count = failed_count = skipped_count = 0
             for chat_id in sorted(internal_ids | external_ids):
                 if db.execute(
                     "SELECT 1 FROM bot_ad_deliveries WHERE chat_id=? AND ad_date=?",
                     (chat_id, ad_date)
                 ).fetchone():
+                    skipped_count += 1
                     continue
                 try:
                     await app.bot.send_message(
                         chat_id=chat_id,
                         text=ad_text,
+                        parse_mode="HTML",
                         disable_web_page_preview=True
                     )
                     db.execute(
@@ -20193,11 +20201,15 @@ async def weekly_group_ad_worker(app):
                         (chat_id, ad_date, now())
                     )
                     db.commit()
+                    sent_count += 1
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
+                    failed_count += 1
                     log.warning("Weekly Monday group ad failed chat=%s: %s", chat_id, exc)
                 await asyncio.sleep(0.15)
+            log.info("Weekly Madar announcement date=%s sent=%d failed=%d already_sent=%d",
+                     ad_date, sent_count, failed_count, skipped_count)
         except asyncio.CancelledError:
             raise
         except Exception:
