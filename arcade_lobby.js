@@ -178,6 +178,12 @@ async function request(action='state', data={}) {
     }
     denied = false; $('retry').hidden = true;
     if(action==='state')paintFarmShare(value.farmShare);
+    const users=$('uniqueGameUsers');
+    if(users&&Number.isInteger(value.uniqueGameUsers)&&value.uniqueGameUsers>=0){
+      users.hidden=false;
+      users.textContent='إجمالي مستخدمي الألعاب: '+num(value.uniqueGameUsers);
+    }
+    if(value.xoPractice&&solo){startXO();return;}
     if(value.playerCounts){
       for(const kind of ['farm','xo','million','pool','carrom','memory','color_control','question_bank'])
         paintPlayerCount('count-'+kind,value.playerCounts[kind]);
@@ -212,7 +218,6 @@ async function request(action='state', data={}) {
 document.querySelectorAll('[data-game]').forEach(b => b.onclick = () => {
   if (busy||denied) return;
   Promise.resolve(unlock()).then(()=>effect('enter'));
-  if(solo&&b.dataset.game==='xo_practice'){startXO();return;}
   request(b.dataset.game,b.dataset.size?{size:Number(b.dataset.size)}:{});
 });
 document.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => {

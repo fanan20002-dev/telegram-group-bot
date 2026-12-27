@@ -634,7 +634,9 @@ async def dispatch_with_counts(uid,body,token,lounge):
     if lounge:
         if body.get("group")=="private":
             from arcade_private import dispatch as practice
-            return await practice(A,BOT,uid,body,Denied)
+            data=await practice(A,BOT,uid,body,Denied)
+            arcade_usage.add_lounge(A.db(),uid,uid,body.get("action"),data)
+            return data
         data=await A.lounge.dispatch(A,BOT,uid,body,token,Denied)
         # Dispatch has already checked Telegram identity, group and access.
         key=body.get("group")

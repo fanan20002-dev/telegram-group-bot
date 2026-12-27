@@ -32,6 +32,7 @@ class BankTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.db=sqlite3.connect(":memory:")
         self.db.execute("CREATE TABLE tg_arcade_game_users(chat_id, game, user_id, PRIMARY KEY(chat_id,game,user_id))")
+        self.db.execute("CREATE TABLE tg_arcade_unique_players(user_id INTEGER PRIMARY KEY)")
         bank.install(self.db)
         self.bot=Bot();self.cid=-101;self.token="test-token";self.key=lobby.link_key(self.cid,self.token)
         async def valid(bot,chat,user):return (await bot.get_chat_member(chat.id,user.id)).status=="member"

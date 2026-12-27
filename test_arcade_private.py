@@ -34,6 +34,8 @@ class Practice(unittest.IsolatedAsyncioTestCase):
             p=patch.object(obj,attr);p.start();self.addCleanup(p.stop)
         lounge.install(self.db)
         million.install(self.A,{**self.core,"db":self.db,"GAME_LABELS":{}})
+        self.db.execute("CREATE TABLE tg_arcade_v2_score_events(chat_id,game,user_id)")
+        live.arcade_usage.install(self.db)
         self.addAsyncCleanup(self.stop_rooms)
 
     async def stop_rooms(self):
@@ -66,6 +68,15 @@ class Practice(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("shareUrl",farm)
         for action in ("join_code","farm_transfer","farm_message","farm_buy_offer","farm_visit","xo"):
             with self.assertRaises(live.Denied):await self.lounge(action)
+        self.bot.get_chat_member.assert_not_awaited()
+
+    async def test_one_public_count_across_private_games_and_users(self):
+        self.assertEqual((await self.lounge("state"))["uniqueGameUsers"],0)
+        self.assertEqual((await self.lounge("memory_start"))["uniqueGameUsers"],1)
+        self.assertEqual((await self.lounge("xo_practice"))["uniqueGameUsers"],1)
+        self.assertEqual((await self.lounge("state",uid=UID+1))["uniqueGameUsers"],1)
+        self.assertEqual((await self.lounge("xo_practice",uid=UID+1))["uniqueGameUsers"],2)
+        self.assertEqual((await self.lounge("state"))["uniqueGameUsers"],2)
         self.bot.get_chat_member.assert_not_awaited()
 
     async def test_pool_computer_and_no_group_or_third_person(self):
