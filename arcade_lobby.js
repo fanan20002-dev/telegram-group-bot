@@ -16,6 +16,11 @@ if(solo){
   document.querySelector('header .eyebrow').textContent='ألعابك في الخاص';
   document.querySelector('header p').textContent='من الخاص تلعب لحالك أو ضد الكمبيوتر، بدون ما تحتاج تضيف البوت لأي قروب.';
   $('status').textContent='جارٍ تجهيز ألعابك…';
+  document.querySelectorAll('[data-group-help]').forEach(b=>b.onclick=()=>{
+    const dlg=$('groupHelpDialog'), title=b.closest('article')?.querySelector('h2')?.textContent;
+    $('groupHelpTitle').textContent=title?'اللعب الجماعي · '+title:'اللعب الجماعي';
+    if(!dlg.open)dlg.showModal();
+  });
 }
 const lines=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
 let xoCells=[], xoLocked=false, xoTimer;
