@@ -8,6 +8,7 @@ from types import SimpleNamespace as Obj
 from unittest.mock import AsyncMock
 
 import staff_start_welcome as welcome
+import bot_rating
 
 def test_greeting_in_riyadh_escapes_user_and_shows_only_grants():
     moment = datetime(2026, 12, 27, 22, 59, tzinfo=timezone.utc)
@@ -51,7 +52,7 @@ def test_private_start_does_not_expose_staff_text_to_ordinary_members():
     staff = welcome.AdminIndex()
     for cid in (-1,-3):
         staff.remember(cid, [])
-    scope = dict(db=db, defaultdict=defaultdict, asyncio=asyncio, staff_start_welcome=welcome,
+    scope = dict(db=db, bot_rating=bot_rating, defaultdict=defaultdict, asyncio=asyncio, staff_start_welcome=welcome,
                  _staff_start_admins=staff, can_use_capability=lambda u,c,g: True,
                  is_owner=lambda u:u==11, is_deputy_owner=lambda u:False,
                  is_delegated_owner=lambda u:False, is_general_manager=lambda u:False,
@@ -74,11 +75,12 @@ def test_private_start_does_not_expose_staff_text_to_ordinary_members():
             reply.assert_awaited_once()
             text = reply.await_args.args[0]
             buttons = reply.await_args.kwargs["reply_markup"]
-            assert buttons[-2:] == [["التطبيقات التفاعلية"], ["الألعاب التفاعلية"]]
+            assert buttons[-3:-1] == [["التطبيقات التفاعلية"], ["الألعاب التفاعلية"]]
+            assert buttons[-1][0].callback_data == "bot_rating:open"
             if expected:
                 assert buttons[0][0].callback_data == "staff_start_panel" and "فتح اللوحة" in text
             else:
-                assert len(buttons) == 2 and "فتح اللوحة" not in text
+                assert len(buttons) == 3 and "فتح اللوحة" not in text
             assert "يا خالد" in text and "التاريخ:" in text
             assert ("فريق الإدارة والإشراف" in text) == expected
             assert "التطبيقات التفاعلية" in text and "الألعاب التفاعلية" in text and "/games" in text
@@ -97,7 +99,7 @@ def test_staff_panel_button_delegates_to_existing_panel_only_in_private():
                 if isinstance(n, ast.AsyncFunctionDef) and n.name == "callback")
     panel = AsyncMock()
     answer = AsyncMock()
-    scope = dict(time=Obj(perf_counter=lambda: 0), ChatType=Obj(PRIVATE="private"),
+    scope = dict(time=Obj(perf_counter=lambda: 0), bot_rating=bot_rating, ChatType=Obj(PRIVATE="private"),
                  panel=panel, safe_callback_answer=answer)
     exec(compile(ast.Module(body=[node],type_ignores=[]),str(source),"exec"),scope)
     async def run():

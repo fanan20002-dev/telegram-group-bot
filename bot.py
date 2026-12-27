@@ -13,6 +13,7 @@ import json
 from difflib import SequenceMatcher
 import html
 import staff_start_welcome
+import bot_rating
 import io
 import httpx
 import group_memory
@@ -144,6 +145,7 @@ class _ThreadLocalSQLite:
         return getattr(self._connection(), name)
 
 db = _ThreadLocalSQLite()
+bot_rating.initialize(db)
 
 # Personal study assistant tables removed; the bot retains only owner-only administrative AI.
 # University/student portal Mini App schema removed; administration database remains separate.
@@ -3376,6 +3378,7 @@ def panel_markup(uid):
     # لوحة المالك منظمة إلى أقسام واضحة مع الإبقاء على جميع وجهات الأزرار الحالية.
     owner_rows = [
         [InlineKeyboardButton("🎮 مركز الألعاب والترفيه", callback_data="ga:list:0")],
+        [InlineKeyboardButton("⭐ إحصاءات تقييم البوت", callback_data="bot_rating:owner")],
         [InlineKeyboardButton("━━ 🛡️ الحماية وإدارة القروبات ━━", callback_data="noop")],
         [InlineKeyboardButton("🛡️ الحماية والرادار الأمني", callback_data="security"),
          InlineKeyboardButton("👥 إدارة الأعضاء والإشراف", callback_data="administration")],
@@ -4409,6 +4412,7 @@ async def start(update, context):
             intro_body = intro_body.replace("استخدم /panel لفتح لوحة الإدارة، أو /games",
                                             "استخدم /games", 1)
         intro_text = heading + "\n\n" + intro_body
+        rows = rows + [[InlineKeyboardButton(bot_rating.LABEL, callback_data="bot_rating:open")]]
         await update.effective_message.reply_text(
             intro_text,
             parse_mode="HTML",
@@ -20209,6 +20213,10 @@ async def callback(update, context):
     started = time.perf_counter()
     q = update.callback_query
     callback_data = (q.data or "") if q else ""
+    if callback_data.startswith(bot_rating.PREFIX):
+        return await bot_rating.callback(db, update, private_type=ChatType.PRIVATE, is_owner=is_owner,
+                                         keyboard=InlineKeyboardMarkup, button=InlineKeyboardButton,
+                                         answer=safe_callback_answer)
     if callback_data == "staff_start_panel":
         if (update.effective_chat and update.effective_chat.type == ChatType.PRIVATE
                 and update.effective_user and update.effective_chat.id == update.effective_user.id):
