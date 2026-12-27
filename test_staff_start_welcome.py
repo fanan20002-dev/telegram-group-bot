@@ -57,8 +57,11 @@ def test_private_start_does_not_expose_staff_text_to_ordinary_members():
                  is_delegated_owner=lambda u:False, is_general_manager=lambda u:False,
                  is_protection_manager=lambda u:False, external_owner_staff_group_rows=lambda u:[],
                  STAFF_CAPABILITY_LABELS={"members":"إدارة الأعضاء"},
-                 MADAR_INTRO_TEXT="الترحيب العام\nالخدمات العامة", ChatType=Obj(PRIVATE="private"),
-                 member_services=Obj(public_rows=lambda *a: []), InlineKeyboardMarkup=lambda x:x,
+                 MADAR_INTRO_TEXT=ast.literal_eval(next(
+                     n.value for n in ast.parse(source.read_text()).body if isinstance(n,ast.Assign)
+                     and any(isinstance(target,ast.Name) and target.id=="MADAR_INTRO_TEXT" for target in n.targets))), ChatType=Obj(PRIVATE="private"),
+                 member_services=Obj(public_rows=lambda *a: [["التطبيقات التفاعلية"],["الألعاب التفاعلية"]]),
+                 InlineKeyboardMarkup=lambda x:x, InlineKeyboardButton=lambda label, **kw: Obj(text=label, **kw),
                  remember_delegated_user=lambda u:None)
     exec(compile(ast.Module(body=[nodes["staff_start_permissions"],nodes["start"]],type_ignores=[]),
                  str(source),"exec"),scope)
@@ -70,13 +73,39 @@ def test_private_start_does_not_expose_staff_text_to_ordinary_members():
             await scope["start"](u,Obj(args=[],bot=Obj(username="bot")))
             reply.assert_awaited_once()
             text = reply.await_args.args[0]
+            buttons = reply.await_args.kwargs["reply_markup"]
+            assert buttons[-2:] == [["التطبيقات التفاعلية"], ["الألعاب التفاعلية"]]
+            if expected:
+                assert buttons[0][0].callback_data == "staff_start_panel" and "فتح اللوحة" in text
+            else:
+                assert len(buttons) == 2 and "فتح اللوحة" not in text
             assert "يا خالد" in text and "التاريخ:" in text
             assert ("فريق الإدارة والإشراف" in text) == expected
-            assert "الخدمات العامة" in text
+            assert "التطبيقات التفاعلية" in text and "الألعاب التفاعلية" in text and "/games" in text
             if uid == 21:
                 assert "<b>ملتقى:</b> إدارة الأعضاء" in text
                 assert "مغلق" not in text and "خارجي" not in text and "unknown" not in text
             if uid == 20:
                 assert "صلاحياتك الحالية" not in text and "/panel" not in text
-                assert "الترحيب العام" not in text
+                assert "لفتح لوحة الإدارة" not in text and "يا خالد" in text
+    asyncio.run(run())
+
+
+def test_staff_panel_button_delegates_to_existing_panel_only_in_private():
+    source = Path(__file__).with_name("bot.py")
+    node = next(n for n in ast.parse(source.read_text()).body
+                if isinstance(n, ast.AsyncFunctionDef) and n.name == "callback")
+    panel = AsyncMock()
+    answer = AsyncMock()
+    scope = dict(time=Obj(perf_counter=lambda: 0), ChatType=Obj(PRIVATE="private"),
+                 panel=panel, safe_callback_answer=answer)
+    exec(compile(ast.Module(body=[node],type_ignores=[]),str(source),"exec"),scope)
+    async def run():
+        q = Obj(data="staff_start_panel")
+        for chat in (Obj(type="group",id=-1),Obj(type="private",id=2)):
+            await scope["callback"](Obj(callback_query=q,effective_chat=chat,effective_user=Obj(id=1)),None)
+        panel.assert_not_awaited()
+        private = Obj(callback_query=q,effective_chat=Obj(type="private",id=1),effective_user=Obj(id=1))
+        await scope["callback"](private,None)
+        panel.assert_awaited_once_with(private,None)
     asyncio.run(run())

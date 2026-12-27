@@ -4395,18 +4395,25 @@ async def start(update, context):
             ">مدار القروبات</a>", ">درع القروبات</a>", 1
         )
         heading = staff_start_welcome.dated_heading(update.effective_user)
+        rows = member_services.public_rows(True, context.bot.username)
+        show_staff_controls = False
         try:
             eligible, rights = await staff_start_permissions(context.bot, update.effective_user.id)
             if eligible:
                 heading = staff_start_welcome.greeting(update.effective_user, rights)
+                rows = [[InlineKeyboardButton("⚙️ فتح اللوحة", callback_data="staff_start_panel")]] + rows
+                show_staff_controls = True
         except Exception:
             log.exception("Could not determine staff welcome for /start")
+        if not show_staff_controls:
+            intro_body = intro_body.replace("استخدم /panel لفتح لوحة الإدارة، أو /games",
+                                            "استخدم /games", 1)
         intro_text = heading + "\n\n" + intro_body
         await update.effective_message.reply_text(
             intro_text,
             parse_mode="HTML",
             disable_web_page_preview=True,
-            reply_markup=InlineKeyboardMarkup(member_services.public_rows(update.effective_chat.type == ChatType.PRIVATE, context.bot.username))
+            reply_markup=InlineKeyboardMarkup(rows)
         )
     else:
         register_group(update.effective_chat, update.effective_user)
@@ -20202,6 +20209,12 @@ async def callback(update, context):
     started = time.perf_counter()
     q = update.callback_query
     callback_data = (q.data or "") if q else ""
+    if callback_data == "staff_start_panel":
+        if (update.effective_chat and update.effective_chat.type == ChatType.PRIVATE
+                and update.effective_user and update.effective_chat.id == update.effective_user.id):
+            await safe_callback_answer(q)
+            return await panel(update, context)
+        return await safe_callback_answer(q, "افتح لوحة الإدارة من خاص البوت.", show_alert=True)
     try:
         if q and q.message and update.effective_chat and callback_data not in ("ax:t:elite","ax:t:mine"):
             arcade_v3.extra.forget_board(update.effective_chat.id,q.message.message_id)
