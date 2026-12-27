@@ -60,8 +60,9 @@ class ColorTests(unittest.IsolatedAsyncioTestCase):
     async def test_group_click_required_invite_and_private_handoff(self):
         await self.create(3)
         row=self.bot.send_message.await_args.kwargs["reply_markup"].inline_keyboard[0][0]
-        self.assertEqual(row.callback_data,f"ax:colorjoin:{self.room_id}")
-        self.assertIsNone(row.url)
+        self.assertIsNone(row.callback_data)
+        self.assertEqual(row.url,live.code_url(self.room))
+        self.assertIn("بانتظار اللاعبين",self.bot.send_message.await_args.kwargs["text"])
         with self.assertRaises(live.Denied):await self.act(2,"join")
         outsider=await self.enter(2,NS(id=-100333,type="supergroup"))
         self.assertTrue(outsider["show_alert"])
@@ -80,7 +81,8 @@ class ColorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_two_players_countdown_moves_and_finish(self):
         await self.create(2)
-        await self.enter(2);await self.act(2,"join")
+        await self.enter(2);joined=await self.act(2,"join")
+        self.assertEqual(joined["phase"],"playing")
         self.assertTrue((await self.enter(3))["show_alert"])
         with self.assertRaises(live.Denied):await self.act(2,"start")
         start=await self.act(1,"start")
@@ -168,25 +170,42 @@ class ColorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("wss://", headers["Content-Security-Policy"])
 
 
-    async def test_reload_lobby_does_not_cancel_or_remove_players(self):
+    async def test_reload_lobby_does_not_cancel_wait_or_start_without_opponent(self):
         await self.create(2)
+        deadline=self.room["deadline"]
         await self.act(1)
-        await self.enter(2)
-        await self.act(2,"join")
-        for uid in (1,2):
-            await self.act(uid,"close_page",closeMatch=self.room_id)
-        early = await self.act(1,"state",page="a"*32)
+        await self.act(1,"close_page",closeMatch=self.room_id)
+        early=await self.act(1,"state",page="a"*32)
         self.assertEqual(early["phase"],"lobby")
-        self.assertEqual(len(early["players"]),2)
-        self.assertFalse(any(p["left"] for p in early["players"]))
-        await self.act(1,"close_page",closeMatch=self.room_id)  # stale old page
+        self.assertEqual(len(early["players"]),1)
+        self.assertEqual(self.room["deadline"],deadline)
+        await self.act(1,"close_page",closeMatch=self.room_id)
         with self.assertRaises(live.Expired):
             await self.act(1)
-        started = await self.act(1,"start",page="a"*32)
-        self.assertEqual(started["phase"],"playing")
-        with self.assertRaises(live.Expired):
-            await self.act(1)
-        self.assertEqual((await self.act(2))["phase"],"playing")
+        await self.enter(2)
+        joined=await self.act(2,"join")
+        self.assertEqual(joined["phase"],"playing")
+        self.assertEqual((await self.act(1,page="a"*32))["phase"],"playing")
+
+    async def test_third_group_seat_is_added_to_live_round_without_reset(self):
+        await self.create(3)
+        self.assertAlmostEqual(self.room["deadline"]-colors.time.monotonic(),120,delta=1)
+        await self.enter(2)
+        two=await self.act(2,"join")
+        self.assertEqual(two["phase"],"playing")
+        deadline=self.room["deadline"]
+        self.assertEqual(two["board"][colors.BASES[3][2]],0)
+        self.assertEqual((await self.act(1,"claim",cell=1))["board"][1],1)
+        with self.assertRaises(live.Denied):await self.act(3,"join")
+        self.assertTrue((await self.enter(3))["url"].endswith(self.room_id))
+        third=await self.act(3,"join")
+        self.assertEqual(third["phase"],"playing")
+        self.assertEqual(third["mine"],3)
+        self.assertEqual(third["board"][1],1)
+        self.assertEqual(third["board"][colors.BASES[3][2]],3)
+        self.assertEqual(self.room["deadline"],deadline)
+        self.assertTrue((await self.enter(4))["show_alert"])
+
 
     async def test_host_can_still_cancel_lobby_explicitly(self):
         await self.create(2)

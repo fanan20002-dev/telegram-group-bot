@@ -1,5 +1,6 @@
 """Persistent individual stages, consent-based multiplayer and visual games."""
 import asyncio, json, random, time, uuid, re, logging
+import arena_waiting as waiting
 from datetime import timedelta,datetime,timezone
 import chess
 from telegram import InlineKeyboardMarkup,InlineKeyboardButton,ChatPermissions
@@ -329,12 +330,12 @@ async def temporary_mute(m,loser,minutes):
 
 def invite_text(m):
     kind=m["kind"];a=mname(m,m["a"]);b=mname(m,m.get("target")) if m.get("target") else "أي لاعب آخر"
-    base=f"{label(kind)}\n{a} يتحدى {b}\n\n"
+    base=f"{label(kind)} · {waiting.WAITING_TITLE}\n{a} يتحدى {b}\n\n"
     if kind=="duel":
-        return base+"15 سؤالًا عشوائيًا؛ 3 نقاط لكل إجابة صحيحة ونقطة لكل إجابة خاطئة. لكل سؤال 60 ثانية. بعد اكتمال التحدي يكتم الخاسر 5 دقائق، إلا مالك البوت أو من لا يمكن كتمه. التعادل بلا عقوبة.\nللمتحدّى فقط: اكتب «موافق» في العام خلال 60 ثانية، أو «رفض». مشاركة المتحدّي بعد قراءة هذه الشروط تعني موافقته عليها. الانسحاب قبل انتهاء التحدي يلغي العقوبة."
+        return base+"15 سؤالًا عشوائيًا؛ 3 نقاط لكل إجابة صحيحة ونقطة لكل إجابة خاطئة. لكل سؤال 60 ثانية. بعد اكتمال التحدي يكتم الخاسر 5 دقائق، إلا مالك البوت أو من لا يمكن كتمه. التعادل بلا عقوبة.\nللمتحدّى فقط: اكتب «موافق» في العام خلال دقيقتين، أو «رفض». مشاركة المتحدّي بعد قراءة هذه الشروط تعني موافقته عليها. الانسحاب قبل انتهاء التحدي يلغي العقوبة."
     if kind=="chair":
-        return base+"أرسل /chair بالرد على رسالة العضو المطلوب تحدّيه.\n13 سؤالًا يطرحها المتحدّي، ومهلة 35 ثانية للإجابة عن كل سؤال. الفوز بإكمال 13 إجابة = 3 نقاط؛ الخسارة = نقطة واحدة. رفض أو تجاوز سؤال آمن من البنك أو الانسحاب أثناءه يعد خسارة وكتم كتابة لمدة 15 دقيقة في القروب فقط؛ يحق للإشراف فك الكتم، ومالك البوت مستثنى. الأسئلة الحساسة ممنوعة، والأسئلة المخصصة لا تؤدي إلى كتم عند رفضها أو تركها.\nللمتحدّى فقط: اكتب «موافق» في العام خلال 60 ثانية أو «رفض»."
-    return base+"مواجهة ثنائية، دون أي عقوبة كتم. الفوز +3، الخسارة +1، التعادل +2 لكل لاعب. اضغط قبول للانضمام، أو اكتب «موافق» إذا كانت الدعوة موجّهة إليك."
+        return base+"أرسل /chair بالرد على رسالة العضو المطلوب تحدّيه.\n13 سؤالًا يطرحها المتحدّي، ومهلة 35 ثانية للإجابة عن كل سؤال. الفوز بإكمال 13 إجابة = 3 نقاط؛ الخسارة = نقطة واحدة. رفض أو تجاوز سؤال آمن من البنك أو الانسحاب أثناءه يعد خسارة وكتم كتابة لمدة 15 دقيقة في القروب فقط؛ يحق للإشراف فك الكتم، ومالك البوت مستثنى. الأسئلة الحساسة ممنوعة، والأسئلة المخصصة لا تؤدي إلى كتم عند رفضها أو تركها.\nللمتحدّى فقط: اكتب «موافق» في العام خلال دقيقتين أو «رفض»."
+    return base+"مواجهة ثنائية، دون أي عقوبة كتم. الفوز +3، الخسارة +1، التعادل +2 لكل لاعب. اضغط قبول للانضمام خلال دقيقتين، أو اكتب «موافق» إذا كانت الدعوة موجّهة إليك."
 
 async def multi_start(update,context,kind):
     chat,user=update.effective_chat,update.effective_user
@@ -342,7 +343,7 @@ async def multi_start(update,context,kind):
     cid=chat.id
     if cid in MATCHES:return await say(update,"يوجد تحدٍّ ثنائي جارٍ في هذا القروب. انتظر نهايته.")
     msg=update.effective_message
-    target=getattr(getattr(msg,"reply_to_message",None),"from_user",None) if kind=="chair" and not update.callback_query else None
+    target=getattr(getattr(msg,"reply_to_message",None),"from_user",None) if kind in ("chair","duel") and not update.callback_query else None
     if kind in ("duel","chair") and not target:
         return await say(update,f"أرسل /{kind} بالرد على رسالة العضو المطلوب تحدّيه." + (" أكمل 13 سؤالًا خلال 35 ثانية لكل سؤال. رفض سؤال آمن من البنك بعد الموافقة: خسارة وكتم 15 دقيقة." if kind=="chair" else ""))
     if target and (target.is_bot or target.id==user.id or not await valid(context.bot,chat,target)):
@@ -363,12 +364,12 @@ async def multi_start(update,context,kind):
         try:
             markup=live.invitation(m,"xo")
             sent=await context.bot.send_message(chat_id=cid,text=(
-                f"❌ إكس أو · {uidname(user)} يدعوك للمواجهة\n"
-                "افتحا اللعبة من الزر ثم اضغطا «أوافق على اللعب». الدعوة لمدة ٣ دقائق. "
+                f"❌ إكس أو · {waiting.WAITING_TITLE}\n{uidname(user)} يدعوك للمواجهة. "
+                 "انضم من الزر خلال دقيقتين. تبدأ المباراة تلقائيًا عند وجود لاعبين. "
                 "المحادثة داخل اللعبة للاعبين فقط."),reply_markup=markup)
             m["message_id"]=sent.message_id
-            m["deadline"]=time.monotonic()+180
-            arm(m,180)
+            delay=waiting.duration(m,180);m["deadline"]=time.monotonic()+delay
+            arm(m,delay)
         except Exception:
             MATCHES.pop(cid,None);live.close(m,"تعذّر إرسال الدعوة.");raise
         return
@@ -376,7 +377,10 @@ async def multi_start(update,context,kind):
     rows.append([btn("⏹ إيقاف الدعوة",mkey(m,"stop"))])
     try:
         sent=await context.bot.send_message(chat_id=cid,text=invite_text(m),reply_markup=kb(rows));m["message_id"]=sent.message_id
-        arm(m,60)
+        delay=waiting.duration(m,60);m["deadline"]=time.monotonic()+delay
+        arm(m,delay)
+        how="اضغط «قبول المباراة» خلال دقيقتين." if kind in BOARD_GAMES else "على العضو المدعو الرد بـ«موافق» خلال دقيقتين."
+        await group.announce_join(context.bot,cid,sent,label(kind),uidname(user),how)
     except Exception:
         MATCHES.pop(cid,None);raise
 
@@ -454,6 +458,7 @@ async def accept(m,user):
     if m["kind"]=="xo" or m["phase"]!="invite" or user.id==m["a"] or (m["target"] and m["target"]!=user.id):return False
     if not await valid(m["bot"],m["chat"],user) or not await valid(m["bot"],m["chat"],m["users"][m["a"]]):return False
     if MATCHES.get(m["cid"]) is not m or m["phase"]!="invite":return False
+    if m.get("deadline",float("inf"))<=time.monotonic():return False
     cancel_timer(m["cid"])
     m.update(b=user.id,consented=True);m["names"][user.id]=uidname(user);m["users"][user.id]=user;m["points"][user.id]=0
     if m["kind"]=="duel":

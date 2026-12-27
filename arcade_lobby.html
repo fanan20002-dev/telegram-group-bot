@@ -27,7 +27,7 @@
       <input id="joinCode" maxlength="8" autocapitalize="characters" autocorrect="off" autocomplete="off" placeholder="كود الجلسة" dir="ltr" aria-label="كود الجلسة من ثمانية رموز">
       <button type="submit">دخول بالكود</button>
     </form>
-    <p id="groupHowTo" class="join-code" hidden><strong>👥 تبي تلعب مع غيرك؟</strong><span>افتح قروبًا يكون فيه «مدار القروبات» مشرفًا، وأرسل الأمر <bdi dir="ltr">/games</bdi> لبدء جولة جماعية.</span></p>
+    <p id="groupHowTo" class="join-code" hidden><strong>👥 تبي تلعب مع غيرك؟</strong><span>افتح قروبًا يكون فيه «مدار القروبات» مشرفًا، وأرسل الأمر <bdi dir="ltr">/games</bdi>، ثم اختر اللعبة وشارك رابط الانضمام.</span></p>
     <div id="soloCards" class="cards" hidden>
       <article><h2>🌾 مزرعتي</h2><p>مزرعة خاصة في حسابك. ازرع وربِّ الحيوانات وتعامل مع السوق المباشر.</p><button data-game="farm_open" type="button">افتح مزرعتي</button></article>
       <article><h2>❌⭕ إكس أو</h2><p>ضع ثلاث علامات متتالية قبل الكمبيوتر.</p><button data-game="xo_practice" type="button">العب ضد الكمبيوتر</button><button class="group-help" data-group-help type="button" aria-haspopup="dialog">اللعب الجماعي</button></article>
@@ -74,9 +74,10 @@
     <ol class="group-help-steps">
       <li>افتح قروبًا يكون فيه بوت «مدار القروبات» مشرفًا.</li>
       <li>أرسل الأمر <code dir="ltr">/games</code> داخل القروب.</li>
-      <li>اختر اللعبة وابدأ الجولة من هناك.</li>
+      <li>اختر اللعبة من هناك، ثم شارك رابط الانضمام اللي يظهر في شاشة الانتظار.</li>
+      <li>اللاعب الآخر يفتح الرابط للانضمام؛ ما يحتاج يكتب كودًا.</li>
     </ol>
-    <p class="group-help-note"><strong>ملاحظة:</strong> محادثة البوت الخاصة مخصّصة للعب الفردي أو اللعب ضد الكمبيوتر.</p>
+    <p class="group-help-note"><strong>ملاحظة:</strong> بدء جولة جماعية من داخل القروب. التدريب واللعب ضد الكمبيوتر متاحان في خاص البوت.</p>
   </div>
   <form method="dialog"><button type="submit" autofocus>إغلاق</button></form>
 </dialog>

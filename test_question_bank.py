@@ -17,6 +17,11 @@ from question_bank_data import QUESTIONS
 
 class Bot:
     username="example_bot"
+    async def send_message(self,**kwargs):
+        self.last_message=kwargs
+        return NS(message_id=123)
+    async def edit_message_text(self,**kwargs):
+        self.last_edit=kwargs
     async def get_chat_member(self,chat_id,user_id):
         status={407:"kicked",310:"left",311:"left",312:"left"}.get(user_id,"member")
         return NS(status=status,user=NS(id=user_id,is_bot=False,full_name=f"متسابق {user_id}"))
@@ -75,8 +80,30 @@ class BankTests(unittest.IsolatedAsyncioTestCase):
         self.s["deadline"]=time.monotonic()-.03
         await bank.on_timer(self.s,self.s["version"])
 
+    async def test_reusable_link_admits_new_guests_after_first_question(self):
+        await self.begin()
+        code=self.s["invite_code"]
+        starting=await self.play(2,"join")
+        self.assertEqual(starting["round"],1)
+        self.assertNotEqual(starting["phase"],"lobby")
+        self.assertFalse((await self.play(1))["invite"]["waiting"])
+        before=self.s["deadline"]
+        for uid in (310,311,312):
+            path=await live.open_invite_link(uid,code)
+            self.assertIn("/bank/",path["path"])
+            joined=await self.play(uid)
+            self.assertTrue(joined["joined"])
+            self.assertTrue(joined["waitingRound"])
+            self.assertFalse(joined["canAnswer"])
+            self.assertEqual((joined["round"],joined["points"]),(1,0))
+        self.assertEqual(self.s["deadline"],before)
+        with self.assertRaises(live.Denied):
+            await live.open_invite_link(407,code)
+
     async def test_quiz_two_guest_invites_many_members_synchronized_scoring_and_avatar(self):
         room=await self.begin()
+        # This legacy scenario exercises all pre-start controls with an intentionally held lobby.
+        guard=patch.object(bank,"ready_to_autostart",return_value=False);guard.start();self.addCleanup(guard.stop)
         self.assertEqual((await self.play(1))["share"],f"https://t.me/example_bot?start=arena_{room}")
         self.assertIn("آخر", (await self.play(1,"bank_start"))["notice"])
         with self.assertRaises(live.Denied):await self.play(310,"join")
@@ -195,10 +222,10 @@ class BankTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_members_can_join_live_without_restarting_round_or_changing_old_scores(self):
         room=await self.begin()
-        await self.play(2,"join")
-        # An outsider who opened the invitation but did not join before start still cannot enter late.
+        # Open the raw invitation before the second real player auto-starts.
         self.assertIn("web_app",str((await self.tap_invite(310))[1]))
-        start=await self.play(1,"bank_start")
+        start=await self.play(2,"join")
+        self.assertEqual(start["phase"],"reading")
         await self.next_phase()
         initial=await self.play(1)
         deadline=self.s["deadline"]
@@ -315,6 +342,18 @@ class BankTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["phase"],"finished")
         self.assertIsNone(result["winner"])
         self.assertIn("التعادل",result["notice"])
+
+    async def test_group_waits_two_minutes_and_auto_starts_at_two_players(self):
+        await self.begin()
+        self.assertAlmostEqual(self.s["deadline"]-time.monotonic(),120,delta=1)
+        self.assertEqual((await self.play(1))["phase"],"lobby")
+        self.assertIn("بانتظار اللاعبين",self.bot.last_message["text"])
+        self.assertEqual((await self.play(2,"join"))["phase"],"reading")
+        await asyncio.sleep(0)
+        self.assertEqual(self.bot.last_edit["message_id"],123)
+        self.assertIn("المسابقة جارية • الانضمام مفتوح",self.bot.last_edit["text"])
+        self.assertEqual(self.bot.last_message["reply_markup"],self.bot.last_edit["reply_markup"])
+        self.assertEqual((await self.play(1))["total"],30)
 
     async def test_owner_controls_and_no_outside_creation(self):
         await self.begin()

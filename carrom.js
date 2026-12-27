@@ -216,7 +216,8 @@ function render(){
  const lobby=s.phase==='lobby',fin=s.phase==='finished',ready=s.phase==='ready', paused=s.phase==='paused', closeable=ready||paused;
  $('lobby').hidden=!lobby;$('game').hidden=lobby||fin;$('result').hidden=!fin;document.body?.classList.toggle('playing',!lobby&&!fin);
  $('notice').textContent=s.note||'';
- const watcher=Boolean(s.spectator), canShare=!watcher&&s.member&&Boolean(shareURL(s.shareUrl))&&!fin, spectatorCount=Number(s.spectatorCount)||0;
+ const lobbyInvite=window.ArcadeInvite?.show?.(s.invite);
+ const watcher=Boolean(s.spectator), canShare=!watcher&&s.member&&Boolean(shareURL(s.shareUrl))&&!fin&&!(lobby&&lobbyInvite), spectatorCount=Number(s.spectatorCount)||0;
  const hostEntry=!s.privateSolo&&s.host&&s.member&&!watcher&&!fin;
  $('watchBar').hidden=(!canShare&&!watcher&&!spectatorCount&&!hostEntry)||fin;
  $('entryToggle').hidden=!hostEntry;
@@ -224,10 +225,12 @@ function render(){
  $('share').hidden=!canShare;
  $('share').textContent=lobby?'مشاركة رابط المباراة':'مشاركة رابط المشاهدة';
  $('watchStatus').textContent=(watcher?'👁 مشاهدة مباشرة':'')+(spectatorCount?(watcher?' · ':'')+num(spectatorCount)+' مشاهد':'')+(s.entryOpen===false?(watcher||spectatorCount?' · ':'')+'الدخول مقفل':'');
- window.ArcadeInvite?.show?.(s.invite);
  if(lobby){
   $('seatCount').textContent=s.mode?'اللاعبون المنضمون '+num(s.count||0)+' من '+num(s.capacity||2):s.privateSolo?'تدريب خاص ضد الكمبيوتر.':'فردي، زوجي، أو تدريب ضد الكمبيوتر.';
-  for(const k of ['human','doubles','computer'])$(k).hidden=(!s.host||Boolean(s.mode)||Boolean(s.privateSolo&&k!=='computer'));
+  const canChangeGroupMode=!s.privateSolo&&s.member&&s.count===1;
+  for(const k of ['human','doubles','computer']){
+   $(k).hidden=!s.host||(s.privateSolo?k!=='computer'||Boolean(s.mode):Boolean(s.mode)&&(!canChangeGroupMode||k===s.mode));
+  }
   $('join').hidden=s.entryOpen===false||!!s.member||!(s.mode==='human'||s.mode==='doubles')||(s.count>=s.capacity);
   $('invite').hidden=!!s.privateSolo||!s.host||s.invitePosted||!s.mode;$('cancel').hidden=!s.host;
  }

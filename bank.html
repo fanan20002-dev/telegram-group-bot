@@ -8,7 +8,9 @@
 <link rel="stylesheet" href="/apps/navigation.css?v=1">
 <script defer src="/apps/navigation.js?v=1"></script>
 
-<script defer src="/bank/main.js?v=7-appsback1"></script>
+<link rel="stylesheet" href="/arena/invite.css?v=2">
+<script defer src="/arena/invite.js?v=2"></script>
+<script defer src="/bank/main.js?v=7-appsback1-join2"></script>
 </head>
 <body>
 <main>
@@ -23,6 +25,7 @@
  <section id="gate" class="card" aria-live="polite"><p id="status">جارٍ فتح المسابقة…</p>
  <div class="row"><button id="join" hidden>انضم للمسابقة</button><button id="start" hidden>ابدأ مع اللاعبين</button><button id="startComputer" type="button" hidden>ابدأ ضد الكمبيوتر</button><button id="share" class="quiet" hidden>مشاركة رابط المسابقة</button><button id="copy" class="quiet" hidden>نسخ الرابط</button></div>
  <input id="link" hidden readonly aria-label="رابط المسابقة" dir="ltr">
+ <section id="roundInvite" class="round-invite" hidden aria-label="رابط الانضمام ومدة الانتظار"></section>
  </section>
  <section id="game" class="card" hidden>
   <div class="row qhead"><div class="tag" id="phase"></div><strong id="clock" aria-label="الوقت المتبقي"></strong></div>

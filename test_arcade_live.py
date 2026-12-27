@@ -226,5 +226,48 @@ class PrivateMatchTests(IsolatedAsyncioTestCase):
             await live.launch(NS(effective_user=user,effective_message=NS(reply_text=reply)),NS(bot=self.s["bot"]),"j"+code)
             if uid==2:self.assertIn("reply_markup",reply.await_args.kwargs)
             else:self.assertNotIn("reply_markup",reply.await_args.kwargs)
-        self.assertEqual(self.s["code_claimant"],2)
+        self.assertIn(2,live.reservations(self.s))
         self.assertIsNone(live.code_guest(self.s,3))
+
+
+    async def test_link_launch_joins_existing_round_without_second_accept(self):
+        self.s.update(chat=NS(id=-9),auto_accept_host=True)
+        self.s["bot"].get_chat_member=AsyncMock(side_effect=lambda chat_id,user_id:NS(status="member" if user_id==1 else "left",user=NS(id=user_id,is_bot=False,first_name="Guest")))
+        live.A.valid=AsyncMock(return_value=False)
+        reply=AsyncMock()
+        await self.act(1,"state")
+        await live.launch(NS(effective_user=NS(id=2,is_bot=False,first_name="Guest"),
+                             effective_message=NS(reply_text=reply)),NS(bot=self.s["bot"]),"j"+self.s["invite_code"])
+        self.assertIn("reply_markup",reply.await_args.kwargs)
+        joined=await self.act(2,"state")
+        self.assertEqual(joined["phase"],"board")
+        self.assertEqual(self.s["b"],2)
+
+    def test_reserve_two_open_carrom_seats_without_overbooking(self):
+        self.s.update(kind="carrom",phase="lobby",mode="doubles",size=4,host=1,players={1:"one",2:"two"})
+        with patch.object(live,"muted",return_value=False):
+            for uid in (3,4):
+                self.assertTrue(live.claim_code(self.s,NS(id=uid,is_bot=False),guest=True,auto=True))
+            self.assertFalse(live.claim_code(self.s,NS(id=5,is_bot=False),guest=True,auto=True))
+        self.assertEqual(live.unseated_holds(self.s),{3,4})
+        self.assertEqual(live.invite_data(self.s,1)["remaining"],2)
+
+    def test_open_quiz_invite_is_not_limited_by_two_seats(self):
+        self.s.update(kind="question_bank",phase="open",host=1,players={1:{},2:{}},deadline=0)
+        self.assertIsNone(live.invite_data(self.s,1)["remaining"])
+        self.assertFalse(live.invite_data(self.s,1)["waiting"])
+        with patch.object(live,"muted",return_value=False):
+            for uid in (3,4,5):
+                self.assertTrue(live.claim_code(self.s,NS(id=uid,is_bot=False),guest=True,auto=True))
+        self.s["phase"]="finished"
+        self.assertIsNone(live.lookup_code(self.s["invite_code"]))
+
+    async def test_named_miniapp_reserves_authenticated_seat_only(self):
+        self.s["chat"]=NS(id=-9)
+        cm=AsyncMock(return_value=NS(status="left",user=NS(id=2,is_bot=False,first_name="Guest")))
+        with patch.object(live,"BOT",NS(get_chat_member=cm)):
+            data=await live.open_invite_link(2,self.s["invite_code"])
+            self.assertEqual(data,{"path":"/arena/?room=test"})
+            self.assertTrue(live.reservation_for(self.s,2)[2])
+            with self.assertRaises(live.Denied):
+                await live.open_invite_link(3,self.s["invite_code"])

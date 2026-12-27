@@ -1,5 +1,6 @@
 """Server-authoritative Carrom: 2-player, doubles and practice rooms."""
 import asyncio
+import arena_waiting as waiting
 import logging
 import math
 import random
@@ -106,18 +107,18 @@ def allowed(s, uid):
 def build(A, bot, cid, user, previous=None):
     s = dict(id=secrets.token_hex(9), cid=cid, bot=bot, chat=SimpleNamespace(id=cid,type="supergroup"),
              host=user.id, players={user.id:A.uidname(user)}, seats={user.id:0},
-             mode=None, size=2, rev=1, shotSeq=0, phase="lobby", turn=user.id, boardNo=1,
+             mode="human" if cid<0 else None, size=2, rev=1, shotSeq=0, phase="lobby", turn=user.id, boardNo=1,
              totals=[0,0], whiteTeam=0, balls={}, pending=None, owner=None, debts=(0,0), result=None,
-             shared=False, mid=None, entryOpen=True, watchKey=secrets.token_hex(12), watchers={}, note="اختر فردي، زوجي، أو تمرين ضد الكمبيوتر.", replay_from=previous)
+             shared=False, mid=None, entryOpen=True, watchKey=secrets.token_hex(12), watchers={}, note="بانتظار اكتمال المقاعد." if cid<0 else "اختر فردي، زوجي، أو تمرين ضد الكمبيوتر.", replay_from=previous)
     SESSIONS[cid]=s
     live.invitation(s,GAME)
-    arm(A,s,ROOM_WAIT,lobby_expired)
+    arm(A,s,waiting.duration(s,ROOM_WAIT),lobby_expired)
     return s
 
 
 async def invite(s):
     sent=await s["bot"].send_message(chat_id=s["cid"],
-        text="🎯 تحدي الكيرم · فردي أو زوجي\nافتح اللوح للاختيار أو الانضمام للمباراة.",
+        text=f"🎯 تحدي الكيرم · {waiting.WAITING_TITLE}\nافتح اللوح للانضمام خلال دقيقتين. اللعب فردي أو زوجي.",
         reply_markup=live.invitation_markup(s,GAME))
     s["mid"]=sent.message_id
     s["shared"]=True
@@ -382,7 +383,7 @@ async def leave(A,s,uid,reason):
         s["players"].pop(uid)
         s["seats"].pop(uid)
         s["rev"]+=1
-        arm(A,s,ROOM_WAIT,lobby_expired)
+        arm(A,s,waiting.remaining(s) if s["cid"]<0 else ROOM_WAIT,lobby_expired)
     else:
         win=1-team(s,uid) if s["phase"]!="lobby" else None
         await finish(A,s,win,reason)
@@ -409,6 +410,9 @@ async def replay(A,s,user):
 
 async def play(A,s,user,action,body):
     uid=user.id
+    if s["phase"]=="lobby" and waiting.expired(s):
+        await lobby_expired(A,s)
+        return room_view(s,uid,body.get("seen"))
     if action=="state":
         return room_view(s,uid,body.get("seen"))
     if action=="replay":
@@ -448,7 +452,7 @@ async def play(A,s,user,action,body):
                 begin(A,s)
             else:
                 s["rev"]+=1
-                arm(A,s,ROOM_WAIT,lobby_expired)
+                arm(A,s,waiting.remaining(s) if s["cid"]<0 else ROOM_WAIT,lobby_expired)
         elif type(body.get("rev")) is not int or body["rev"]!=s["rev"]:
             return room_view(s,uid,body.get("seen"))
         elif action in ("human","doubles","computer"):
@@ -461,7 +465,7 @@ async def play(A,s,user,action,body):
             else:
                 s["note"]="بانتظار اكتمال المقاعد."
                 s["rev"]+=1
-                arm(A,s,ROOM_WAIT,lobby_expired)
+                arm(A,s,waiting.remaining(s) if s["cid"]<0 else ROOM_WAIT,lobby_expired)
         elif action=="invite" and not s["shared"]:
             await invite(s)
         elif action=="cancel":

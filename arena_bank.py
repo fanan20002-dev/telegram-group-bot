@@ -1,5 +1,6 @@
 """Shared quiz state. The arena event loop serializes decisions and owns the clock."""
 import asyncio
+import arena_waiting as waiting
 import base64
 import io
 import random
@@ -48,14 +49,52 @@ def create(A, bot, chat, user):
     add_player(A,s,user)
     s["used"]={row[0] for row in A.db().execute("SELECT question FROM tg_quiz_bank_used WHERE chat_id=?",(chat.id,))}
     ACTIVE[chat.id] = s
-    arm(s, 240)
+    arm(s, waiting.duration(s,240))
     bank_narrator.warm()
     return s["id"]
 
 
+async def announce(s):
+    """Publish a newly created group bank room once; private solo stays private."""
+    if s["cid"] >= 0 or s["phase"] != "lobby" or waiting.expired(s) or s.get("invitePosted"):
+        return False
+    import arcade_live as live
+    s["invitePosted"] = True
+    try:
+        sent=await s["bot"].send_message(chat_id=s["cid"],
+            text=f"🧠 {LABEL} · {waiting.WAITING_TITLE}\nانضم خلال دقيقتين. تبدأ المسابقة عند انضمام لاعب آخر، ويمكن لبقية الأعضاء الانضمام بعدها.",
+            reply_markup=live.invitation_markup(s,"question_bank"))
+        s["inviteMessage"]=getattr(sent,"message_id",None)
+        if s["phase"] in CHAT_PHASES:announce_started(s)
+    except BaseException:
+        s["invitePosted"] = False
+        raise
+    return True
+
+
+def announce_started(s):
+    """Update the original group invitation without delaying the first question."""
+    mid=s.get("inviteMessage")
+    if s["cid"]>=0 or not mid or s.get("inviteMarkedOpen"):
+        return
+    s["inviteMarkedOpen"]=True
+    async def edit():
+        import arcade_live as live
+        if not alive(s) or s["phase"] not in CHAT_PHASES:return
+        try:
+            await s["bot"].edit_message_text(chat_id=s["cid"],message_id=mid,
+                text=f"🧠 {LABEL} · المسابقة جارية • الانضمام مفتوح",
+                reply_markup=live.invitation_markup(s,"question_bank"))
+        except Exception:
+            # The original invite still uses the same working join URL.
+            pass
+    asyncio.create_task(edit())
+
+
 def can_join(s,uid):
     if "ended" in s or uid in s["departed"]:return False
-    return s["phase"]=="lobby" or s["phase"] in CHAT_PHASES and uid not in s.get("bank_guests",{})
+    return (s["phase"]=="lobby" and not waiting.expired(s)
+            or s["phase"] in CHAT_PHASES and uid not in s.get("bank_guests",{}))
 
 
 def add_player(A,s,user):
@@ -115,6 +154,8 @@ def stop(s,message):
     import arcade_live as live
     if s.get("timer"):s["timer"].cancel()
     cancel_computer_turn(s)
+    task=s.pop("auto_start_task",None)
+    if task and task is not asyncio.current_task():task.cancel()
     s["deadline"]=0
     if ACTIVE.get(s["cid"]) is s:ACTIVE.pop(s["cid"])
     live.close(s,message)
@@ -182,6 +223,7 @@ async def question(s):
         s.update(phase="reading", prompt=q.prompt, flag=q.flag, choices=opts, correct=opts.index(q.answer),
                  clip=clip[0], read_at=time.monotonic()+READ_LEAD, read_seconds=clip[1])
         arm(s,READ_LEAD+clip[1]+.15)
+        if s["round"]==1:announce_started(s)
         return
     close(s,"تعذّر تحميل صوت الأسئلة؛ ابدأ مسابقة جديدة.")
 
@@ -356,20 +398,59 @@ def view(s,uid,client_roster=None):
         share=f"https://t.me/{s['bot'].username}?start=arena_{s['id']}" if s["cid"]<0 and p and can_join(s,uid) else None)
 
 
+def ready_to_autostart(A,s):
+    return (s["cid"]<0 and s["phase"]=="lobby" and alive(s) and A.enabled(s["cid"])
+            and not waiting.expired(s)
+            and sum(uid>0 and uid not in s["departed"] for uid in s["players"])>=2)
+
+
+async def start_human(A,s):
+    if s.get("timer"):s["timer"].cancel()
+    await question(s)
+
+
+def wait_for_narrator(A,s):
+    if s.get("auto_start_task") and not s["auto_start_task"].done():
+        return
+    async def retry():
+        try:
+            while ready_to_autostart(A,s):
+                if bank_narrator.ready():
+                    await start_human(A,s)
+                    return
+                await asyncio.sleep(min(1.0,waiting.remaining(s)))
+        except Exception:
+            close(s,"تعذّر بدء المسابقة تلقائيًا؛ ابدأ جلسة جديدة.")
+    s["auto_start_task"]=asyncio.create_task(retry())
+
+
 async def play(A,s,user,action,body,denied):
     uid=user.id; p=s["players"].get(uid); stamp=body.get("stamp")
     phase=s["phase"]
+    if phase=="lobby" and waiting.expired(s):
+        close(s,"انتهت مهلة الانضمام قبل بدء المسابقة.")
+        if p:return view(s,uid,body.get("roster"))
+        raise denied("انتهت مهلة الانضمام.")
     if not p and not can_join(s,uid):
         raise denied("الانضمام أثناء المسابقة متاح لأعضاء القروب فقط.")
     if action=="join" and not p and can_join(s,uid):
         if not body.get("page"):raise denied("أعد فتح اللعبة.")
         add_player(A,s,user)
         s["pages"][uid]=body["page"]
+        if ready_to_autostart(A,s):
+            if bank_narrator.ready():
+                await start_human(A,s)
+            else:
+                s["notice"]="انضم اللاعبون. تبدأ المسابقة تلقائيًا عند جاهزية المذيع."
+                wait_for_narrator(A,s)
     elif action in ("bank_start","bank_start_computer") and phase=="lobby" and uid==s["host"]:
         if not bank_narrator.ready():
             bank_narrator.warm()
             return dict(view(s,uid,body.get("roster")),notice="جارٍ تجهيز صوت المذيع. جرّب بدء المسابقة بعد قليل.")
         if action=="bank_start_computer":
+            if ready_to_autostart(A,s):
+                await start_human(A,s)
+                return view(s,uid,body.get("roster"))
             s["players"][COMPUTER_ID]=dict(name=COMPUTER_NAME,correct=0,speed=0.0,first_round=1)
             s["roster_version"]+=1
         elif len(s["players"])<2:
