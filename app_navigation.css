@@ -11,3 +11,14 @@ html.tg-fullscreen body{
   padding-bottom:max(.55rem,env(safe-area-inset-bottom),var(--apps-inset-bottom,0px));
   padding-left:max(.35rem,env(safe-area-inset-left),var(--apps-inset-left,0px));
 }
+
+/* iOS can report the notch but omit Telegram's floating close/menu row.
+   Reserve enough room for both, even when the content inset is reported as 0. */
+html.tg-fullscreen.tg-ios body{
+  padding-top:max(96px,env(safe-area-inset-top),var(--apps-inset-top,0px));
+}
+@media (orientation:landscape){
+  html.tg-fullscreen.tg-ios body{
+    padding-top:max(56px,env(safe-area-inset-top),var(--apps-inset-top,0px));
+  }
+}

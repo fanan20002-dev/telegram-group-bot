@@ -19,7 +19,7 @@ function mock({telegram=true,hash='#tgWebAppData=fixture&tgWebAppVersion=8.0'}={
 }
 function viewport(version='8.0',active=false){
  const calls=[],events={},insets={},classes={};
- const tg={initData:'test',isFullscreen:active,
+ const tg={initData:'test',platform:'ios',isFullscreen:active,
    isVersionAtLeast(v){return Number(version)>=Number(v);},
    requestFullscreen(){calls.push('fullscreen');},disableVerticalSwipes(){calls.push('disableSwipes');},
    expand(){calls.push('expand');},onEvent(k,fn){events[k]=fn;},
@@ -36,10 +36,12 @@ const tick=()=>new Promise(r=>setImmediate(r));
    assert.match(html,/\/apps\/navigation\.js\?v=1/,file);
    assert.match(html,/\/apps\/navigation\.css\?v=1/,file);
  }
+ assert.match(fs.readFileSync('app_navigation.css','utf8'),/\.tg-fullscreen\.tg-ios body\{\s*padding-top:max\(96px/);
  const fresh=viewport();
  assert.deepEqual(fresh.calls,['disableSwipes','fullscreen']);
  fresh.tg.isFullscreen=true;fresh.events.fullscreenChanged();
  assert.equal(fresh.classes['tg-fullscreen'],true);
+ assert.equal(fresh.classes['tg-ios'],true);
  assert.equal(fresh.insets['--apps-inset-top'],'80px');
  assert.equal(fresh.insets['--apps-inset-left'],'4px');
  fresh.tg.isFullscreen=false;fresh.events.fullscreenFailed();

@@ -168,6 +168,36 @@ class ColorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("wss://", headers["Content-Security-Policy"])
 
 
+    async def test_reload_lobby_does_not_cancel_or_remove_players(self):
+        await self.create(2)
+        await self.act(1)
+        await self.enter(2)
+        await self.act(2,"join")
+        for uid in (1,2):
+            await self.act(uid,"close_page",closeMatch=self.room_id)
+        early = await self.act(1,"state",page="a"*32)
+        self.assertEqual(early["phase"],"lobby")
+        self.assertEqual(len(early["players"]),2)
+        self.assertFalse(any(p["left"] for p in early["players"]))
+        await self.act(1,"close_page",closeMatch=self.room_id)  # stale old page
+        with self.assertRaises(live.Expired):
+            await self.act(1)
+        started = await self.act(1,"start",page="a"*32)
+        self.assertEqual(started["phase"],"playing")
+        with self.assertRaises(live.Expired):
+            await self.act(1)
+        self.assertEqual((await self.act(2))["phase"],"playing")
+
+    async def test_host_can_still_cancel_lobby_explicitly(self):
+        await self.create(2)
+        await self.act(1)
+        await self.act(1,"close_page",closeMatch=self.room_id)
+        self.assertEqual((await self.act(1))["phase"],"lobby")
+        cancelled = await self.act(1,"leave")
+        self.assertEqual(cancelled["phase"],"finished")
+        self.assertIn("ألغى المضيف",cancelled["result"])
+        self.record.assert_not_called()
+
     async def test_window_close_prevents_reentry_and_two_remaining_can_continue(self):
         await self.create(3)
         for uid in (2,3):

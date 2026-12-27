@@ -40,6 +40,12 @@ async function allowed(name,fixture,result=false){return await prepare(name,fixt
  assert.equal(await allowed('carrom',{state:{member:true,phase:'ready'}}),false);
  assert.equal(await allowed('color_control',{state:{mine:1,phase:'playing'}}),false);
  assert.equal(await allowed('color_control',{state:{mine:1,phase:'finished'}}),true);
+ let cancelled=0;
+ assert.equal(await allowed('color_control',{state:{mine:1,phase:'lobby'},postArena(action){assert.equal(action,'leave');cancelled++;return {ok:true};}},true),true);
+ assert.equal(cancelled,1);
+ assert.equal(await allowed('color_control',{state:{mine:1,phase:'lobby'},postArena(){throw Error('network');}},true),false);
+ assert.equal(await allowed('color_control',{state:{mine:1,phase:'lobby'},postArena(){throw Error('must not cancel');}},false),false);
+
  let readOnly=new Set(['state']);
  assert.equal(await allowed('farm',{readonly:readOnly,foreground:new Map([['["plant",{}]',{}]])}),false);
  assert.equal(await allowed('farm',{readonly:readOnly,foreground:new Map([['["state",{}]',{}]])}),true);

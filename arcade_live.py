@@ -499,8 +499,12 @@ async def page_access(s,uid,action,body):
     pages=s.setdefault("pages",{})
     page=body.get("page")
     existing=pages.get(uid)
+    # iOS can recreate the WebView while players are opening a shared
+    # invite or entering fullscreen. In this lobby only, keep the existing
+    # seats until explicit leave/cancel or the original invitation deadline.
+    color_lobby = s["kind"] == "color_control" and s.get("phase") == "lobby"
     if action=="close_page":
-        if existing and existing==page and body.get("closeMatch")==s["id"]:
+        if not color_lobby and existing and existing==page and body.get("closeMatch")==s["id"]:
             await leave_game(s,uid)
         return {"closed":True}
     if "ended" in s or s.get("phase") in ("finished","finishing"):
@@ -516,8 +520,16 @@ async def page_access(s,uid,action,body):
     if not valid_page(page):
         raise Denied("حدّث واجهة اللعبة بإعادة فتحها من /games.")
     if existing and existing!=page and has_page_seat(s,uid):
-        await leave_game(s,uid)
-        raise Expired("أُغلقت نافذة الجولة السابقة. ابدأ جولة جديدة من /games.")
+        if s["kind"] == "color_control" and page in s.get("replaced_color_pages",{}).get(uid,()):
+            raise Expired("هذه نافذة قديمة. تابع من النافذة الجديدة.")
+        if color_lobby:
+            if action != "state":
+                raise Denied("حدّث صفحة الدعوة الحالية قبل اللعب.")
+            gone = s.setdefault("replaced_color_pages",{}).setdefault(uid,deque(maxlen=8))
+            gone.append(existing)
+        else:
+            await leave_game(s,uid)
+            raise Expired("أُغلقت نافذة الجولة السابقة. ابدأ جولة جديدة من /games.")
     if has_page_seat(s,uid) or action in ("join","accept"):
         # A waiting spectator can claim a page only when attempting a seat.
         if has_page_seat(s,uid) or len(pages)<128 or uid in pages:pages[uid]=page
