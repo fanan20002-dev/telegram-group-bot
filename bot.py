@@ -20182,7 +20182,7 @@ async def weekly_group_ad_worker(app):
     while True:
         try:
             current = datetime.now(tz)
-            owner_now = False
+            owner_now = external_now = False
             if current.date() == moved_date and current < moved_until and OWNER_ID:
                 # Durable claim: another startup must not repeat today's immediate broadcast.
                 db.execute("CREATE TABLE IF NOT EXISTS bot_ad_manual_runs(ad_date TEXT PRIMARY KEY, claimed_at TEXT NOT NULL)")
@@ -20192,6 +20192,13 @@ async def weekly_group_ad_worker(app):
                 )
                 db.commit()
                 owner_now = claim.rowcount == 1
+                if not owner_now:
+                    followup = db.execute(
+                        "INSERT OR IGNORE INTO bot_ad_manual_runs(ad_date,claimed_at) VALUES(?,?)",
+                        (moved_date.isoformat() + ":external", now())
+                    )
+                    db.commit()
+                    external_now = followup.rowcount == 1
             days_until_sunday = (6 - current.weekday()) % 7
             target_date = current.date() + timedelta(days=days_until_sunday)
             target = datetime.combine(target_date, datetime.min.time(), tzinfo=tz).replace(
@@ -20200,14 +20207,14 @@ async def weekly_group_ad_worker(app):
             if target <= current or target.date() == moved_date:
                 target += timedelta(days=7)
             target = min((target, *(extra for extra in one_off_targets if extra > current)))
-            if owner_now:
+            if owner_now or external_now:
                 target = current
             else:
                 await asyncio.sleep(max(1, (target - current).total_seconds()))
 
             # The date key allows the approved extra slot but prevents a second send to a group in that slot.
             ad_date = target.date().isoformat()
-            internal_ids = {int(r[0]) for r in owner_managed_group_rows()}
+            internal_ids = set() if external_now else {int(r[0]) for r in owner_managed_group_rows()}
             external_sql = "SELECT chat_id FROM external_group_control WHERE is_external=1 AND is_member=1 AND enabled=1"
             if owner_now:
                 external_rows = db.execute(external_sql + " AND added_by=?", (OWNER_ID,)).fetchall()
@@ -20253,7 +20260,10 @@ async def weekly_group_ad_worker(app):
                     failed_count += 1
                     log.warning("Weekly Madar group ad failed chat=%s: %s", chat_id, exc)
                 await asyncio.sleep(0.15)
-            if owner_now:
+            if external_now:
+                log.info("Madar external followup announcement date=%s sent=%d failed=%d already_sent=%d",
+                         ad_date, sent_count, failed_count, skipped_count)
+            elif owner_now:
                 log.info("Madar owner immediate announcement date=%s sent=%d failed=%d already_sent=%d unverified=%d",
                          ad_date, sent_count, failed_count, skipped_count, unverified_count)
             else:
