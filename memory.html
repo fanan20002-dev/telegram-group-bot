@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0d342e"><title>ذاكرة القروب</title>
+<link rel="stylesheet" href="/memory/app.css">
+<script src="https://telegram.org/js/telegram-web-app.js" defer></script>
+<script src="/memory/app.js" defer></script>
+</head><body><main>
+<header class="hero"><div class="eyebrow">مدار القروبات <span>✦</span></div><h1>ذاكرة القروب</h1>
+<p id="subtitle">مكتبتك للملفات والروابط اللي تستحق الرجوع لها.</p></header>
+<section class="controls" aria-label="تنظيم المكتبة">
+<div class="bar"><label for="group">القروب</label><select id="group"></select></div>
+<div id="tools" hidden>
+<label for="search">بحث في المكتبة</label>
+<input id="search" type="search" maxlength="120" placeholder="مثال: مراجعة الإحصاء" autocomplete="off">
+<div class="chips" id="categories" aria-label="الأقسام"></div>
+<div class="bar results"><strong id="count"></strong><button type="button" id="pending" hidden>المراجعة</button></div>
+</div></section>
+<p id="status" role="status" aria-live="polite"></p>
+<section id="list" aria-label="محتويات المكتبة"></section>
+<button type="button" id="more" hidden>عرض المزيد</button>
+<details><summary>كيف أحفظ في المكتبة؟</summary><p>ردّ على الرسالة داخل القروب واكتب «احفظ». يقترح البوت عنوانًا وقسمًا، والمشرف يعتمدها أو يعدّلها. مكتبة القروب متاحة لأعضائه الحاليين فقط.</p></details>
+</main><dialog id="detail"><article id="entry"></article></dialog></body></html>
