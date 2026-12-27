@@ -4149,6 +4149,8 @@ async def start(update, context):
             return await arcade_v3.lounge.launch(arcade_v3, update, context, context.args[0][7:], TOKEN, base)
         if context.args and context.args[0].startswith("arena_"):
             return await arcade_v3.live.launch(update, context, context.args[0][6:])
+        if context.args and context.args[0] == "cards":
+            return await card_studio.launch(update, context)
         if context.args and context.args[0] == "apps":
             return await member_services.show_hub(update, context)
         if context.args and context.args[0] in ("study","gpa","prayer","notes"):
@@ -19696,6 +19698,7 @@ class HealthHandler(BaseHTTPRequestHandler):
                 return
             member_services.student_services.student_web.response(self,200,result)
             return
+        if card_studio.handle_get(self,path):return
         if group_memory.handle_get(self,path):return
         if member_services.student_services.notes_web.handle_get(self,path):return
         if member_services.student_services.student_web.handle_get(self,path):return
@@ -21207,6 +21210,7 @@ async def game_play_callback(update,context):
 import arcade_v3
 arcade_v3.install(globals())
 import member_services
+import card_studio
 import academic_calendar
 academic_calendar.install(db)
 import usage_stats
@@ -21225,7 +21229,7 @@ def main():
 
     command_handlers = {
         "stats_on": owner_group_feature_command, "stats_off": owner_group_feature_command, "joinalerts_on": owner_group_feature_command, "joinalerts_off": owner_group_feature_command, "leavealerts_on": owner_group_feature_command, "leavealerts_off": owner_group_feature_command, "lockall": lock_all_messages_command, "unlockall": lock_all_messages_command,
-        "start": start, "help": help_cmd, "panel": panel, "motivation": motivation_cmd, "ai": ai_cmd, "report": report_cmd, "groupstats": group_stats_cmd,
+        "start": start, "cards": card_studio.launch, "help": help_cmd, "panel": panel, "motivation": motivation_cmd, "ai": ai_cmd, "report": report_cmd, "groupstats": group_stats_cmd,
         "addowner": addowner, "delowner": delowner, "owners": owners_cmd,
         "adddeputy": adddeputy, "deldeputy": deldeputy,
         "grantpublish": grantpublish, "revokepublish": revokepublish,

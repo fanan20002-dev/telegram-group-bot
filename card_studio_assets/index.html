@@ -1,0 +1,43 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>بطاقتك | استوديو مدار القروبات</title><meta name="description" content="صمّم دعوة أو تهنئة عربية وصدّرها للستوري والطباعة.">
+<meta name="theme-color" content="#173c32"><link rel="stylesheet" href="./app.css">
+<script src="./catalog.js" defer></script><script src="./qr.js" defer></script><script src="./app.js" defer></script></head>
+<body><div class="page">
+<header class="mast"><div class="brand"><div class="mark" aria-hidden="true">▤</div><div><strong>بطاقتك</strong><small>استوديو مدار القروبات</small></div></div><span id="environment" class="tag">معاينة خاصة</span></header>
+<main>
+<section class="intro"><div><div class="kicker">استوديو البطاقات العربية</div><h1>صمّم بطاقة لمناسبتك.</h1><p>اكتب التفاصيل واختر من التصاميم الجاهزة.</p></div><div class="counts"><span><b>٤٨</b> قالبًا</span><span><b>٢٠٠</b> خلفية</span><span><b>٢٤</b> لوحة ألوان</span></div></section>
+<div class="workbench">
+<section class="editor panel" aria-label="محرر البطاقة">
+<nav class="tabs" aria-label="خطوات التصميم"><button class="tab" data-tab="text" aria-pressed="true">النص</button><button class="tab" data-tab="style" aria-pressed="false">التصميم</button><button class="tab" data-tab="drafts" aria-pressed="false">مسوداتي</button></nav>
+<section id="view-text" class="control-view">
+<label for="brief">اكتب فكرتك</label><div class="brief"><textarea id="brief" maxlength="360" rows="2" placeholder="مثال: دعوة عشاء يوم الجمعة الساعة ٨"></textarea><button id="suggest" class="secondary">اقترح ٣ تصاميم</button></div>
+<div id="suggestions" class="suggestions" hidden></div>
+<div class="fields">
+<div><label for="headline">العنوان</label><input id="headline" maxlength="65" value="دعوة للعشاء"></div>
+<div><label for="subline">سطر إضافي</label><input id="subline" maxlength="95" value="يسعدنا حضوركم"></div>
+<div><label for="detail">التفاصيل</label><textarea id="detail" rows="3" maxlength="360">يوم الجمعة
+الساعة ٨ مساءً</textarea></div>
+<div><label for="signature">التوقيع <small>اختياري</small></label><input id="signature" maxlength="48"></div>
+</div>
+<details id="attachments"><summary>إضافة صورة أو شعار أو رمز QR</summary>
+<div class="fields"><div class="upload-grid"><div><label for="photo">صورتك</label><input id="photo" type="file" accept="image/png,image/jpeg,image/webp"><button id="clear-photo" class="link" hidden>حذف الصورة</button></div>
+<div><label for="logo">شعارك</label><input id="logo" type="file" accept="image/png,image/jpeg,image/webp"><button id="clear-logo" class="link" hidden>حذف الشعار</button></div></div>
+<div><label for="url">رابط الموقع أو التسجيل</label><div class="brief"><input type="url" id="url" dir="ltr" maxlength="250" placeholder="https://…"><button id="apply-url" class="secondary">اعتماد QR</button></div><p id="approved-url" class="hint" dir="auto"></p><button id="clear-url" class="link" hidden>إزالة QR</button></div></div></details>
+</section>
+<section id="view-style" class="control-view" hidden>
+<label for="category">القوالب</label><select id="category"></select><div id="templates" class="choices"></div>
+<label for="back-filter">الخلفيات</label><select id="back-filter"></select><div id="backgrounds" class="choices" aria-label="الخلفيات"></div><div class="pager"><button class="secondary" id="prev-bg">السابق</button><span id="pages-bg"></span><button class="secondary" id="next-bg">التالي</button></div>
+<label>لوحات الألوان</label><div id="palettes" class="palettes"></div>
+<div class="inline"><label for="custom-fg">لون النص</label><input type="color" id="custom-fg" value="#18372c"><label for="custom-accent">لون الزخرفة</label><input type="color" id="custom-accent" value="#bc8c4c"><button id="reset-colors" class="link">استعادة</button></div>
+<label for="font">الخط</label><select id="font"><option value="sans">عربي واضح</option><option value="serif">نسخ كلاسيكي</option><option value="bold">كوفي عريض</option></select>
+</section>
+<section id="view-drafts" class="control-view" hidden><p class="hint">المسودات محفوظة على هذا الجهاز فقط، ولا تُرسل لأحد.</p><div id="drafts"></div><button id="new" class="secondary">بطاقة جديدة</button></section>
+</section>
+<section class="preview panel" aria-label="معاينة التصميم">
+<div class="preview-top"><div><div class="kicker">معاينة مباشرة</div><h2 id="preview-title">دعوة للعشاء</h2></div><div class="preview-tools"><span class="tag" id="size-label">مربّع</span><button id="expand-preview" class="secondary" type="button" aria-haspopup="dialog">تكبير</button></div></div>
+<div class="formats" aria-label="مقاس البطاقة"><button data-format="square" aria-pressed="true">مربّع</button><button data-format="story" aria-pressed="false">ستوري</button><button data-format="print" aria-pressed="false">طباعة</button></div>
+<div class="stage" id="stage" data-format="square"><canvas id="card" width="1080" height="1080" role="img" aria-label="معاينة البطاقة"></canvas></div>
+<div class="actions"><button id="save" class="secondary">حفظ المسودة</button><button id="png" class="primary">تنزيل صورة</button><button id="pdf" class="secondary">PDF</button><button id="share" class="secondary">مشاركة</button></div>
+<p id="status" role="status" aria-live="polite"></p>
+</section></div>
+</main><footer>تصميمك لك. لا نشر تلقائي، ولا شعار مفروض على البطاقة.</footer></div><dialog id="large-preview" aria-labelledby="large-title"><div class="large-head"><h2 id="large-title">معاينة البطاقة</h2><button id="close-preview" class="secondary" type="button" autofocus>إغلاق</button></div><canvas id="large-card" width="1080" height="1080" role="img" aria-label="معاينة البطاقة بالحجم الكبير"></canvas></dialog></body></html>

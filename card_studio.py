@@ -1,0 +1,75 @@
+"""Static Bitaqatak editor. Drafts are local to the client; there is no data API."""
+from pathlib import Path
+from urllib.parse import urljoin
+
+ASSET_ROOT = Path(__file__).resolve().parent / "card_studio_assets"
+ASSETS = {
+    "/cards/": ("index.html", "text/html; charset=utf-8"),
+    "/cards/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/cards/catalog.js": ("catalog.js", "text/javascript; charset=utf-8"),
+    "/cards/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/cards/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/cards/qr.js": ("qr.js", "text/javascript; charset=utf-8"),
+    "/cards/NotoNaskhArabic.woff": ("NotoNaskhArabic.woff", "font/woff"),
+    "/cards/NotoSansArabic.woff": ("NotoSansArabic.woff", "font/woff"),
+    "/cards/NotoSansArabicBold.woff": ("NotoSansArabicBold.woff", "font/woff"),
+    "/cards/NotoKufiArabic.woff": ("NotoKufiArabic.woff", "font/woff"),
+}
+CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' blob: data:; font-src 'self' blob: data:; "
+    "connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'self' https://web.telegram.org"
+)
+
+
+def handle_get(handler, path):
+    """Handle only the editor and an exact allowlist of its bundled assets."""
+    if path == "/cards":
+        handler.send_response(308)
+        handler.send_header("Location", "/cards/")
+        handler.send_header("Cache-Control", "no-store")
+        handler.send_header("Content-Length", "0")
+        handler.end_headers()
+        return True
+    asset = ASSETS.get(path)
+    if not asset:
+        return False
+    name, kind = asset
+    try:
+        raw = (ASSET_ROOT / name).read_bytes()
+    except FileNotFoundError:
+        handler.send_error(404)
+        return True
+    handler.send_response(200)
+    handler.send_header("Content-Type", kind)
+    handler.send_header("Content-Length", str(len(raw)))
+    handler.send_header("Cache-Control", "no-cache")
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    handler.send_header("Referrer-Policy", "no-referrer")
+    handler.send_header("Content-Security-Policy", CSP)
+    handler.end_headers()
+    handler.wfile.write(raw)
+    return True
+
+
+async def launch(update, context):
+    # Telegram's Web App inline buttons are valid only in a private bot chat.
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+    import member_services
+
+    chat = update.effective_chat
+    user = update.effective_user
+    message = update.effective_message
+    if not chat or not user or user.is_bot or not message:
+        return
+    if member_services.student_services.private(update):
+        base = member_services.hub_button().web_app.url
+        button = InlineKeyboardButton("🎨 افتح بطاقتك", web_app=WebAppInfo(urljoin(base, "/cards/")))
+        caption = "🎨 بطاقتك: صمّم بطاقتك واحفظها على جهازك."
+    elif member_services.groupchat(chat) and context.bot.username:
+        button = InlineKeyboardButton("🎨 افتح بطاقتك في الخاص", url=f"https://t.me/{context.bot.username}?start=cards")
+        caption = "بطاقتك متاحة في المحادثة الخاصة مع البوت."
+    else:
+        return
+    return await message.reply_text(caption, reply_markup=InlineKeyboardMarkup([[button]]))
