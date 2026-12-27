@@ -1,14 +1,14 @@
 <!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>بطاقتك | استوديو مدار القروبات</title><meta name="description" content="صمّم دعوة أو تهنئة عربية وصدّرها للستوري والطباعة.">
-<meta name="theme-color" content="#173c32"><link rel="stylesheet" href="./app.css?v=designers1">
-<script src="https://telegram.org/js/telegram-web-app.js" defer></script><script src="./catalog.js" defer></script><script src="./qr.js" defer></script><script src="./extra-cards.js" defer></script><script src="./app.js?v=designers3" defer></script><script src="./gallery.js?v=designers1" defer></script></head>
+<meta name="theme-color" content="#173c32"><link rel="stylesheet" href="./app.css?v=viewonly1">
+<script src="https://telegram.org/js/telegram-web-app.js" defer></script><script src="./catalog.js" defer></script><script src="./qr.js" defer></script><script src="./extra-cards.js" defer></script><script src="./app.js?v=viewonly1" defer></script><script src="./gallery.js?v=viewonly1" defer></script></head>
 <body><div class="page">
 <header class="mast"><div class="brand"><div class="mark" aria-hidden="true">▤</div><div><strong>بطاقتك</strong><small>استوديو مدار القروبات</small></div></div><span id="environment" class="tag">معاينة خاصة</span></header>
 <main>
 <section class="intro"><div><div class="kicker">استوديو البطاقات العربية</div><h1>صمّم بطاقة لمناسبتك.</h1><p>اكتب التفاصيل واختر من التصاميم الجاهزة.</p></div><div class="counts"><span><b>٤٨</b> قالبًا</span><span><b>٢٠٠</b> خلفية</span><span><b>٢٤</b> لوحة ألوان</span></div></section>
 <div class="workbench">
 <section class="editor panel" aria-label="محرر البطاقة">
-<nav class="tabs" aria-label="خطوات التصميم"><button class="tab" data-tab="text" aria-pressed="true">النص</button><button class="tab" data-tab="style" aria-pressed="false">التصميم</button><button class="tab" data-tab="photos" aria-pressed="false">الصور</button><button class="tab" data-tab="gallery" aria-pressed="false">المصممون</button><button class="tab" data-tab="drafts" aria-pressed="false">مسوداتي</button></nav>
+<nav class="tabs" aria-label="خطوات التصميم"><button class="tab" data-tab="text" aria-pressed="true">النص</button><button class="tab" data-tab="style" aria-pressed="false">التصميم</button><button class="tab" data-tab="photos" aria-pressed="false">الصور</button><button class="tab" data-tab="gallery" aria-pressed="false">تصاميم الأعضاء</button><button class="tab" data-tab="drafts" aria-pressed="false">مسوداتي</button></nav>
 <section id="view-text" class="control-view">
 <div id="gift-form" hidden>
  <h2 class="gallery-title">بيانات الإهداء</h2><p class="hint">استخدم العبارة الجاهزة أو عدّلها مع بقاء الصورة والتصميم.</p>
@@ -59,25 +59,28 @@
   <button id="clear-background" class="link" hidden>حذف صورتي</button><button id="remove-scene" class="link">الرجوع للخلفية المرسومة</button><button id="scene-avatar" class="link">رمزية بدون نص</button></div>
 </section>
 <section id="view-gallery" class="control-view" hidden>
- <h2 class="gallery-title">معرض المصممين</h2>
+ <h2 class="gallery-title">تصاميم الأعضاء</h2>
+ <p class="hint">شاهد التصاميم المعتمدة. هذه التصاميم للعرض فقط، ولا تُضاف إلى المحرّر.</p>
  <p id="designer-status" class="hint" role="status" aria-live="polite"></p>
  <p id="designer-auth" class="hint" hidden>افتح «بطاقتك» من داخل تيليجرام لتشاهد التصاميم أو ترفع تصميمك. <a href="https://t.me/khaled211_bot?start=cards">افتح البوت</a></p>
  <div id="designer-tools" hidden>
   <div class="formats gallery-nav" aria-label="أقسام معرض المصممين">
    <button data-designer-view="gallery" type="button" aria-pressed="true">المعرض</button>
-   <button data-designer-view="submit" type="button" aria-pressed="false">رفع تصميم</button>
+   <button data-designer-view="submit" type="button" aria-pressed="false">إرسال تصميم</button>
    <button data-designer-view="mine" type="button" aria-pressed="false">تصاميمي</button>
    <button id="designer-review" data-designer-view="review" type="button" aria-pressed="false" hidden>المراجعة</button>
   </div>
   <div id="designer-list" class="designer-list" aria-live="polite"></div>
   <form id="designer-submit" class="designer-form" hidden>
-   <p class="hint">ارفع صورة أو PDF. في ملف PDF تُعرض الصفحة الأولى فقط. سيُراجع تصميمك قبل عرضه للأعضاء.</p>
-   <div><label for="designer-file">ملف التصميم</label><input id="designer-file" type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" required></div>
+   <p class="hint">أرسل تصميمك الحالي أو ارفع صورة أو PDF. تُعرض الصفحة الأولى فقط من PDF.</p>
+   <div class="actions" aria-label="مصدر التصميم"><button id="designer-current" type="button" class="secondary">من تصميمك الحالي</button><button id="designer-upload" type="button" class="secondary">رفع صورة أو ملف</button></div>
+   <p id="designer-source" class="hint"></p>
+   <img id="designer-snapshot" hidden alt="معاينة التصميم الذي سيُرسل للمراجعة">
+   <div><label for="designer-file">ملف التصميم</label><input id="designer-file" type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf"></div>
    <div><label for="designer-title">عنوان التصميم</label><input id="designer-title" maxlength="60" placeholder="مثال: دعوة زواج بخط عربي" required></div>
    <div><label for="designer-category">القسم</label><select id="designer-category" required></select></div>
    <div><label for="designer-label">اسم المصمم الذي يظهر للأعضاء <small>اختياري</small></label><input id="designer-label" maxlength="40" placeholder="الاسم أو لقبك"></div>
    <label class="designer-check"><input id="designer-consent" type="checkbox" required><span>أملك حق عرض هذا التصميم، وأوافق على نشره للأعضاء بعد المراجعة.</span></label>
-   <label class="designer-check"><input id="designer-reuse" type="checkbox"><span>أسمح للأعضاء باستخدامه كخلفية في «بطاقتك». <small>اختياري</small></span></label>
    <button id="designer-send" type="submit" class="primary">إرسال للمراجعة</button>
   </form>
  </div>
@@ -89,6 +92,7 @@
 <div class="formats" aria-label="مقاس البطاقة"><button data-format="square" aria-pressed="true">مربّع</button><button data-format="story" aria-pressed="false">ستوري</button><button data-format="print" aria-pressed="false">طباعة</button></div>
 <div class="stage" id="stage" data-format="square"><canvas id="card" width="1080" height="1080" role="img" aria-label="معاينة البطاقة"></canvas></div>
 <div class="actions"><button id="save" class="secondary">حفظ المسودة</button><button id="png" class="primary">تنزيل صورة</button><button id="pdf" class="secondary">PDF</button><button id="share" class="secondary">مشاركة</button></div>
+<button id="submit-current-design" class="secondary" type="button" hidden>إرسال تصميمك للمعرض</button>
 <p id="status" role="status" aria-live="polite"></p>
 </section></div>
 </main><footer>تصميمك لك. لا نشر تلقائي، ولا شعار مفروض على البطاقة.</footer></div><dialog id="large-preview" aria-labelledby="large-title"><div class="large-head"><h2 id="large-title">معاينة البطاقة</h2><button id="close-preview" class="secondary" type="button" autofocus>إغلاق</button></div><canvas id="large-card" width="1080" height="1080" role="img" aria-label="معاينة البطاقة بالحجم الكبير"></canvas></dialog><dialog id="designer-dialog" aria-labelledby="designer-detail-title"><div class="large-head"><h2 id="designer-detail-title">التصميم</h2><button id="designer-close" class="secondary" type="button" autofocus>إغلاق</button></div><p id="designer-detail-meta" class="hint"></p><img id="designer-detail-image" alt="" hidden><div id="designer-detail-actions" class="actions"></div></dialog></body></html>

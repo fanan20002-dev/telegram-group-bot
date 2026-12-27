@@ -1,4 +1,5 @@
 """Static Bitaqatak editor. Drafts are local to the client; there is no data API."""
+import os
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -78,13 +79,25 @@ async def launch(update, context):
     message = update.effective_message
     if not chat or not user or user.is_bot or not message:
         return
+    review_button = None
     if member_services.student_services.private(update):
         base = member_services.hub_button().web_app.url
         button = InlineKeyboardButton("🎨 افتح بطاقتك", web_app=WebAppInfo(urljoin(base, "/cards/")))
         caption = "🎨 بطاقتك: صمّم بطاقتك واحفظها على جهازك."
+        try:
+            owner_id = int(os.getenv("OWNER_ID", "0") or "0")
+        except ValueError:
+            owner_id = 0
+        if user.id == owner_id:
+            review_button = InlineKeyboardButton(
+                "📋 مراجعة تصاميم الأعضاء", web_app=WebAppInfo(urljoin(base, "/cards/?view=review"))
+            )
     elif member_services.groupchat(chat) and context.bot.username:
         button = InlineKeyboardButton("🎨 افتح بطاقتك في الخاص", url=f"https://t.me/{context.bot.username}?start=cards")
         caption = "بطاقتك متاحة في المحادثة الخاصة مع البوت."
     else:
         return
-    return await message.reply_text(caption, reply_markup=InlineKeyboardMarkup([[button]]))
+    rows = [[button]]
+    if review_button is not None:
+        rows.append([review_button])
+    return await message.reply_text(caption, reply_markup=InlineKeyboardMarkup(rows))
