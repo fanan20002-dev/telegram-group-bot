@@ -16,6 +16,7 @@ import io
 import httpx
 import group_memory
 import staff_security
+import group_media_policy
 import backup_security
 from collections import defaultdict, deque
 from datetime import datetime, timezone, timedelta
@@ -1299,6 +1300,10 @@ if not db.execute("SELECT 1 FROM bot_migrations WHERE migration_key=?", ("defaul
     db.execute("INSERT INTO bot_migrations(migration_key, applied_at) VALUES(?,?)", ("default_media_link_protection_v1", now()))
     db.commit()
 
+_media_activation = group_media_policy.activate_existing_groups(db, ensure_settings, now())
+if _media_activation is not None:
+    log.info("Media and link warning policy activated: internal=%s external=%s", *_media_activation)
+
 def get_settings(chat_id):
     ensure_settings(chat_id)
     fields = ", ".join(f'"{f}"' for f in SETTING_FIELDS)
@@ -1872,8 +1877,7 @@ def warning_group_access(uid, chat_id):
     ext=db.execute("SELECT is_external,is_member,enabled FROM external_group_control WHERE chat_id=?",(chat_id,)).fetchone()
     if ext and ext[0]:
         # External workspace remains isolated: only its owner or specifically authorized staff.
-        return bool(ext[1] and ext[2] and external_owner_can(uid,chat_id,"protection")
-                    and external_group_cap_enabled(chat_id,"protection"))
+        return bool(ext[1] and ext[2] and external_owner_can(uid,chat_id,"protection"))
     if not db.execute("SELECT 1 FROM watched_groups WHERE chat_id=?",(chat_id,)).fetchone():
         return False
     return bool(is_owner(uid) or is_delegated_owner(uid) or is_general_manager(uid)
@@ -1887,17 +1891,50 @@ def warning_group_rows(uid):
 async def can_manage_warning_records(bot, uid, chat_id):
     return warning_group_access(uid,chat_id)
 
-async def register_warning_and_enforce(context, chat, user, reason, abusive=False, media_violation=False, force_penalty=False, delivery=None):
-    """Record a group-local strike; mute after the third abusive-language/media strike, or immediately for a prohibited link."""
+async def notify_media_policy_creator(context, chat, user, message):
+    """Notify the current Telegram creator, never the unverified bot installer."""
+    try:
+        admins = await context.bot.get_chat_administrators(chat.id)
+        creator = next((entry.user for entry in admins if entry.status == "creator"), None)
+        if not creator or getattr(creator, "is_bot", False):
+            return False
+        try:
+            await context.bot.send_message(
+                chat_id=creator.id,
+                text=(f"⚠️ إشعار حماية القروب\nالقروب: {chat.title or chat.id}\n"
+                      f"العضو: {user.full_name} (ID: {user.id})\n{message}"),
+                disable_web_page_preview=True,
+            )
+        except Exception:
+            # A bot cannot initiate a private chat when the creator has not started it.
+            await context.bot.send_message(
+                chat_id=chat.id,
+                text=f"⚠️ تنبيه لمالك القروب {format_public_user(creator)}: {html.escape(message)}",
+                parse_mode="HTML", disable_web_page_preview=True,
+            )
+        return True
+    except Exception as exc:
+        log.info("Media policy creator notice unavailable chat=%s (%s)", chat.id, type(exc).__name__)
+        return False
+
+
+_media_penalties_in_flight = set()
+
+async def register_warning_and_enforce(context, chat, user, reason, abusive=False, media_violation=False, delivery=None):
+    """Keep separate group-local counts; restrict on the second media/link strike."""
     warning_count, abuse_count, media_count = record_member_violation(
         chat.id, user, reason, abusive=abusive, media_violation=media_violation
     )
     muted_until = None
     already_active = db.execute("SELECT muted_until,status FROM automatic_mutes WHERE chat_id=? AND user_id=?", (chat.id, user.id)).fetchone()
-    penalty_due = bool(force_penalty or (abusive and abuse_count >= 3) or (media_violation and media_count >= 3))
+    limit = group_media_policy.MEDIA_WARNING_LIMIT
+    penalty_due = bool((abusive and abuse_count >= 3) or (media_violation and media_count >= limit))
+    penalty_key = (chat.id, user.id)
+    pending_penalty = penalty_key in _media_penalties_in_flight
     original_permissions_json = ""
     penalty_applied = False
-    if penalty_due and not (already_active and already_active[1] == 'active'):
+    if penalty_due and not pending_penalty and not (already_active and already_active[1] == 'active'):
+        _media_penalties_in_flight.add(penalty_key)
         until_dt = datetime.now(timezone.utc) + timedelta(days=14)
         muted_until = until_dt.isoformat(timespec='seconds')
         try:
@@ -1942,16 +1979,18 @@ async def register_warning_and_enforce(context, chat, user, reason, abusive=Fals
         except Exception as exc:
             log.warning("Automatic 14-day restriction failed chat=%s user=%s (%s)", chat.id, user.id, type(exc).__name__)
             muted_until = None
-            try:
-                await notify_owners(
-                    context,
-                    f"⚠️ حُذفت رسالة مخالفة لكن تعذر كتم العضو في القروب {chat.title or chat.id}.\n"
-                    f"العضو: {getattr(user, 'full_name', 'عضو')} (ID: {user.id})\n"
-                    "تحقق من صلاحية «تقييد الأعضاء» للبوت ورتبة العضو.",
-                    "security"
+            if media_violation:
+                await notify_media_policy_creator(
+                    context, chat, user,
+                    "بلغ العضو حد الإنذارين، لكن تعذّر تقييده. تحقق من صلاحية «تقييد الأعضاء» للبوت.",
                 )
-            except Exception:
-                pass
+            else:
+                try:
+                    await notify_owners(context, f"⚠️ تعذر تقييد عضو في {chat.title or chat.id}. تحقق من صلاحية تقييد الأعضاء.", "security")
+                except Exception:
+                    pass
+        finally:
+            _media_penalties_in_flight.discard(penalty_key)
     buttons = [
         [InlineKeyboardButton("🔎 مراجعة المخالفة", callback_data=f"warnreview:{chat.id}:{user.id}")],
         [InlineKeyboardButton("📋 سجل الإنذارات", callback_data=f"warnlog:{chat.id}:{user.id}")],
@@ -1962,12 +2001,14 @@ async def register_warning_and_enforce(context, chat, user, reason, abusive=Fals
         buttons = []
     body = (f"⚠️ <b>كرت إنذار رسمي</b>\n\n👤 العضو: {format_public_user(user)}\n"
             f"📝 السبب: {html.escape(reason[:250])}\n🔢 إجمالي الإنذارات: <b>{warning_count}</b>\n"
-            f"🗂️ إنذارات الألفاظ: <b>{abuse_count}/3</b> | إنذارات الصور والفيديو: <b>{media_count}/3</b>\n")
+            f"🗂️ إنذارات الألفاظ: <b>{abuse_count}/3</b> | الصور والمقاطع والروابط: <b>{media_count}/{limit}</b>\n")
     if penalty_due:
         if penalty_applied:
             body += "\n🔒 <b>تم إيقاف العضو عن الكتابة وقفل صلاحياته لمدة 14 يومًا.</b>"
         elif already_active and already_active[1] == 'active':
             body += "\n🔒 العضو خاضع لعقوبة إيقاف نشطة؛ لم تُمدد المدة تلقائيًا."
+        elif pending_penalty:
+            body += "\n🔒 جارٍ تنفيذ التقييد."
         else:
             body += "\n⚠️ تعذر تنفيذ الإيقاف تلقائيًا؛ تحقق من صلاحيات البوت ورتبة العضو في Telegram."
     try:
@@ -1977,12 +2018,13 @@ async def register_warning_and_enforce(context, chat, user, reason, abusive=Fals
     except Exception as exc:
         if delivery is not None:delivery["sent"]=False
         log.warning("Warning card send failed chat=%s user=%s (%s)", chat.id, user.id, type(exc).__name__)
-    # Public notice requested by the group owner: name, reason and the exact 14-day action.
-    if penalty_applied:
-        if force_penalty and warning_count < 3:
-            public_reason = f"نشر رابط مخالف: {reason[:180]}"
-        else:
-            public_reason = "استنفاد الإنذارات الثلاثة والإخلال بقوانين القروب"
+    if penalty_applied and media_violation:
+        await notify_media_policy_creator(
+            context, chat, user,
+            f"تم تقييد العضو عن الكتابة لمدة 14 يومًا بعد بلوغ حد الإنذارين. آخر مخالفة: {reason[:150]}.",
+        )
+    elif penalty_applied:
+        public_reason = "استنفاد الإنذارات الثلاثة للألفاظ المخالفة"
         notice = (f"🔒 <b>إشعار إداري | تنفيذ العقوبة</b>\n\n"
                   f"👤 العضو: {format_public_user(user)}\n"
                   f"📌 السبب: {html.escape(public_reason)}\n\n"
@@ -5758,6 +5800,72 @@ def message_has_link(msg):
     return False
 
 
+def local_media_exemption(uid, chat_id):
+    return bool(is_owner(uid) or is_deputy_owner(uid)
+                or is_general_manager(uid) or is_protection_manager(uid)
+                or can_use_capability(uid, "media_links", chat_id)
+                or external_owner_can(uid, chat_id, "media_links")
+                or group_role(chat_id, uid) in ("مشرف", "مشرف عام", "مدير", "مدير عام"))
+
+
+async def command_media_filter(update, context):
+    """Detect links attached to commands without changing other command behavior."""
+    msg, chat = update.message, update.effective_chat
+    user = msg.from_user if msg else None
+    if not chat or not user or user.is_bot or not message_has_link(msg):
+        return
+    register_group(chat)
+    external = external_group_info(chat.id)
+    if external and external[0] and not external_group_active(chat.id):
+        return
+    if local_media_exemption(user.id, chat.id) or await is_telegram_group_admin(context.bot, user.id, chat.id):
+        return
+    await enforce_member_media_policy(context, chat, msg, get_settings(chat.id))
+
+
+async def enforce_member_media_policy(context, chat, msg, settings, *, edited=False):
+    """Only a confirmed deletion can count as a media/link violation."""
+    user = msg.from_user
+    if not user or user.is_bot or getattr(msg, "sender_chat", None) is not None:
+        return False
+    reasons = group_media_policy.content_reasons(msg, settings, message_has_link)
+    if not reasons:
+        return False
+    description = "، ".join(reasons)
+    try:
+        if await msg.delete() is False:
+            raise RuntimeError("Telegram did not confirm deletion")
+    except Exception as exc:
+        log.warning("Media policy deletion failed chat=%s message=%s (%s)", chat.id, msg.message_id, type(exc).__name__)
+        log_action(chat.id, user.id, "media_policy_delete_failed", description)
+        # Notify the actual owner once per group per 15 minutes if bot rights are missing.
+        last = context.chat_data.get("media_policy_delete_failure_at")
+        current = time.monotonic()
+        if last is None or current - last >= 900:
+            context.chat_data["media_policy_delete_failure_at"] = current
+            await notify_media_policy_creator(
+                context, chat, user,
+                f"تعذّر حذف مخالفة ({description})، ولم يُسجّل إنذار عنها. تحقق من صلاحية حذف الرسائل للبوت.",
+            )
+        return True
+    album = getattr(msg, "media_group_id", None)
+    if album:
+        # Delete each prohibited album item, but count the send as one violation.
+        recent = context.chat_data.setdefault("media_policy_recent_albums", {})
+        album_key = f"{user.id}:{album}"
+        current = time.monotonic()
+        if album_key in recent and current - recent[album_key] < 300:
+            return True
+        recent.pop(album_key, None)
+        recent[album_key] = current
+        if len(recent) > 128:
+            recent.pop(next(iter(recent)), None)
+    reason = f"{'تعديل رسالة لإضافة' if edited else 'نشر'} {description} بدون صلاحية"
+    log_action(chat.id, user.id, "media_policy_deleted", reason)
+    await register_warning_and_enforce(context, chat, user, reason, media_violation=True)
+    return True
+
+
 def has_tag(text):
     return bool(text and re.search(r"(?<!\w)@\w{3,}", text))
 
@@ -6456,11 +6564,7 @@ async def message_filter(update, context):
         db.commit()
     # السماح بالنشر للمسؤولين المحليين أو لمن مُنح صلاحية نشر الروابط والوسائط صراحةً.
     # صلاحية إدارة الحماية وحدها لا تعفي من فلتر المحتوى.
-    if (is_owner(uid) or is_deputy_owner(uid)
-            or is_general_manager(uid) or is_protection_manager(uid)
-            or can_use_capability(uid, "media_links", chat.id)
-            or external_owner_can(uid, chat.id, "media_links")
-            or group_role(chat.id, uid) in ("مشرف", "مشرف عام", "مدير", "مدير عام")):
+    if local_media_exemption(uid, chat.id):
         return
     if msg.from_user and not msg.from_user.is_bot:
         try:
@@ -6469,6 +6573,11 @@ async def message_filter(update, context):
         except Exception as exc:
             # Fail closed: if Telegram admin status cannot be checked, continue normal filtering.
             log.debug("تعذر التحقق من صلاحية مشرف Telegram %s في %s: %s", uid, chat.id, exc)
+    s = get_settings(chat.id)
+    if await enforce_member_media_policy(context, chat, msg, s):
+        return
+    if not external_group_cap_enabled(chat.id, "protection"):
+        return
     # Abusive-language filter runs only after exempt owners, local staff and Telegram admins return above.
     if (msg.from_user and not msg.from_user.is_bot
             and external_group_cap_enabled(chat.id, "protection")):
@@ -6483,39 +6592,6 @@ async def message_filter(update, context):
             )
             return
 
-    s = get_settings(chat.id)
-    # External group owner may disable ordinary protection for this group only.
-    if not external_group_cap_enabled(chat.id, "protection"):
-        return
-    if msg.from_user and not msg.from_user.is_bot and s.get("links", 0) and message_has_link(msg):
-        deleted = False
-        try:
-            delete_result = await msg.delete()
-            deleted = delete_result is not False
-            if not deleted:
-                raise RuntimeError("Telegram did not confirm message deletion")
-        except Exception as exc:
-            log.error("Link deletion FAILED chat=%s user=%s message=%s: %s",
-                      chat.id, uid, msg.message_id, exc)
-            log_action(chat.id, uid, "link_delete_failed",
-                       f"تعذر حذف رسالة تحتوي رابطًا؛ تحقق من صلاحية حذف الرسائل. message_id={msg.message_id}")
-            try:
-                await notify_owners(
-                    context,
-                    f"⚠️ تعذر حذف رابط مخالف في القروب {chat.title or chat.id}.\n"
-                    f"العضو: {msg.from_user.full_name} (ID: {uid})\n"
-                    "تحقق من أن البوت مشرف ويملك صلاحية حذف الرسائل.",
-                    "security"
-                )
-            except Exception:
-                pass
-        if deleted:
-            await register_warning_and_enforce(
-                context, chat, msg.from_user,
-                "إرسال رابط أثناء قفل الروابط", force_penalty=True
-            )
-            log_action(chat.id, uid, "link_penalty", "حُذف الرابط ونُفّذ الكتم الفوري")
-        return
     if s.get("flood", 0) and msg.from_user and not msg.from_user.is_bot:
         key = (chat.id, uid)
         now_mono = time.monotonic()
@@ -6538,13 +6614,6 @@ async def message_filter(update, context):
     delete = False
     reason = ""
 
-    # Links are handled above so they receive a warning and are recorded in the violations list.
-    # Delete photos/videos only while their own restriction is enabled.
-    # فتح الصور (photos=0) أو فتح الفيديو (videos=0) must leave that media intact.
-    if int(s.get("photos", 0) or 0) == 1 and msg.photo:
-        delete, reason = True, "صورة"
-    if int(s.get("videos", 0) or 0) == 1 and (msg.video or msg.video_note):
-        delete, reason = True, "فيديو"
     if s["audio"] and (msg.audio or msg.voice):
         delete, reason = True, "صوت"
     if s["files"] and (msg.document or msg.animation):
@@ -6588,14 +6657,9 @@ async def message_filter(update, context):
             log_action(chat.id, uid, "delete", reason)
         except Exception as e:
             log.warning("Delete failed: %s", e)
-        # Only prohibited photos/videos receive the three-strike warning policy.
-        if deleted and reason in ("صورة", "فيديو") and msg.from_user and not msg.from_user.is_bot:
-            await register_warning_and_enforce(
-                context, chat, msg.from_user, f"إرسال {reason} ممنوع", media_violation=True
-            )
 
 async def edited_filter(update, context):
-    """Enforce link protection on edited posts as well as newly sent messages."""
+    """Enforce the same media and link rules on edited posts."""
     msg = update.edited_message
     chat = update.effective_chat
     if not msg or not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
@@ -6610,52 +6674,17 @@ async def edited_filter(update, context):
     external_info = external_group_info(chat.id)
     if external_info and external_info[0] and not external_group_active(chat.id):
         return
-    if external_group_cap_enabled(chat.id, "protection"):
-        exempt = (
-            is_owner(uid) or is_deputy_owner(uid)
-            or is_general_manager(uid) or is_protection_manager(uid)
-            or can_use_capability(uid, "media_links", chat.id)
-            or external_owner_can(uid, chat.id, "media_links")
-            or group_role(chat.id, uid) in ("مشرف", "مشرف عام", "مدير", "مدير عام")
-        )
-        if not exempt:
-            try:
-                if await is_telegram_group_admin(context.bot, uid, chat.id):
-                    exempt = True
-            except Exception as exc:
-                log.debug("تعذر التحقق من صلاحية مشرف Telegram عند تعديل رسالة %s في %s: %s",
-                          uid, chat.id, exc)
+    exempt = local_media_exemption(uid, chat.id)
+    if not exempt:
+        try:
+            if await is_telegram_group_admin(context.bot, uid, chat.id):
+                exempt = True
+        except Exception as exc:
+            log.debug("تعذر التحقق من صلاحية مشرف Telegram عند تعديل رسالة %s في %s: %s",
+                      uid, chat.id, exc)
 
-        settings = get_settings(chat.id)
-        if not exempt and settings.get("links", 0) and message_has_link(msg):
-            deleted = False
-            try:
-                delete_result = await msg.delete()
-                deleted = delete_result is not False
-                if not deleted:
-                    raise RuntimeError("Telegram did not confirm message deletion")
-                log_action(chat.id, uid, "link_penalty_edited",
-                           "حذف رابط أُضيف بعد تعديل الرسالة")
-            except Exception as exc:
-                log.error("Edited-link deletion FAILED chat=%s user=%s message=%s: %s",
-                          chat.id, uid, msg.message_id, exc)
-                try:
-                    await notify_owners(
-                        context,
-                        f"⚠️ تعذر حذف رابط أُضيف بتعديل رسالة في القروب {chat.title or chat.id}.\n"
-                        f"العضو: {user.full_name} (ID: {uid})\n"
-                        "تحقق من صلاحية حذف الرسائل للبوت.",
-                        "security"
-                    )
-                except Exception:
-                    pass
-            if deleted:
-                await register_warning_and_enforce(
-                    context, chat, user,
-                    "إضافة رابط إلى رسالة بعد تعديلها أثناء قفل الروابط",
-                    force_penalty=True
-                )
-            return
+    if not exempt and await enforce_member_media_policy(context, chat, msg, get_settings(chat.id), edited=True):
+        return
 
     # Preserve the existing edit-lock behavior for non-exempt users.
     if not is_manager(uid):
@@ -16512,7 +16541,7 @@ async def _callback_impl(update, context):
             "<b>من الخاص مع البوت:</b> أرسل:\n"
             "<code>/warn CHAT_ID USER_ID سبب المخالفة</code>\n\n"
             "يسجل البوت الإنذار في سجل العضو، وينشر كرتًا تفاعليًا في القروب. "
-            "عند الإنذار الثالث تُطبق عقوبة إيقاف الكتابة وقفل الصلاحيات لمدة 14 يومًا. كما تطبق العقوبة مباشرة على العضو العادي عند نشر رابط مخالف. ويعلن البوت تنفيذ العقوبة في القروب بالاسم والسبب.\n\n"
+            "تُحذف الصورة أو المقطع أو الرابط غير المصرّح به، ويُذكر السبب في كرت الإنذار. عند الإنذار الثاني ضمن هذه المخالفات يُقيّد العضو عن الكتابة 14 يومًا ويُبلّغ مالك القروب. عقوبة الألفاظ المخالفة تبقى بعد ثلاثة إنذارات.\n\n"
             "تأكد من امتلاك البوت صلاحية تقييد الأعضاء، ومن امتلاكك صلاحية الإنذارات في القروب المستهدف."
         )
         buttons = [
@@ -17686,7 +17715,7 @@ async def _callback_impl(update, context):
                 "⚠️ إدارة الإنذارات — هذا القروب فقط\n\n"
                 "لإنذار عضو: رد على رسالته واكتب /warn السبب، أو استخدم /warn ID السبب وفق الصلاحيات المتاحة.\n"
                 "تعرض القائمة أسماء المخالفين وعدد الإنذارات والأسباب، ويمكن إزالة آخر إنذار أو تصفير السجل من الأزرار.\n"
-                "عند الإنذار الثالث تُطبق عقوبة إيقاف الكتابة وقفل الصلاحيات لمدة 14 يومًا، كما تطبق عقوبة 14 يومًا مباشرة على العضو العادي عند نشر رابط مخالف.",
+                "عند الإنذار الثاني للصور والمقاطع والروابط غير المصرّح بها يُوقف العضو عن الكتابة لمدة 14 يومًا ويُبلّغ مالك القروب. تُحتسب مخالفات الألفاظ بشكل مستقل.",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("👥 عرض الأسماء والأسباب وإزالة الإنذارات", callback_data=f"group_panel_violators:{group_chat_id}")],[InlineKeyboardButton("⬅️ لوحة القروب", callback_data=f"group_panel_home:{group_chat_id}")]])
             )
             return
@@ -21372,7 +21401,8 @@ def main():
     app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, service_add_handler), group=0)
     app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, new_members), group=1)
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, ArabicTextCommand), group=2)
-    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, message_filter), group=3)
+    app.add_handler(MessageHandler(filters.UpdateType.MESSAGE & filters.ChatType.GROUPS & filters.COMMAND, command_media_filter), group=3)
+    app.add_handler(MessageHandler(filters.UpdateType.MESSAGE & ~filters.COMMAND, message_filter), group=3)
     app.add_handler(MessageHandler(filters.UpdateType.EDITED_MESSAGE, edited_filter), group=4)
     app.add_handler(MessageHandler(filters.ChatType.GROUPS & filters.UpdateType.MESSAGE & filters.TEXT & ~filters.COMMAND, arcade_v3.handle_text), group=5)
     async def error_handler(update, context):
