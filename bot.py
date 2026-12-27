@@ -20159,22 +20159,22 @@ async def global_ban_enforcement_worker(app):
 
 
 async def weekly_group_ad_worker(app):
-    """Send one bot advertisement every Monday at 22:00 Riyadh time to active internal and external groups."""
+    """Send one bot advertisement every Sunday at 21:00 Riyadh time to active internal and external groups."""
     tz = ZoneInfo("Asia/Riyadh")
     ad_text = MADAR_INTRO_TEXT
     while True:
         try:
             current = datetime.now(tz)
-            days_until_monday = (0 - current.weekday()) % 7
-            target_date = current.date() + timedelta(days=days_until_monday)
+            days_until_sunday = (6 - current.weekday()) % 7
+            target_date = current.date() + timedelta(days=days_until_sunday)
             target = datetime.combine(target_date, datetime.min.time(), tzinfo=tz).replace(
-                hour=22, minute=0, second=0, microsecond=0
+                hour=21, minute=0, second=0, microsecond=0
             )
             if target <= current:
                 target += timedelta(days=7)
             await asyncio.sleep(max(1, (target - current).total_seconds()))
 
-            # Monday date is the persistent delivery key: one ad per group per week.
+            # Sunday date is the persistent delivery key: one ad per group per week.
             ad_date = target.date().isoformat()
             internal_ids = {int(r[0]) for r in owner_managed_group_rows()}
             external_rows = db.execute(
@@ -20206,7 +20206,7 @@ async def weekly_group_ad_worker(app):
                     raise
                 except Exception as exc:
                     failed_count += 1
-                    log.warning("Weekly Monday group ad failed chat=%s: %s", chat_id, exc)
+                    log.warning("Weekly Sunday group ad failed chat=%s: %s", chat_id, exc)
                 await asyncio.sleep(0.15)
             log.info("Weekly Madar announcement date=%s sent=%d failed=%d already_sent=%d",
                      ad_date, sent_count, failed_count, skipped_count)
