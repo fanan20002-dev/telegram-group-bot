@@ -340,6 +340,13 @@ def handle_get(handler,path):
     send(handler,200,content,ctype,extra=extra);return True
 
 def handle_post(handler,path,token,db_path):
+    if path=="/api/card-gallery":
+        import os
+        import card_gallery
+        try:owner_id=int(os.getenv("OWNER_ID","0") or "0")
+        except ValueError:owner_id=0
+        card_gallery.handle(handler,token,db_path,owner_id)
+        return True
     if not path.startswith("/api/student/"):return False
     uid=verify_init_data(handler.headers.get("X-Telegram-Init-Data",""),token)
     if not uid:
