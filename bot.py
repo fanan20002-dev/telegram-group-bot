@@ -20186,11 +20186,11 @@ async def weekly_group_ad_worker(app):
             if current.date() == moved_date and current < moved_until and OWNER_ID:
                 # Durable claim: another startup must not repeat today's immediate broadcast.
                 db.execute("CREATE TABLE IF NOT EXISTS bot_ad_manual_runs(ad_date TEXT PRIMARY KEY, claimed_at TEXT NOT NULL)")
-                with db:
-                    claim = db.execute(
-                        "INSERT OR IGNORE INTO bot_ad_manual_runs(ad_date,claimed_at) VALUES(?,?)",
-                        (moved_date.isoformat(), now())
-                    )
+                claim = db.execute(
+                    "INSERT OR IGNORE INTO bot_ad_manual_runs(ad_date,claimed_at) VALUES(?,?)",
+                    (moved_date.isoformat(), now())
+                )
+                db.commit()
                 owner_now = claim.rowcount == 1
             days_until_sunday = (6 - current.weekday()) % 7
             target_date = current.date() + timedelta(days=days_until_sunday)
