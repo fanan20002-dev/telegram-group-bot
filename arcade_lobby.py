@@ -1,5 +1,9 @@
 """Group-bound game lounge; existing invitations and owner controls remain authoritative."""
 import arena_farm as farm
+import seal_group
+import arcade_usage
+import arcade_season
+import asyncio
 import farm_economy
 import hashlib
 import hmac
@@ -16,6 +20,8 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 CARDS = ("🌙", "⭐", "🌴", "🎯", "🎲", "💎")
 GAMES = {}
 FARM_MEMBERS = {}
+SEAL_MEMBERS = {}
+SEAL_ACTIONS = {"seal_create","seal_state","seal_move","seal_leave","seal_chat","seal_board"}
 TTL = 900
 ROUND_SECONDS = 60
 
@@ -68,6 +74,9 @@ def install(db):
 
 
 def drop(cid):
+    seal_group.drop(cid)
+    for key in tuple(SEAL_MEMBERS):
+        if key[0] == cid: del SEAL_MEMBERS[key]
     for key in tuple(FARM_MEMBERS):
         if key[0] == cid: del FARM_MEMBERS[key]
     for key in tuple(GAMES):
@@ -76,6 +85,22 @@ def drop(cid):
 
 
 async def launch(A, up, ctx, key, token, base):
+    if isinstance(key,str) and key.startswith("seal_"):
+        room=seal_group.get(key[5:])
+        user,msg=up.effective_user,up.effective_message
+        if room and user and not user.is_bot and seal_group.can_open(room,user.id):
+            cid=room["cid"]
+            try:
+                cm=await asyncio.wait_for(ctx.bot.get_chat_member(chat_id=cid,user_id=user.id),4)
+                if (cm.user.id==user.id and not cm.user.is_bot and farm_membership(cm) and A.enabled(cid)
+                        and not A.live.muted(cid,user.id) and seal_group.can_open(room,user.id)
+                        and seal_group.get(key[5:]) is room):
+                    url=f"{base}/seal/?group={link_key(cid,token)}&room={room['id']}"
+                    markup=InlineKeyboardMarkup([[InlineKeyboardButton("🦭 افتح تحدي الفقمة",web_app=WebAppInfo(url=url))]])
+                    return await msg.reply_text("افتح التحدي للانضمام. الدعوة لأعضاء القروب فقط.",reply_markup=markup)
+            except Exception:
+                pass
+        return await msg.reply_text("الدعوة غير متاحة. قد تكون انتهت المهلة أو اكتمل عدد اللاعبين.")
     farm_only=isinstance(key,str) and key.startswith("f_")
     cid=farm_share_group(key,token) if farm_only else group_id(key,token)
     msg=up.effective_message
@@ -186,16 +211,19 @@ def view(g, now, record):
 
 async def dispatch(A, bot, uid, body, token, denied):
     action=body.get("action")
+    sealing=isinstance(action,str) and action in SEAL_ACTIONS
     farming=isinstance(action,str) and action.startswith("farm_")
     shared=farm_share_group(body.get("group"),token) if farming else None
     cid=shared if shared is not None else group_id(body.get("group"),token)
     guest=False
-    if cid is None or not A.enabled(cid) or not (farming or action in ("state","memory_start","memory_flip","memory_close","join_code","xo","million","color_control","pool","carrom","question_bank")):
+    if cid is None or not A.enabled(cid) or not (farming or sealing or action in ("state","memory_start","memory_flip","memory_close","join_code","xo","million","color_control","pool","carrom","question_bank")):
         raise denied("صالة الألعاب غير متاحة. افتحها من قروب مفعّل.")
     # A signed group URL alone never authorizes a player. Cache only a recent
     # Telegram membership check for the farm's periodic reads; controls and mutes
     # are still checked again immediately before each sync transaction.
     cached=FARM_MEMBERS.get((cid,uid)) if farming and action!="farm_leaderboard" else None
+    if sealing and action in ("seal_state","seal_move"):
+        cached=SEAL_MEMBERS.get((cid,uid))
     if cached and time.monotonic()<cached[0]:
         user=cached[1];allowed=True
     else:
@@ -206,11 +234,36 @@ async def dispatch(A, bot, uid, body, token, denied):
             guest=shared is not None and member.status=="left"
         except Exception:
             raise denied("تعذّر تأكيد عضويتك في القروب.")
+        if sealing and allowed and user and user.id==uid and not user.is_bot:
+            if len(SEAL_MEMBERS)>=1200:SEAL_MEMBERS.pop(next(iter(SEAL_MEMBERS)))
+            SEAL_MEMBERS[(cid,uid)]=(time.monotonic()+8,user)
         if farming and allowed and user and user.id==uid and not user.is_bot:
             if len(FARM_MEMBERS)>=2400:FARM_MEMBERS.pop(next(iter(FARM_MEMBERS)))
             FARM_MEMBERS[(cid,uid)]=(time.monotonic()+18,user)
     if not (allowed or guest) or not user or user.is_bot or user.id != uid or not A.enabled(cid) or A.live.muted(cid, uid):
         raise denied("الألعاب متوقفة أو غير متاحة لك في هذا القروب.")
+    if sealing:
+        if action=="seal_board":
+            return {"sealLeaderboard":arcade_season.board(A.db(),cid,"seal",uid,A.extra.title,
+                excluded=int(A.CORE.get("OWNER_ID",0) or 0))}
+        data=seal_group.dispatch(A,bot,cid,user,action,body,denied)
+        current=seal_group.get(data.get("sealRoom") or body.get("room"))
+        if current and current["phase"]=="playing" and not current.get("counted"):
+            arcade_usage.record(A.db(),cid,"seal",current["players"])
+            current["counted"]=True
+        if action=="seal_create" and current and current["phase"]=="lobby" and not current.get("announced"):
+            url=seal_group.invite_url(bot,current)
+            if url:
+                current["announced"]=True
+                try:
+                    await asyncio.wait_for(bot.send_message(
+                        chat_id=cid,
+                        text="🦭 هروب الفقمة | بانتظار لاعب\nانضم كمطارد خلال دقيقتين. تبدأ الجولة فور انضمامك.",
+                        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("انضم للجولة",url=url)]])), 3)
+                except Exception:
+                    # The host still has an authenticated share link in the lobby.
+                    pass
+        return data
     if farming:
         if action=="farm_open":return {"farm":True}
         try:

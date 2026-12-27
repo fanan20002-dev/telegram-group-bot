@@ -3,6 +3,7 @@ from array import array
 import base64
 import ctypes as c
 import io
+import functools
 from pathlib import Path
 import re
 import threading
@@ -92,6 +93,44 @@ def _speech(speech,compact=False):
         _PCM.clear()
         _LOCK.release()
 
+
+
+PRACTICE_PHRASES = {
+    "win": "أَحْسَنْتَ، لَقَدْ فُزْتَ بِالْمُبَارَاةِ!",
+    "loss": "فَازَ الْكُمْبِيُوتَرُ بِهَذِهِ الْمُبَارَاةِ.",
+    "draw": "اِنْتَهَتِ الْمُبَارَاةُ بِالتَّعَادُلِ.",
+}
+
+
+@functools.lru_cache(maxsize=24)
+def _bank_result_audio(speech):
+    import bank_narrator
+    wav=bank_narrator.audio(speech)
+    if not wav:
+        # Do not cache an unavailable model, or play the older robotic voice.
+        raise LookupError
+    return wav
+
+
+def xo_wav(speech, fallback=None):
+    try:
+        return _bank_result_audio(speech)
+    except (LookupError, OSError, RuntimeError, ValueError):
+        if fallback and fallback!=speech:
+            try:return _bank_result_audio(fallback)
+            except (LookupError, OSError, RuntimeError, ValueError):pass
+        return None
+
+
+def xo_result_wav(announcement, fallback=None):
+    speech=announcement["speech"]
+    if announcement["outcome"]=="draw":
+        return xo_wav(PRACTICE_PHRASES["draw"])
+    from arena_bank import spoken_name
+    label,named=speech.split(": ",1)
+    name=spoken_name(named.removesuffix("."),fallback or "اللاعب الفائز")
+    emergency=f"{label}: {fallback}." if fallback else None
+    return xo_wav(f"{label}: {name}.",emergency)
 
 
 def speech_wav(speech):

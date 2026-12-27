@@ -722,13 +722,16 @@ async def dispatch_round(uid, body):
                 or not s.get("announcement") or body.get("stamp") != s["id"]
                 or uid not in (s["a"], s.get("b"))):
             raise Denied("هذا الإعلان غير متاح.")
-        if "finish_wav" not in s:
+        if "finish_wav" not in s and time.monotonic()>=s.get("finish_retry",0):
             if "finish_job" not in s:
-                s["finish_job"] = asyncio.create_task(asyncio.to_thread(ending.speech_wav, s["announcement"]["speech"]))
+                fallback = "اللاعب إكس" if s["announcement"]["outcome"]=="win" and s["points"].get(s["a"])==3 else "اللاعب أو"
+                s["finish_job"] = asyncio.create_task(asyncio.to_thread(ending.xo_result_wav, s["announcement"], fallback))
             wav = await asyncio.shield(s["finish_job"])
             s.pop("finish_job", None)
             if wav is not None:
                 s["finish_wav"] = wav
+            else:
+                s["finish_retry"] = time.monotonic()+2
         if ROOMS.get(key) is not s or not A.enabled(s["cid"]):
             raise Denied("انتهت صلاحية هذا الإعلان.")
         return {"wav": s.get("finish_wav")}

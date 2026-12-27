@@ -1,4 +1,5 @@
 """Individual-only lounge. The signed Telegram UID is the entire private namespace."""
+import asyncio
 import time
 from types import SimpleNamespace
 from urllib.parse import urljoin
@@ -55,6 +56,13 @@ async def dispatch(A, bot, uid, body, denied):
     if action=="xo_practice":
         if not A.live.valid_page(body.get("page")):raise denied("أعد فتح الصالة من خاص البوت.")
         return {"xoPractice":True}
+    if action=="xo_practice_audio":
+        import arena_finish as ending
+        outcome=body.get("outcome")
+        if not A.live.valid_page(body.get("page")) or not isinstance(outcome,str) or outcome not in ending.PRACTICE_PHRASES:
+            raise denied("هذا الإعلان غير متاح.")
+        return {"wav":await asyncio.to_thread(ending.xo_wav,ending.PRACTICE_PHRASES[outcome])}
+    if action=="seal_practice":return {"sealPractice":True}
     if action=="farm_open":return {"farm":True}
     if action.startswith("farm_"):
         import arena_farm as farm

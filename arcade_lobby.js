@@ -3,6 +3,7 @@ let navigationAction=null;
 const tg = window.Telegram?.WebApp;
 const pageId=window.crypto?.randomUUID?.()??(Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2));
 const query=new URLSearchParams(location.search);
+const telegramHash=()=>location.hash.startsWith('#tgWebApp')?location.hash:'';
 const solo=query.get('mode')==='solo';
 const group=solo?'private':query.get('group');
 const $ = (id) => document.getElementById(id);
@@ -24,17 +25,57 @@ if(solo){
   });
 }
 const lines=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
-let xoCells=[], xoLocked=false, xoTimer;
+let xoCells=[], xoLocked=false, xoTimer, xoRound=0, xoHeard=false, xoVoice=null, xoPending=null;
+const xoHear=$('xoHear');
+const xoOutcome=()=>xoWinner()==='X'?'win':xoWinner()==='O'?'loss':'draw';
+xoHear.onclick=()=>void announceXO(xoOutcome(),xoRound,true);
+const xoClips=new Map();
+function stopXOAudio(){
+  if(!xoVoice)return;
+  try{xoVoice.stop();}catch{}
+  xoVoice=null;
+}
+async function announceXO(outcome,round,manual=false){
+  if((xoHeard&&!manual)||xoPending?.round===round||(!enabled&&!manual)||document.hidden||!tg?.initData)return;
+  if(manual&&!enabled){enabled=true;try{localStorage.arenaAudio='on'}catch{}labelSound();}
+  xoHeard=true;
+  const job={round};xoPending=job;
+  try{
+    if(audio?.state!=='running')await unlock();
+    if(audio?.state!=='running')return;
+    let buffer=xoClips.get(outcome);
+    if(!buffer){
+      const response=await fetch('/api/lounge',{
+        method:'POST',credentials:'omit',cache:'no-store',
+        headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},
+        body:JSON.stringify({group,action:'xo_practice_audio',page:pageId,outcome}),
+        signal:AbortSignal.timeout?.(6500),
+      });
+      const data=response.ok?await response.json():null;
+      if(!data?.wav)return;
+      buffer=await audio.decodeAudioData(Uint8Array.from(atob(data.wav),v=>v.charCodeAt(0)).buffer);
+      xoClips.set(outcome,buffer);
+    }
+    if(screen!=='xo'||round!==xoRound||!enabled||document.hidden||audio.state!=='running')return;
+    stopXOAudio();
+    const source=audio.createBufferSource();
+    xoVoice=source;source.buffer=buffer;source.connect(audio.destination);
+    source.onended=()=>{source.disconnect();if(xoVoice===source)xoVoice=null;};
+    source.start();
+  }catch{}finally{if(xoPending===job)xoPending=null;}
+}
 const xoWinner=()=>lines.map(l=>xoCells[l[0]]&&l.every(i=>xoCells[i]===xoCells[l[0]])?xoCells[l[0]]:'').find(Boolean)||'';
 function drawXO(){
   $('soloXO').hidden=screen!=='xo';
   if(screen!=='xo')return;
   const won=xoWinner(),full=xoCells.every(Boolean);
+  xoHear.hidden=!(won||full);
+  if(won||full)void announceXO(xoOutcome(),xoRound);
   $('xoStatus').textContent=won==='X'?'فزت!':won==='O'?'فاز الكمبيوتر.':full?'تعادل.':xoLocked?'دور الكمبيوتر…':'دورك: اختر خانة.';
   $('xoBoard').replaceChildren(...xoCells.map((x,i)=>{
     const b=document.createElement('button');b.type='button';b.textContent=x||'·';
     b.setAttribute('aria-label','خانة '+num(i+1)+(x?' '+x:''));b.disabled=xoLocked||full||Boolean(won||x);
-    b.onclick=()=>{xoCells[i]='X';xoLocked=true;drawXO();
+    b.onclick=()=>{unlock();xoCells[i]='X';xoLocked=true;drawXO();
       if(!xoWinner()&&!xoCells.every(Boolean))xoTimer=setTimeout(()=>{
         if(screen!=='xo')return;
         const free=xoCells.map((v,n)=>v?-1:n).filter(n=>n>=0);
@@ -46,9 +87,9 @@ function drawXO(){
     return b;
   }));
 }
-function startXO(){clearTimeout(xoTimer);screen='xo';xoCells=Array(9).fill('');xoLocked=false;notice('');render();}
+function startXO(){clearTimeout(xoTimer);stopXOAudio();xoRound++;xoHeard=false;screen='xo';xoCells=Array(9).fill('');xoLocked=false;notice('');render();}
 $('xoAgain').onclick=startXO;
-$('xoBack').onclick=()=>{clearTimeout(xoTimer);game=null;screen='lobby';render()};
+$('xoBack').onclick=()=>{clearTimeout(xoTimer);stopXOAudio();game=null;screen='lobby';render()};
 try { enabled = localStorage.arenaAudio !== 'off'; } catch {}
 const board = $('board');
 const cells = Array.from({length:12}, (_, i) => {
@@ -61,6 +102,9 @@ const cells = Array.from({length:12}, (_, i) => {
 const format = new Intl.NumberFormat('ar-SA');
 const clockDigits = '٠١٢٣٤٥٦٧٨٩';
 const num = (n) => format.format(n);
+if($('sealTier'))for(let i=2;i<=30;i++){
+  const o=document.createElement('option');o.value=String(i);o.textContent=num(i);$('sealTier').append(o);
+}
 const written = value => String(value).replace(/\d/g,d=>clockDigits[Number(d)]);
 const remaining = () => game?.complete ? game.left_ms : game?.expired ? 0 : Math.max(0, deadline-performance.now());
 function labelSound() {
@@ -78,7 +122,7 @@ $('sound').onclick=()=>{
   enabled=!enabled;
   try { localStorage.arenaAudio=enabled?'on':'off'; } catch {}
   if (enabled) unlock();
-  else audio?.suspend().catch(()=>{});
+  else {stopXOAudio();audio?.suspend().catch(()=>{});}
   labelSound();
 };
 labelSound();
@@ -185,6 +229,20 @@ async function request(action='state', data={}) {
       users.textContent='إجمالي مستخدمي الألعاب: '+num(value.uniqueGameUsers);
     }
     if(value.xoPractice&&solo){startXO();return;}
+    if(value.sealLeaderboard){
+      const b=$('sealStandings'), data=value.sealLeaderboard;
+      b.replaceChildren(); b.hidden=false;
+      const title=document.createElement('p');title.textContent='ترتيب هروب الفقمة'+(data.mine?' · رصيدك '+num(data.mine.points):'');b.append(title);
+      if(data.rows?.length){
+        const list=document.createElement('ol');
+        for(const row of data.rows){
+          const item=document.createElement('li');item.textContent=row.name+' · '+num(row.points)+' نقطة · '+row.title;list.append(item);
+        }
+        b.append(list);
+      }else {const empty=document.createElement('p');empty.textContent='ما فيه نتائج مسجلة للحين.';b.append(empty)}
+      notice('');return;
+    }
+    if(value.sealRoom&&/^[a-f0-9]{24}$/.test(value.sealRoom)){location.assign('/seal/?group='+encodeURIComponent(group)+'&room='+value.sealRoom+telegramHash());return;}
     if(value.farm){location.assign("/farm/?group="+encodeURIComponent(group));return;}
     if (value.arena) {
       notice(value.joinedByCode?'جارٍ فتح الجلسة…':value.practice?'بدأت الجولة الفردية.':value.game==='bank'?'جارٍ فتح بنك الأسئلة…':'أُرسلت الدعوة في القروب.');
@@ -214,8 +272,9 @@ async function request(action='state', data={}) {
 }
 document.querySelectorAll('[data-game]').forEach(b => b.onclick = () => {
   if (busy||denied) return;
+  if(b.dataset.game==='seal_open'&&solo){location.assign('/seal/'+telegramHash());return;}
   Promise.resolve(unlock()).then(()=>effect('enter'));
-  request(b.dataset.game,b.dataset.size?{size:Number(b.dataset.size)}:{});
+  request(b.dataset.game,b.dataset.game==='seal_create'?{stage:Number($('sealTier')?.value)||1}:b.dataset.size?{size:Number(b.dataset.size)}:{});
 });
 document.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => {
   document.querySelectorAll('[data-filter]').forEach(f => f.setAttribute('aria-pressed', String(f === b)));

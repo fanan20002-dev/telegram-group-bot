@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="/apps/navigation.css?v=1">
 <script defer src="/apps/navigation.js?v=1"></script>
 
-<script defer src="/lounge/main.js?v=unique-users2-appsback1"></script>
+<script defer src="/lounge/main.js?v=seal-xo-v2"></script>
 </head>
 <body>
 <main>
@@ -29,6 +29,7 @@
     </form>
     <p id="groupHowTo" class="join-code" hidden><strong>👥 تبي تلعب مع غيرك؟</strong><span>افتح قروبًا يكون فيه «مدار القروبات» مشرفًا، وأرسل الأمر <bdi dir="ltr">/games</bdi>، ثم اختر اللعبة وشارك رابط الانضمام.</span></p>
     <div id="soloCards" class="cards" hidden>
+      <article><h2>🦭 هروب الفقمة</h2><p>٣٠ متاهة ثلاثية الأبعاد: اجمع السمك واهرب من المطاردين.</p><button data-game="seal_open" type="button">العب ضد الكمبيوتر</button><button class="group-help" data-group-help type="button" aria-haspopup="dialog">اللعب الجماعي</button></article>
       <article><h2>🌾 مزرعتي</h2><p>مزرعة خاصة في حسابك. ازرع وربِّ الحيوانات وتعامل مع السوق المباشر.</p><button data-game="farm_open" type="button">افتح مزرعتي</button></article>
       <article><h2>❌⭕ إكس أو</h2><p>ضع ثلاث علامات متتالية قبل الكمبيوتر.</p><button data-game="xo_practice" type="button">العب ضد الكمبيوتر</button><button class="group-help" data-group-help type="button" aria-haspopup="dialog">اللعب الجماعي</button></article>
       <article><h2>🏆 مسابقة المليون</h2><p>أجب عن أسئلة المسابقة ضد الكمبيوتر. الجوائز افتراضية.</p><button data-game="million" type="button">افتح مسابقة المليون</button><button class="group-help" data-group-help type="button" aria-haspopup="dialog">اللعب الجماعي</button></article>
@@ -39,6 +40,7 @@
       <article><h2>🎨 سيطرة الألوان</h2><p>سيطر على اللوحة قبل الكمبيوتر في ٣٠ ثانية.</p><button data-game="color_control" data-size="1" type="button">العب ضد الكمبيوتر</button><button class="group-help" data-group-help type="button" aria-haspopup="dialog">اللعب الجماعي</button></article>
     </div>
     <div id="groupCards" class="cards">
+      <article data-kind="group"><h2>🦭 هروب الفقمة</h2><p>لاعب يهرب وآخر يطارد مع الكمبيوتر. تنتظر الدعوة لاعبين لمدة دقيقتين.</p><label for="sealTier">مرحلة البداية</label> <select id="sealTier" aria-label="مرحلة البداية"><option value="1">١</option></select><div class="actions"><button data-game="seal_create" type="button">ابدأ جولة ثنائية</button><button data-game="seal_board" type="button">الترتيب</button></div><div id="sealStandings" hidden aria-live="polite"></div></article>
       <article data-kind="group"><div class="farm-card-heading"><h2>🌾 مزرعتي</h2><a class="farm-card-link" href="/farm/guide/" target="_blank" rel="noopener">📖 قوانين اللعبة</a></div><p>عالم دائم: ازرع وربِّ الحيوانات وتاجر مع القروب. مزرعتك وعملاتك محفوظة.</p><div class="farm-card-tools" aria-label="اقرأ أو شارك قبل اللعب">
         <a class="farm-card-link" href="/farm/manual.pdf" target="_blank" rel="noopener" download>📄 الدليل PDF</a>
         <a class="farm-card-link" id="shareFarmFromLobby" target="_blank" rel="noopener noreferrer" hidden>🔗 مشاركة الرابط</a>
@@ -53,7 +55,7 @@
     </div>
   </section>
   <section id="soloXO" hidden aria-label="إكس أو ضد الكمبيوتر">
-    <h2>❌⭕ إكس أو ضد الكمبيوتر</h2><p id="xoStatus" role="status"></p><div id="xoBoard"></div>
+    <h2>❌⭕ إكس أو ضد الكمبيوتر</h2><p id="xoStatus" role="status"></p><button id="xoHear" type="button" hidden>🔊 سماع النتيجة</button><div id="xoBoard"></div>
     <div class="actions"><button id="xoAgain" type="button">جولة جديدة</button><button id="xoBack" type="button">رجوع للألعاب</button></div>
   </section>
   <section id="memory" hidden aria-label="تحدي الذاكرة">
