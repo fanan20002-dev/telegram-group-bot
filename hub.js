@@ -5,7 +5,7 @@ try{
  tg?.setBackgroundColor?.('#0b3434')
  tg?.setBottomBarColor?.('#0b3434')
 }catch{}
-const labels=['الساعة','التقويم','أذكار الصباح','أذكار المساء','مواقيت الصلاة','ملاحظاتي','حاسبة المعدل','جدول المتابعة','الطقس','مهام اليوم','حاسبة العمر','تحويل التاريخ','تحويل العملات','تحويل الوحدات','المناسبات والإجازات والرواتب','ختم القرآن','التقويم الجامعي','ذاكرة القروب']
+const labels=['الساعة','التقويم','أذكار الصباح','أذكار المساء','مواقيت الصلاة','ملاحظاتي','حاسبة المعدل','جدول المتابعة','الطقس','مهام اليوم','حاسبة العمر','تحويل التاريخ','تحويل العملات','تحويل الوحدات','المناسبات والإجازات والرواتب','ختم القرآن','التقويم الجامعي']
 const fmt=(d,opts,lang='ar-SA-u-ca-gregory')=>d.toLocaleDateString(lang,{timeZone:'Asia/Riyadh',...opts})
 const dateText=d=>fmt(d,{dateStyle:'full'})+' • '+fmt(d,{dateStyle:'long'},'ar-SA-u-ca-islamic-umalqura')
 const saudiTime=(date,seconds=true)=>date.toLocaleTimeString('ar-SA-u-nu-arab',{timeZone:'Asia/Riyadh',hourCycle:'h12',hour:'numeric',minute:'2-digit',second:seconds?'2-digit':undefined})
@@ -40,7 +40,7 @@ async function refreshAcademicNews(){
 function home(){
  window.scrollTo(0,0)
  screen=-1;version++;tg?.BackButton?.hide();$('home').hidden=true
- display('<h2>تطبيقاتي</h2><div class="grid">'+labels.map((l,i)=>'<button><i>'+['🕒','📅','🌤️','🌙','🕌','📝','🎓','📚','🌦️','✅','🎂','🗓️','💱','📏','⏳','📖','🎓','📚'][i]+'</i>'+(i===16?'<span><strong id="academic-new" hidden>جديد<br></strong>'+l+'</span>':l)+'</button>').join('')+'</div>')
+ display('<h2>تطبيقاتي</h2><div class="grid">'+labels.map((l,i)=>'<button><i>'+['🕒','📅','🌤️','🌙','🕌','📝','🎓','📚','🌦️','✅','🎂','🗓️','💱','📏','⏳','📖','🎓'][i]+'</i>'+(i===16?'<span><strong id="academic-new" hidden>جديد<br></strong>'+l+'</span>':l)+'</button>').join('')+'</div>')
  document.querySelectorAll('.grid button').forEach((b,i)=>b.onclick=()=>openApp(i))
  paintAcademicNews();void refreshAcademicNews();
 }
@@ -59,7 +59,6 @@ function calendar(){
 }
 async function openApp(i){
  window.scrollTo(0,0)
- if(i===17){location.assign('/memory/'+location.hash);return}
  if(i===16){location.assign('/academic/'+location.hash);return}
  if(i>=8){screen=i;version++;tg?.BackButton?.show();$("home").hidden=false;daily(i);return}
  if(i>=5){location.assign(['/notes/','/student/?tab=gpa','/student/?tab=study'][i-5]+location.hash);return}
