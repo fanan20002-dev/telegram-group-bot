@@ -18,7 +18,7 @@ if(solo){
   $('status').textContent='جارٍ تجهيز ألعابك…';
   document.querySelectorAll('[data-group-help]').forEach(b=>b.onclick=()=>{
     const dlg=$('groupHelpDialog'), title=b.closest('article')?.querySelector('h2')?.textContent;
-    $('groupHelpTitle').textContent=title?'اللعب الجماعي · '+title:'اللعب الجماعي';
+    const gameName=$('groupHelpGame');gameName.textContent=title||'';gameName.hidden=!title;
     if(!dlg.open)dlg.showModal();
   });
 }
