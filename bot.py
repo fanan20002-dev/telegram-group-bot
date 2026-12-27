@@ -2627,7 +2627,7 @@ async def sync_group_link_record(bot, chat_id, *, member_event=False):
              1 if member_event else 0))
         db.commit()
 
-        # Avoid notification spam: title/owner/link changes are immediate; count-only notices are throttled to 6 hours.
+        # Keep member counts in the directory without sending count-change notices.
         if group_type == "external" and OWNER_ID:
             changes = []
             if old and old_title and old_title != title:
@@ -2636,21 +2636,10 @@ async def sync_group_link_record(bot, chat_id, *, member_event=False):
                 changes.append(f"تغير مالك القروب: {old_owner_name or old_owner_id} ← {owner_name or owner_id}")
             if old and old_link and link and old_link != link:
                 changes.append("تغير رابط القروب")
-            count_changed = old and old_count is not None and member_count is not None and int(old_count) != int(member_count)
-            allow_count_notice = False
-            if count_changed:
-                try:
-                    previous_notice = datetime.fromisoformat(str(last_notice)) if last_notice else None
-                    allow_count_notice = previous_notice is None or (datetime.now() - previous_notice).total_seconds() >= 21600
-                except Exception:
-                    allow_count_notice = True
-                if allow_count_notice:
-                    changes.append(f"تغير عدد الأعضاء: {old_count} ← {member_count}")
             if changes:
                 notice = ("🔔 تحديث معلومات قروبك الخارجي\n"
                           f"القروب: {title}\n"
-                          + "\n".join(f"• {item}" for item in changes)
-                          + f"\nعدد الأعضاء الحالي: {member_count if member_count is not None else 'غير متاح'}")
+                          + "\n".join(f"• {item}" for item in changes))
                 delivered = False
                 for recipient in sorted(membership_notification_recipients()):
                     try:
