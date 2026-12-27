@@ -1,6 +1,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("node:vm");
 const source=fs.readFileSync("arcade_lobby.js","utf8");
 const html=fs.readFileSync("arcade_lobby.html","utf8");
+assert.doesNotMatch(html,/id="count-[^"]+"/);
 assert.match(html,/<p id="uniqueGameUsers"[^>]*hidden/);
 
 async function exercise(solo){
@@ -20,7 +21,7 @@ async function exercise(solo){
    fetch:async(_,opts)=>{
      const req=JSON.parse(opts.body);calls.push(req.action);
      if(req.action!=="state")gameUsers=1;
-     return {ok:true,json:async()=>({memory:null,uniqueGameUsers:gameUsers,xoPractice:req.action==="xo_practice"})};
+     return {ok:true,json:async()=>({memory:null,playerCounts:{farm:30,xo:20},uniqueGameUsers:gameUsers,xoPractice:req.action==="xo_practice"})};
    },
  };
  vm.runInNewContext(source,ctx);

@@ -176,7 +176,8 @@ def warm():
         INIT_LOCK.release()
 
 
-@functools.lru_cache(maxsize=28)
+# Bound retained base64 WAV data; keep only recent/repeated prompts.
+@functools.lru_cache(maxsize=6)
 def _clip(value):
     return _synthesize(STATE,value)
 
