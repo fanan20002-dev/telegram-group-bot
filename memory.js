@@ -1,6 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id), tg=window.Telegram?.WebApp, params=new URLSearchParams(location.search);
 tg?.ready();tg?.expand();
+window.AppsNavigation?.beforeLeave(()=>{if(!$('detail').open)return true;$('detail').close();return false;});
 try{tg?.setHeaderColor('#0d342e');tg?.setBackgroundColor('#f2f6f1')}catch{}
 const number=new Intl.NumberFormat('ar-SA'), date=new Intl.DateTimeFormat('ar-SA-u-ca-gregory',{dateStyle:'medium'});
 const kinds={text:'رسالة',photo:'صورة',document:'ملف'}, icons={text:'📌',photo:'🖼️',document:'📄'};

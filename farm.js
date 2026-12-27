@@ -580,3 +580,11 @@ else{
  call('state');
  setInterval(()=>{if(!document.hidden&&!busy&&(!modal.open||visiting))void call('state',{},true)},10000);
 }
+
+// A background read is safe to leave; don't interrupt a queued or running write.
+window.AppsNavigation?.beforeLeave(()=>{
+ const saving=[...foreground.keys()].some(k=>!readonly.has(JSON.parse(k)[0]));
+ if(saving){say('لحظة، ننتظر حفظ تغييرات المزرعة قبل الرجوع.',true);return false}
+ // Existing pagehide handling parks the farm independently of this explicit return.
+ return true;
+});

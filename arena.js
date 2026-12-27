@@ -1,4 +1,5 @@
-'use strict'
+'use strict';
+let navigationAction=null;
 const $ = id => document.getElementById(id)
 const tg = window.Telegram?.WebApp
 const pageId=window.crypto?.randomUUID?.()??(Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2));
@@ -541,7 +542,7 @@ async function request(action='state',extra={}){
   if(action!=='state'&&!queued.some(q=>q[0]===action))queued.push([action,extra])
   return
  }
- busy=true;clearTimeout(pollTimer)
+ busy=true;clearTimeout(pollTimer);navigationAction=action
  let ok=false
  try{
   const res=await postArena(action,extra)
@@ -579,7 +580,7 @@ async function request(action='state',extra={}){
    }
   }
   if(action==='million_replay'){const retry=$('stage').querySelector('[data-act=million_replay]');if(retry)retry.disabled=false}
-  busy=false
+  busy=false;navigationAction=null
   const next=queued.shift()
   if(next&&running)request(...next)
   else if(running&&!document.hidden)pollTimer=setTimeout(()=>request(),previous?.phase==='preview'?330:previous?.phase==='reading'?420:previous?.phase==='open'?650:1200)
@@ -659,3 +660,18 @@ try{
 }catch{}
 if(!tg?.initData||!room)$('stage').innerHTML='<div class="panel">افتح دعوة اللعبة من مركز الألعاب في القروب ثم من زر البوت في الخاص.</div>'
 else request()
+
+// Going back from the hub must not silently retire a live seat.
+window.AppsNavigation?.beforeLeave(()=>{
+ const game=previous;
+ if(!tg?.initData||!room)return true;
+ if((busy&&(!game||navigationAction!=='state'))||queued.some(([action])=>!action.startsWith('voice_'))){
+  notice('لحظة، انتظر اكتمال الطلب قبل الرجوع.');return false;
+ }
+ if(!game||game.phase==='finished')return true;
+ const seated=game.kind==='million'?Boolean(game.controlStamp):Boolean(game.host||game.ready||game.me);
+ if(!seated)return true;
+ const warning=game.phase==='lobby'?'الرجوع للتطبيقات يلغي دعوتك أو يزيلك من قائمة الانتظار. تريد المتابعة؟':
+  game.kind==='million'?(game.privateSolo?'الرجوع الآن يغادر صفحة المسابقة الحالية. تريد المتابعة؟':'الرجوع الآن يُعد انسحابًا وقد تُخصم منك ٥ نقاط. تريد المتابعة؟'):'الرجوع الآن يُعد انسحابًا ويُنهي المواجهة. تريد المتابعة؟';
+ return window.AppsNavigation.confirm(warning);
+});

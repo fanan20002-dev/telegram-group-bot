@@ -3,7 +3,6 @@ const tg=window.Telegram && window.Telegram.WebApp;
 if(tg){if(typeof tg.ready==='function')tg.ready();if(typeof tg.expand==='function')tg.expand();}
 const $=id=>document.getElementById(id), program=$('program'), filter=$('filter'), status=$('status'), retry=$('retry'), freshness=$('freshness'), results=$('events');
 const signed=Boolean(tg&&tg.initData);
-if(signed&&window.location.hash.startsWith('#tgWebApp'))$('back').hash=window.location.hash;
 const knownFilters=new Set(['current','upcoming','active','ended','all']);
 const num=new Intl.NumberFormat('ar-SA',{maximumFractionDigits:0});
 const dateFmt=new Intl.DateTimeFormat('ar-SA-u-ca-gregory',{timeZone:'Asia/Riyadh',day:'numeric',month:'long',year:'numeric'});

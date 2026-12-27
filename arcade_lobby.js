@@ -1,4 +1,5 @@
 'use strict';
+let navigationAction=null;
 const tg = window.Telegram?.WebApp;
 const pageId=window.crypto?.randomUUID?.()??(Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2));
 const query=new URLSearchParams(location.search);
@@ -12,7 +13,7 @@ if(solo){
   if($('groupHowTo'))$('groupHowTo').hidden=false;
   $('groupCards').hidden=true;
   $('joinCodeForm').hidden=true;
-  document.querySelector('nav').hidden=true;
+  document.querySelector('#lobby nav').hidden=true;
   document.querySelector('header .eyebrow').textContent='ألعابك في الخاص';
   document.querySelector('header p').textContent='من الخاص تلعب لحالك أو ضد الكمبيوتر، بدون ما تحتاج تضيف البوت لأي قروب.';
   $('status').textContent='جارٍ تجهيز ألعابك…';
@@ -158,7 +159,7 @@ function render() {
 }
 async function request(action='state', data={}) {
   if (busy || document.hidden || !tg?.initData || !group || screen==='xo') return;
-  busy = true;
+  busy = true; navigationAction=action;
   render();
   clearTimeout(coverTimer);
   try {
@@ -207,7 +208,7 @@ async function request(action='state', data={}) {
     denied = true; $('retry').hidden = false;
     notice('تعذّر تحديث صالة الألعاب. جرّب مرة ثانية.');
   } finally {
-    busy = false;
+    busy = false; navigationAction=null;
     render();
   }
 }
@@ -249,3 +250,12 @@ if (!tg?.initData || !group) {
   request();
   setInterval(() => { if (!denied) request(); }, 6500);
 }
+
+window.AppsNavigation?.beforeLeave(()=>{
+ if(busy&&navigationAction!=='state'){notice('لحظة، انتظر اكتمال الطلب قبل الرجوع.');return false}
+ if(screen==='xo'&&!xoWinner()&&!xoCells.every(Boolean))
+  return window.AppsNavigation.confirm('الرجوع الآن يُنهي جولة إكس أو الحالية. تريد المتابعة؟');
+ if(screen==='memory'&&game&&!game.complete&&!game.expired&&remaining()>0)
+  return window.AppsNavigation.confirm('الرجوع الآن يُنهي جولة الذاكرة الحالية. تريد المتابعة؟');
+ return true;
+});

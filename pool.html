@@ -6,12 +6,16 @@
 <title>بلياردو 8‑Ball</title>
 <link rel="stylesheet" href="/pool/style.css?v=simple-view1">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script defer src="/pool/main.js?v=simple-play1-idle2"></script>
+<link rel="stylesheet" href="/apps/navigation.css?v=1">
+<script defer src="/apps/navigation.js?v=1"></script>
+
+<script defer src="/pool/main.js?v=simple-play1-idle2-appsback1"></script>
 <link rel="stylesheet" href="/arena/invite.css?v=1">
 <script defer src="/arena/invite.js?v=1"></script>
 </head>
 <body>
 <main>
+
 <header><div><small class="eyebrow">مركز ألعاب القروب</small><h1>🎱 البلياردو <bdi>8‑Ball</bdi></h1><p id="gamePlayerCount" class="eyebrow" hidden></p></div><div class="header-tools"><button id="rulesButton" class="secondary" type="button" aria-haspopup="dialog" aria-controls="rulesPanel">📖 قوانين اللعبة</button><button id="sound" class="secondary" aria-pressed="true">🔊 الصوت</button></div></header>
 <p id="notice" role="status">نتحقق من الطاولة…</p>
 <section id="lobby" class="panel" hidden>
@@ -66,6 +70,7 @@
  <small class="eyebrow">نتيجة المباراة</small><h2 id="resultTitle"></h2><p id="resultText"></p>
  <div class="actions"><button id="replay" data-action="replay">🔄 إعادة اللعب</button><button id="exit" class="secondary">خروج</button></div>
 </section>
+<nav class="apps-nav" aria-label="التطبيقات"><a class="apps-back" href="/apps/" data-apps-back><span aria-hidden="true">→</span> العودة للتطبيقات</a></nav>
 <section id="chat" class="panel" hidden>
  <h2>محادثة اللاعبين</h2><small>خاصة بينكما وتُمسح بعد المباراة.</small>
  <div id="messages" role="log" aria-live="polite"></div>

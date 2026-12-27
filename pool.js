@@ -617,3 +617,10 @@ document.addEventListener('visibilitychange',()=>{
 document.addEventListener('pointerdown',unlock,{capture:true,once:true});
 if(!room||!tg?.initData)tell('افتح البلياردو من زر الألعاب التفاعلية في قروب تيليجرام.',86400000);
 else void go();
+
+window.AppsNavigation?.beforeLeave(()=>{
+ if(terminal||!tg?.initData||!room)return true;
+ if(busy||!state&&stateRead){tell('لحظة، انتظر اكتمال الطلب قبل الرجوع.');return false}
+ if(!state?.member||state.phase==='finished')return true;
+ return window.AppsNavigation.confirm(state.phase==='lobby'?'الرجوع يلغي هذه الطاولة. تريد المتابعة؟':'الرجوع الآن يُعد انسحابًا ويُنهي المباراة. تريد المتابعة؟');
+});

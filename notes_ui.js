@@ -83,6 +83,12 @@ $("dialog").addEventListener("close",()=>{if(previewUrl){URL.revokeObjectURL(pre
 $("retry").addEventListener("click",()=>{error=null;flush().catch(()=>{});});
 $("reload").addEventListener("click",()=>{if(window.confirm("إعادة التحميل تتجاهل التعديلات غير المحفوظة. هل تريد المتابعة؟"))location.reload();});
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"&&loaded)flush().catch(()=>{});});
+window.AppsNavigation?.beforeLeave(async()=>{
+  if($("dialog").open){$("dialog").close();return false;}
+  if(busy)return false;
+  try{await flush();return version===saved;}
+  catch(e){status(e.message||"تعذر حفظ الملاحظة. حاول الحفظ قبل الرجوع.",true);return false;}
+});
 async function boot(){
   try{tg?.ready?.();tg?.expand?.();tg?.setHeaderColor?.("#0b3434");tg?.setBackgroundColor?.("#0b3434");tg?.setBottomBarColor?.("#0b3434");}catch(_){}
   if(!auth){$("loading").textContent="افتح دفتر ملاحظاتي من محادثتك الخاصة مع البوت على تيليجرام.";return;}
