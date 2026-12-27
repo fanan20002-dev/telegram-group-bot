@@ -3,6 +3,7 @@ import arena_farm as farm
 import farm_economy
 import hashlib
 import hmac
+import logging
 import os
 import random
 import re
@@ -223,15 +224,20 @@ async def dispatch(A, bot, uid, body, token, denied):
         raise denied("أعد فتح صالة الألعاب من القروب.")
     if action=="join_code":
         room=A.live.lookup_code(body.get("code"),cid)
-        if not room or not A.live.claim_code(room,user):
+        if not room or not A.live.claim_code(room,user,auto=True):
             raise denied("الكود غير صحيح أو استُخدم أو انتهت الجولة.")
-        game="colors" if room["kind"]=="color_control" else room["kind"] if room["kind"] in ("pool","carrom") else "arena"
+        game="colors" if room["kind"]=="color_control" else room["kind"] if room["kind"] in ("pool","carrom") else "bank" if room["kind"]=="question_bank" else "arena"
         return {"arena":room.get("room",room["id"]),"game":game,"joinedByCode":True}
     if action in ("xo","million","pool","carrom","color_control"):
         await A.live.new_from_lounge(action,cid,uid,body.get("size"))
     if action == "question_bank":
         chat=SimpleNamespace(id=cid,type="supergroup")
-        return {"arena":A.live.bank.create(A,bot,chat,user),"game":"bank"}
+        key=A.live.bank.create(A,bot,chat,user)
+        try:
+            await A.live.bank.announce(A.live.ROOMS[key])
+        except Exception as exc:
+            logging.getLogger("groupbot.lounge").warning("Could not post bank invitation (%s)",type(exc).__name__)
+        return {"arena":key,"game":"bank"}
     if action == "color_control":
         arena = await A.live.color.create(A,bot,cid,user,body.get("size"),denied)
         return {"arena":arena,"game":"colors","practice":body.get("size")==1}

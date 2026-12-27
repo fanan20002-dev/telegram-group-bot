@@ -4,6 +4,7 @@ import arena_quiz_voice
 import million_result_voice
 import million_balance as wallet
 import asyncio, io, json, logging, math, random, time, uuid
+import arena_waiting as waiting
 from PIL import Image, ImageDraw, ImageFont, features
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import BadRequest
@@ -200,16 +201,18 @@ async def start(up,ctx):
     cid=chat.id
     if cid in SESSIONS:return await A.say(up,"المسابقة جارية. افتح رابط الدعوة في القروب للدخول.")
     if cid in A.group.SESSIONS:return await A.say(up,"توجد مسابقة جماعية جارية. انتظر نهايتها.")
-    s={"cid":cid,"chat":chat,"bot":ctx.bot,"id":token(),"stamp":token(),"starter":u.id,"mode":None,"phase":"lobby","round":0,"players":{},"mid":0,"visual":False}
+    s={"cid":cid,"chat":chat,"bot":ctx.bot,"id":token(),"stamp":token(),"starter":u.id,"mode":"duel" if cid<0 else None,"phase":"lobby","round":0,"players":{},"mid":0,"visual":False}
     SESSIONS[cid]=s
     db().execute("INSERT INTO tg_million_games(chat_id,session,started_at,status,starter) VALUES(?,?,?,'lobby',?)",(cid,s["id"],now(),u.id));db().commit()
     try:
+        if cid<0:add_player(s,u)
         if up.callback_query:
             try:await up.callback_query.answer()
             except BadRequest:pass
         # Only the invitation and result are public; consent and play are in the app.
-        sent=await send_card(s,"lobby","💰 مسابقة المليون · مواجهة بين لاعبين | ٢٥ سؤالًا\nافتح اللعبة للموافقة خلال دقيقة. تبدأ عند انضمام اللاعبين. الجوائز افتراضية فقط.",live.invitation(s,"million"));s["mid"]=sent.message_id;s["deadline"]=time.monotonic()+60
-        arm(s,60,begin)
+        sent=await send_card(s,"lobby",f"💰 مسابقة المليون · {waiting.WAITING_TITLE}\nمواجهة بين لاعبين | ٢٥ سؤالًا. وافق خلال دقيقتين؛ تبدأ عند انضمام اللاعبين. الجوائز افتراضية فقط.",live.invitation(s,"million"));s["mid"]=sent.message_id
+        delay=waiting.duration(s,60);s["deadline"]=time.monotonic()+delay
+        arm(s,delay,begin)
     except Exception:drop(cid);raise
 def private_room(chat,bot,user):
     cid=chat.id
@@ -471,8 +474,8 @@ async def replay(old,user):
         db().execute("INSERT INTO tg_million_games(chat_id,session,started_at,status,starter) VALUES(?,?,?,'lobby',?)",(cid,cur["id"],now(),uid))
         add_player(cur,user)
         live.invitation(cur,"million")
-        cur["deadline"]=time.monotonic()+60
-        arm(cur,60,begin)
+        delay=waiting.duration(cur,60);cur["deadline"]=time.monotonic()+delay
+        arm(cur,delay,begin)
         return {"go":cur["id"],"state":view(cur,uid)}
     except BaseException:
         if SESSIONS.get(cid) is cur:drop(cid)
@@ -656,7 +659,7 @@ async def play(s,user,act,stamp):
     if not live.seconds(s):return view(s,uid,"انتهى الوقت.")
     if s["phase"]=="lobby":
         if act=="join" and not p:
-            if uid!=s["starter"] and s.get("mode")!="duel":
+            if uid!=s["starter"] and (s.get("mode")!="duel" or s["starter"] not in s["players"]):
                 return view(s,uid,"بانتظار منشئ المباراة لاختيار اللعب ضد لاعب.")
             if not add_player(s,user):
                 return view(s,uid,"المقعدان ممتلئان؛ يمكنك المتابعة كمشاهد.")

@@ -1,5 +1,6 @@
 """Group-scoped eight-ball rooms, authoritative turns and idempotent rewards."""
 import asyncio
+import arena_waiting as waiting
 import logging
 import math
 import random
@@ -56,18 +57,18 @@ def arm(A,s,delay,fn):
 
 def build(A,bot,cid,user,previous=None):
     s={"cid":cid,"bot":bot,"chat":SimpleNamespace(id=cid,type="supergroup"),"id":key(),
-       "host":user.id,"players":{user.id:A.uidname(user)},"groups":{},"potTotals":{},"phase":"lobby","mode":None,
+       "host":user.id,"players":{user.id:A.uidname(user)},"groups":{},"potTotals":{},"phase":"lobby","mode":"human" if cid<0 else None,
        "balls":phys.rack(random.randrange(2**32)),"breaking":True,"in_hand":True,"kitchen":True,
        "rev":1,"shotSeq":0,"turn":user.id,"shots":0,"mid":None,"shared":False,
-       "finished":None,"note":"اختر الخصم ثم ابدأ المباراة.","replay_from":previous}
+       "finished":None,"note":"بانتظار اللاعب الثاني من القروب." if cid<0 else "اختر الخصم ثم ابدأ المباراة.","replay_from":previous}
     SESSIONS[cid]=s
     live.invitation(s,GAME)
-    arm(A,s,90,lobby_expired)
+    arm(A,s,waiting.duration(s,90),lobby_expired)
     return s
 
 async def send_invite(s):
     sent=await s["bot"].send_message(chat_id=s["cid"],
-        text="🎱 تحدي بلياردو 8‑Ball\nافتح الطاولة من زر الدعوة. الفوز يضيف نقطتين إلى نقاط الألعاب والألقاب.",
+        text=f"🎱 تحدي بلياردو 8‑Ball · {waiting.WAITING_TITLE}\nافتح الطاولة للانضمام خلال دقيقتين. الفوز يضيف نقطتين إلى نقاط الألعاب والألقاب.",
         reply_markup=live.invitation_markup(s,GAME))
     s["mid"]=sent.message_id
     s["shared"]=True
@@ -260,6 +261,9 @@ async def replay(A,s,user):
 
 async def play(A,s,user,action,body):
     uid=user.id;own=uid in players(s)
+    if s["phase"]=="lobby" and waiting.expired(s):
+        await lobby_expired(A,s)
+        return room_view(s,uid,body.get("seen"))
     if action=="state":return room_view(s,uid,body.get("seen"))
     if action=="replay":return await replay(A,s,user)
     if action=="announce" and s["finished"] and own and s["finished"]["winner"] is not None:
@@ -282,7 +286,7 @@ async def play(A,s,user,action,body):
             players(s)[CPU]="الكمبيوتر";s["mode"]="computer";begin(A,s)
         elif action=="human":
             s["mode"]="human";s["note"]="بانتظار اللاعب الثاني من القروب."
-            s["rev"]+=1;arm(A,s,90,lobby_expired)
+            s["rev"]+=1;arm(A,s,waiting.remaining(s) if s["cid"]<0 else 90,lobby_expired)
         elif action=="join" and s["mode"]=="human" and not own and len(players(s))==1:
             players(s)[uid]=A.uidname(user);begin(A,s)
         elif action=="invite" and not s["shared"]:

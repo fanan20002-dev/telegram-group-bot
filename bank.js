@@ -29,7 +29,7 @@ async function request(action='state',extra={}){
   if(!resp.ok){
    $('notice').textContent=data.error||'تعذّر الاتصال بالمسابقة.';
    if([401,410].includes(resp.status)||(resp.status===403&&action==='state')){
-    running=false;stopSounds();document.documentElement?.classList.remove('playing');$('game').hidden=$('chat').hidden=$('meta').hidden=$('winner').hidden=$('players').hidden=true;
+    running=false;stopSounds();window.ArcadeInvite?.show(null);document.documentElement?.classList.remove('playing');$('game').hidden=$('chat').hidden=$('meta').hidden=$('winner').hidden=$('players').hidden=true;
     for(const id of ['join','start','startComputer','share','copy','stop','link'])$(id).hidden=true;
     $('gate').hidden=false;$('status').textContent='هذه المسابقة لم تعد متاحة.';
    }
@@ -292,13 +292,14 @@ function render(){
  $('leftQuestions').textContent='المتبقي: '+fmt.format(Math.max(0,s.total-s.round));
  $('count').textContent='👥 '+fmt.format(s.count)+' متسابق';
  $('points').textContent='رصيدك: '+fmt.format(s.points)+' إجابة صحيحة';
- $('gate').hidden=inGame&&s.joined&&!s.share || (s.phase==='finished'&&!!s.winner);
+ const matchInvite=window.ArcadeInvite?.show(!end&&!s.privateSolo?s.invite:null);
+ $('gate').hidden=inGame&&s.joined&&!s.share&&!matchInvite || (s.phase==='finished'&&!!s.winner);
  $('status').textContent=s.notice||(waiting?(s.host?'ادعُ اللاعبين أو ابدأ فورًا ضد الكمبيوتر.':s.joined?'انتظر بدء المسابقة.':'انضم إلى المسابقة.'):
   inGame?(s.joined?'رابط الدعوة متاح لأعضاء القروب أثناء المسابقة.':'المسابقة جارية. انضم، وتبدأ مشاركتك من السؤال التالي.'):
   s.phase==='finished'?'انتهت المسابقة بدون إجابات صحيحة.':'انتهت المسابقة.');
  $('join').hidden=!s.canJoin;$('startComputer').hidden=!waiting||!s.host;$('start').hidden=!!s.privateSolo||$('startComputer').hidden;
- $('share').hidden=$('copy').hidden=!s.share;
- if(!s.share)$('link').hidden=true;
+ $('share').hidden=$('copy').hidden=!s.share||matchInvite;
+ if(!s.share||matchInvite)$('link').hidden=true;
  const code=s.share;
  if(code)$('link').value=code;
  $('stop').hidden=end||!s.host;

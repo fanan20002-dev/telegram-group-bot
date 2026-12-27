@@ -137,11 +137,26 @@ async def snake_start(up,ctx):
     for k,v in list(SNAKES.items()):
         if time.monotonic()-v["last"]>300:SNAKES.pop(k,None)
     key=(chat.id,0)
-    if key in SNAKES:return await A.say(up,"هناك ثعبان جماعي جارٍ. شارك بأزرار الاتجاهات في اللوحة الحالية.")
+    if key in SNAKES:return await A.say(up,"هناك ثعبان جماعي جارٍ. انضم أو شارك بأزرار الاتجاهات في اللوحة الحالية.")
     s=snake_state(chat.id,user.id,A.uidname(user));SNAKES[key]=s
+    s["waiting"]=True
     if up.callback_query:await up.callback_query.answer()
-    text,markup=snake_card(s)
-    msg=await ctx.bot.send_message(chat_id=chat.id,text=text,reply_markup=markup);s["mid"]=msg.message_id
+    text=f"🐍 الثعبان الجماعي — بانتظار مشارك لمدة دقيقتين.\nالمنضمّون: {s['name']}"
+    markup=kb([[bn("✅ انضمام",f"ax:n:{s['id']}:wait:join")],[bn("⏹ إيقاف اللعبة",f"ax:n:{s['id']}:stop:end")]])
+    try:msg=await ctx.bot.send_message(chat_id=chat.id,text=text,reply_markup=markup)
+    except Exception:
+        SNAKES.pop(key,None);raise
+    s["mid"]=msg.message_id;s["deadline"]=time.monotonic()+A.group.GROUP_JOIN_SECONDS
+    async def expiry():
+        try:
+            await asyncio.sleep(A.group.GROUP_JOIN_SECONDS)
+            if SNAKES.get(key) is not s or not s["waiting"]:return
+            SNAKES.pop(key,None)
+            await ctx.bot.edit_message_text(chat_id=chat.id,message_id=s["mid"],text="🐍 انتهت مهلة انتظار الثعبان دون انضمام مشارك.")
+        except asyncio.CancelledError:pass
+        except Exception:log.debug("Snake waiting card unavailable")
+    s["wait_task"]=asyncio.create_task(expiry())
+    await A.group.announce_join(ctx.bot,chat.id,msg,"الثعبان",s["name"],"اضغط «انضمام» من رسالة الانتظار خلال دقيقتين.")
 async def snake_callback(up,ctx,parts):
     chat,user,q=up.effective_chat,up.effective_user,up.callback_query
     if not A.groupchat(chat) or not user or user.is_bot or not A.enabled(chat.id):return await q.answer("الألعاب غير متاحة.",show_alert=True)
@@ -149,6 +164,18 @@ async def snake_callback(up,ctx,parts):
     if not s or len(parts)!=5 or parts[2]!=s["id"] or time.monotonic()-s["last"]>300:
         return await q.answer("انتهت الجولة. افتح /snake.",show_alert=True)
     move=parts[4]
+    if move=="join" and s["waiting"] and parts[3]=="wait" and q.message.message_id==s["mid"]:
+        if not await A.valid(ctx.bot,chat,user):return await q.answer("الألعاب غير متاحة.",show_alert=True)
+        if SNAKES.get(key) is not s or not s["waiting"] or time.monotonic()>=s["deadline"]:return await q.answer("انتهت مهلة الانضمام.")
+        if user.id==s["uid"]:return await q.answer("أنت منشئ اللعبة، انتظر مشاركًا آخر.")
+        s["waiting"]=False;s["last"]=time.monotonic();s["wait_task"].cancel()
+        try:await q.answer("انضممت، بدأت اللعبة!")
+        except BadRequest:pass
+        if SNAKES.get(key) is s:
+            text,markup=snake_card(s)
+            await q.edit_message_text(f"✅ انضم {A.uidname(user)}.\n"+text,reply_markup=markup)
+        return
+    if s["waiting"] and move!="end":return await q.answer("لم تبدأ اللعبة بعد.")
     if move=="end":
         if parts[3]!="stop":return await q.answer("زر قديم.")
         if user.id!=s["uid"]:return await q.answer("إيقاف اللعبة لمن بدأها فقط.",show_alert=True)
@@ -166,6 +193,7 @@ async def snake_callback(up,ctx,parts):
         if not won:s["points"]+=pts
     if res in ("collision","ended","full"):
         SNAKES.pop(key,None)
+        if s.get("wait_task"):s["wait_task"].cancel()
         if res=="ended":await A.group.stop_ack(q)
         else:
             try:await q.answer()
@@ -288,7 +316,7 @@ def baloot_public(m,text=""):
     teams=" | ".join(f"الفريق {i+1}: "+(" و ".join(seat_name(m,j) for j in range(i,len(m["players"]),2))) for i in range(min(2,len(m["players"]))))
     base=f"🃏 البلوت — {len(m['players'])}/4\n{teams}\n"
     if m["phase"]=="lobby":
-        return base+"\nأربعة لاعبين، فريقان. افتح محادثة البوت الخاصة واضغط /start أولًا، ثم انضم. الأوراق خاصة.\nنسخة ترفيهية: صن أو حكم، احتساب الأكلات، الوصول إلى 152، دون مشاريع أو مضاعفات عدا البلوت.",kb([[bn("✅ انضمام",baloot_key(m,"join"))],[bn("↩️ مغادرة الانتظار",baloot_key(m,"quit")),bn("⏹ إيقاف اللعبة",baloot_key(m,"stop"))]])
+        return base+"\nأربعة لاعبين، فريقان. مهلة الانضمام دقيقتان من فتح الانتظار. افتح محادثة البوت الخاصة واضغط /start أولًا، ثم انضم. الأوراق خاصة.\nنسخة ترفيهية: صن أو حكم، احتساب الأكلات، الوصول إلى 152، دون مشاريع أو مضاعفات عدا البلوت.",kb([[bn("✅ انضمام",baloot_key(m,"join"))],[bn("↩️ مغادرة الانتظار",baloot_key(m,"quit")),bn("⏹ إيقاف اللعبة",baloot_key(m,"stop"))]])
     base+=f"الجولة {m['round_no']} | {m['scores'][0]} — {m['scores'][1]}\n"
     if text:base+=text+"\n"
     if m["phase"]=="bid":
@@ -337,7 +365,9 @@ async def baloot_start(up,ctx):
     if up.callback_query:await up.callback_query.answer()
     try:
         text,markup=baloot_public(m);msg=await ctx.bot.send_message(chat_id=chat.id,text=text,reply_markup=markup);m["mid"]=msg.message_id
-        baloot_arm(m,180)
+        m["join_deadline"]=time.monotonic()+A.group.GROUP_JOIN_SECONDS
+        baloot_arm(m,A.group.GROUP_JOIN_SECONDS)
+        await A.group.announce_join(ctx.bot,chat.id,msg,"البلوت",A.uidname(user),"افتح البوت في الخاص واضغط /start، ثم اضغط «انضمام» خلال دقيقتين.")
     except Exception:baloot_remove(m);raise
 async def baloot_callback(up,ctx,parts):
     q,user,chat=up.callback_query,up.effective_user,up.effective_chat
@@ -354,17 +384,20 @@ async def baloot_callback(up,ctx,parts):
     if not await A.valid(ctx.bot,m["chat"],user):return await q.answer("أنت غير متاح للمشاركة.",show_alert=True)
     if BALLOT_IDS.get(m["id"]) is not m or m["token"]!=parts[3]:return await q.answer("انتهى الدور.")
     if act=="join" and m["phase"]=="lobby" and not private:
+        if time.monotonic()>=m["join_deadline"]:return await q.answer("انتهت مهلة الانضمام.",show_alert=True)
         if user.id in m["players"]:return await q.answer("أنت منضم بالفعل.")
         if len(m["players"])>=4:return await q.answer("المقاعد ممتلئة.")
         try:await ctx.bot.send_message(chat_id=user.id,text="🃏 تم تجهيز الخاص لاستلام أوراق البلوت.")
         except Exception:return await q.answer("افتح البوت في الخاص واضغط /start أولًا.",show_alert=True)
-        if BALLOT_IDS.get(m["id"]) is not m or m["phase"]!="lobby" or user.id in m["players"] or len(m["players"])>=4:return await q.answer("تغيرت حالة المباراة.")
+        if BALLOT_IDS.get(m["id"]) is not m or m["phase"]!="lobby" or time.monotonic()>=m["join_deadline"] or user.id in m["players"] or len(m["players"])>=4:return await q.answer("تغيرت حالة المباراة.")
         m["players"].append(user.id);m["names"][user.id]=A.uidname(user)
+        ready=len(m["players"])==4
+        if ready:baloot_cancel_timer(m);deal_state(m)
         await q.answer("انضممت للمباراة.")
         if BALLOTS.get(m["cid"]) is not m:return
-        if len(m["players"])==4:
-            baloot_cancel_timer(m);deal_state(m);return await baloot_show(m,"",True)
-        text,markup=baloot_public(m);await baloot_edit(m,text,markup);baloot_arm(m,180);return
+        if ready:return await baloot_show(m,"",True)
+        if m["phase"]!="lobby":return
+        text,markup=baloot_public(m);await baloot_edit(m,text,markup);return
     if user.id not in m["players"]:return await q.answer("المباراة للاعبين الأربعة.",show_alert=True)
     seat=m["players"].index(user.id)
     if act=="quit" and not private:
@@ -404,7 +437,9 @@ def disabled(cid):
     m=BALLOTS.get(cid)
     if m:baloot_remove(m)
     for k in list(SNAKES):
-        if k[0]==cid:SNAKES.pop(k,None)
+        if k[0]==cid:
+            s=SNAKES.pop(k)
+            if s.get("wait_task"):s["wait_task"].cancel()
     BOARDS.pop(cid,None)
     task=REFRESH.pop(cid,None)
     if task:task.cancel()

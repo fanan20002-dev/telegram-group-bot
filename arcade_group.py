@@ -9,6 +9,7 @@ log=logging.getLogger("groupbot.arcade.group")
 A=None;CORE=None
 SESSIONS={};TIMERS={};LAST={}
 WIN_POINTS=3;LOSS_POINTS=1;DRAW_POINTS=2
+GROUP_JOIN_SECONDS=120
 NATIVE={"dice":("🎲",6),"football":("⚽",5),"basketball":("🏀",5)}
 CATEGORIES={
 "culture":("🧠 الثقافة والذكاء",("quiz","riddle","math","guess","whoami","challenge")),
@@ -117,6 +118,26 @@ def arm(s,seconds,fn):
         except asyncio.CancelledError:pass
         except Exception:log.exception("Group game timer");drop(s["cid"])
     TIMERS[s["cid"]]=asyncio.create_task(task())
+async def announce_join(bot,chat_id,message,game,starter,how):
+    """Point current group members to the game's original action, without granting access."""
+    link=getattr(message,"link",None)
+    if not link:return # Basic (non-supergroup) chats have no Telegram message links.
+    try:
+        await bot.send_message(chat_id=chat_id,text=f"🎮 بدأ {starter} «{game}». {how}",
+                               reply_markup=kb([[InlineKeyboardButton("🔗 افتح رسالة المشاركة",url=link)]]),
+                               disable_notification=True)
+    except Exception:log.debug("Group game participation link unavailable")
+async def point_to_live_card(s, current_message):
+    original=s.get("waiting_mid")
+    link=getattr(current_message,"link",None)
+    if not original or not link:return
+    try:
+        await s["bot"].edit_message_text(chat_id=s["cid"],message_id=original,
+            text=f"🎮 {game_label(s['kind'])} · الجولة جارية والمشاركة مفتوحة",
+            reply_markup=kb([[InlineKeyboardButton("انضم إلى الجولة الجارية",url=link)]]))
+    except Exception:log.debug("Current group activity link unavailable")
+
+
 def game_label(k):
     return A.label(k)
 def group_card(s):
@@ -167,6 +188,7 @@ async def show_question(s):
             if SESSIONS.get(s["cid"]) is s:drop(s["cid"])
             return
         s["phase"]="open";s["deadline"]=time.monotonic()+60;arm(s,60,timeout)
+        await point_to_live_card(s,sent)
     except Exception:
         if SESSIONS.get(s["cid"]) is s:drop(s["cid"])
         log.exception("Could not deliver group question")
@@ -211,23 +233,44 @@ async def award(s,user,correct,q=None):
     await advance(s,msg,correct);return True
 def fresh_state(up,ctx,kind):
     chat,user=up.effective_chat,up.effective_user
-    return {"cid":chat.id,"chat":chat,"bot":ctx.bot,"starter":user.id,"kind":kind,"id":token(),"token":token(),"phase":"new","round":1,"scores":{},"names":{},"attempts":set(),"inactive":0,"mid":0,"visual":False}
+    return {"cid":chat.id,"chat":chat,"bot":ctx.bot,"starter":user.id,"starter_name":A.uidname(user),"kind":kind,"id":token(),"token":token(),"phase":"new","round":1,"scores":{},"names":{},"attempts":set(),"inactive":0,"mid":0,"visual":False}
 async def start(up,ctx,kind):
     if not await A.valid(ctx.bot,up.effective_chat,up.effective_user):return await A.say(up,"الألعاب غير متاحة.")
     cid=up.effective_chat.id
     if not A.enabled(cid):return await A.say(up,"الألعاب متوقفة.")
     if cid in A.million.SESSIONS:return await A.say(up,"مسابقة المليون جارية؛ انتظر نهايتها.")
     if cid in SESSIONS:
-        return await A.say(up,"توجد مسابقة جماعية جارية؛ شارك في السؤال الحالي أو انتظر نهايتها.")
+        return await A.say(up,"توجد مسابقة جماعية؛ انضم من رسالتها أو شارك في السؤال الجاري.")
     s=fresh_state(up,ctx,kind);SESSIONS[cid]=s
     if up.callback_query:await up.callback_query.answer()
-    if kind in NATIVE:
-        s.update(phase="native",rolls={},token=token())
-        text=f"{game_label(kind)} — تحدٍ جماعي لمدة 30 ثانية\nاضغط مشاركة مرة واحدة؛ أعلى نتيجة تفوز. عند التعادل يفوز الأسبق. الفائز +3 نقاط، وبقية المشاركين +1."
-        try:
-            msg=await ctx.bot.send_message(chat_id=cid,text=text,reply_markup=kb([[btn("🎯 شارك الآن",f"ax:g:{s['token']}:roll")],[btn("⏹ إيقاف",stop_key(s))]]));s["mid"]=msg.message_id;arm(s,30,native_finish)
-        except Exception:drop(cid);raise
-    else:await show_question(s)
+    s["phase"]="waiting"
+    text=f"🎮 {game_label(kind)} — بانتظار مشارك من القروب لمدة دقيقتين.\nالمنضمّون: {s['starter_name']}"
+    try:
+        msg=await ctx.bot.send_message(chat_id=cid,text=text,reply_markup=kb([
+            [btn("✅ انضمام",f"ax:g:{s['token']}:join")],[btn("⏹ إيقاف",stop_key(s))]]))
+        if not current(s):return
+        s["mid"]=s["waiting_mid"]=msg.message_id;s["deadline"]=time.monotonic()+GROUP_JOIN_SECONDS
+        arm(s,GROUP_JOIN_SECONDS,waiting_finish)
+        await announce_join(ctx.bot,cid,msg,game_label(kind),s["starter_name"],"اضغط «انضمام» من رسالة الانتظار خلال دقيقتين.")
+    except Exception:
+        if SESSIONS.get(cid) is s:drop(cid)
+        raise
+async def show_native(s):
+    if not current(s):return
+    s.update(phase="publishing",rolls={},token=token())
+    text=f"{game_label(s['kind'])} — تحدٍ جماعي لمدة 30 ثانية\nاضغط مشاركة مرة واحدة؛ أعلى نتيجة تفوز. عند التعادل يفوز الأسبق. الفائز +3 نقاط، وبقية المشاركين +1."
+    try:
+        msg=await s["bot"].send_message(chat_id=s["cid"],text=text,reply_markup=kb([
+            [btn("🎯 شارك الآن",f"ax:g:{s['token']}:roll")],[btn("⏹ إيقاف",stop_key(s))]]))
+        if not current(s):return
+        s.update(phase="native",mid=msg.message_id,deadline=time.monotonic()+30)
+        arm(s,30,native_finish)
+    except Exception:
+        if SESSIONS.get(s["cid"]) is s:drop(s["cid"])
+        log.exception("Could not deliver group game")
+async def waiting_finish(s):
+    if current(s) and s["phase"]=="waiting":
+        await finish(s,"انتهت مهلة الانتظار دون انضمام مشارك")
 async def native_finish(s):
     if not current(s) or s["phase"]!="native":return
     s["phase"]="resolving"
@@ -252,7 +295,16 @@ async def callback(up,ctx,parts):
         return await finish(s,"أوقف منشئ المسابقة الجولة؛ النقاط محفوظة",query=q)
     if not await A.valid(ctx.bot,chat,user):return await q.answer("المسابقة غير متاحة.",show_alert=True)
     if not current(s) or s["token"]!=parts[2] or s["mid"]!=q.message.message_id:return await q.answer("انتهى السؤال. شارك في السؤال الجديد.",show_alert=True)
+    if act=="join" and s["phase"]=="waiting":
+        if time.monotonic()>=s["deadline"]:return await q.answer("انتهت مهلة الانضمام.",show_alert=True)
+        if user.id==s["starter"]:return await q.answer("أنت منشئ المسابقة، انتظر مشاركًا آخر.")
+        s["phase"]="starting";cancel(s)
+        try:await q.answer("انضممت. بدأت المسابقة!")
+        except BadRequest:pass
+        await edit_old(s,f"🎮 {game_label(s['kind'])} — انضم {A.uidname(user)} وبدأت المسابقة.")
+        return await (show_native(s) if s["kind"] in NATIVE else show_question(s))
     if act=="roll" and s["phase"]=="native":
+        if time.monotonic()>=s["deadline"]:return await q.answer("انتهت مهلة المشاركة.",show_alert=True)
         if user.id in s["rolls"]:return await q.answer("شاركت بالفعل.",show_alert=True)
         value=random.SystemRandom().randint(1,NATIVE[s["kind"]][1]);s["rolls"][user.id]=value;s["names"][user.id]=A.uidname(user)
         return await q.answer(f"🎯 نتيجتك {value}/{NATIVE[s['kind']][1]}. انتظر إعلان الفائز.",show_alert=True)

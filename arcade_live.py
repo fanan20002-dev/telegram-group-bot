@@ -2,9 +2,11 @@
 import asyncio
 import json
 import logging
+import os
 import re
 import secrets
 import time
+from urllib.parse import urlencode
 import arena_voice
 import arcade_usage
 import arena_finish as ending
@@ -51,21 +53,29 @@ def invite_host(s):
 
 
 def invite_seats(s):
+    if s["kind"]=="question_bank":return None  # no fixed player count
     if s["kind"]=="xo":return 1-int(any(uid!=s.get("a") for uid in s.get("ready",{})))
     return max(0,s.get("size",2)-len(s.get("players",{})))
 
 
+def invite_waiting(s):
+    return s["phase"]==("invite" if s["kind"]=="xo" else "lobby")
+
+
 def invite_open(s):
-    if s["cid"]>0:return False
-    if ("ended" in s or not A.enabled(s["cid"]) or s.get("deadline",0)<=time.monotonic()
-            or invite_seats(s)<1):return False
-    kind=s["kind"]
-    if kind=="xo":return s["phase"]=="invite"
-    if s["phase"]!="lobby":return False
+    if s["cid"]>=0 or "ended" in s or not A.enabled(s["cid"]):return False
+    kind=s["kind"]; phase=s["phase"]
+    left=invite_seats(s)
+    if left is not None and left<1:return False
+    if kind=="question_bank" and phase in bank.CHAT_PHASES:return True
+    if s.get("deadline",0)<=time.monotonic():return False
+    if kind=="xo":return phase=="invite"
+    if kind=="color_control":return color.join_open(s)
+    if phase!="lobby":return False
     if kind=="pool":return s.get("mode")=="human"
     if kind=="carrom":return s.get("entryOpen",True) and s.get("mode") in ("human","doubles")
     if kind=="million":return s.get("mode")=="duel"
-    return kind=="color_control" and not s.get("solo")
+    return kind=="question_bank"
 
 
 def lookup_code(value,cid=None):
@@ -76,52 +86,115 @@ def lookup_code(value,cid=None):
                  and (cid is None or s["cid"]==cid) and invite_open(s)),None)
 
 
+def code_url(s):
+    code=s["invite_code"]
+    username=s["bot"].username
+    short=os.getenv("GAME_MINI_APP_SHORT_NAME","").strip()
+    if re.fullmatch(r"[A-Za-z0-9_]{3,30}",short):
+        return f"https://t.me/{username}/{short}?startapp=j_{code}"
+    return f"https://t.me/{username}?start=arena_j{code}"
+
+
+def reservations(s):
+    now=time.monotonic()
+    holds=s.setdefault("code_reservations",{})
+    for uid,(until,guest,auto) in tuple(holds.items()):
+        if now>=until and not has_page_seat(s,uid):
+            holds.pop(uid,None)
+    return holds
+
+
+def unseated_holds(s):
+    return {uid for uid in reservations(s) if not has_page_seat(s,uid)}
+
+
+def has_spare_seat(s,uid):
+    left=invite_seats(s)
+    held=unseated_holds(s)
+    return uid in held or left is None or len(held)<left
+
+
 def invite_data(s,uid):
-    if uid!=invite_host(s) or not invite_open(s):return None
-    if s.get("code_claimant"):return {"used":True}
-    code=s.get("invite_code")
-    if not code:return None
-    return {"code":code,"url":f"https://t.me/{s['bot'].username}?start=arena_j{code}"}
+    if not invite_open(s) or uid!=invite_host(s) and not has_page_seat(s,uid):return None
+    if code_guest(s,uid) or not s.get("invite_code"):return None
+    waiting=invite_waiting(s)
+    left=invite_seats(s)
+    return {"code":s["invite_code"],"url":code_url(s),"left":seconds(s) if waiting else 0,
+            "remaining":left,"waiting":waiting,"used":left is not None and not has_spare_seat(s,uid)}
 
 
-def claim_code(s,user,guest=False):
+def claim_code(s,user,guest=False,auto=False):
     uid=user.id
     if (user.is_bot or uid in s.get("departed",()) or not invite_open(s)
             or muted(s["cid"],uid)):return False
-    if uid==invite_host(s):
-        return not guest
-    claimant=s.get("code_claimant")
-    if claimant is not None:
-        return claimant==uid and time.monotonic()<s.get("code_until",0)
-    if uid in s.get("players",{}) or s["kind"]=="xo" and uid in s.get("ready",{}):
-        return not guest
-    s["code_claimant"]=uid
-    s["code_until"]=min(s["deadline"],time.monotonic()+45)
-    if guest:s["guest_user"]=user
-    if s["kind"]=="color_control":s.setdefault("group_open",{})[uid]=s["code_until"]
+    if uid==invite_host(s):return not guest
+    if has_page_seat(s,uid):return not guest or bool(code_guest(s,uid))
+    holds=reservations(s)
+    if uid not in holds and (len(unseated_holds(s))>=512 or not has_spare_seat(s,uid)):
+        return False
+    ttl=time.monotonic()+45
+    if invite_waiting(s) or s["kind"]=="color_control":
+        ttl=min(s["deadline"],ttl)
+    holds[uid]=(ttl,user if guest else None,auto or (uid in holds and holds[uid][2]))
+    if s["kind"]=="color_control":s.setdefault("group_open",{})[uid]=ttl
     return True
 
 
-def code_guest(s,uid):
-    guest=s.get("guest_user")
-    if not guest or guest.id!=uid:return None
-    if time.monotonic()<s.get("code_until",0) or has_page_seat(s,uid):return guest
+def reservation_for(s,uid):
+    hold=s.get("code_reservations",{}).get(uid)
+    if hold and (time.monotonic()<hold[0] or has_page_seat(s,uid)):return hold
     return None
 
 
+def code_guest(s,uid):
+    if uid in s.get("departed",()):return None
+    hold=reservation_for(s,uid)
+    return hold[1] if hold else None
+
+
+def prepare_invited_user(s,user,*,guest=False):
+    if not claim_code(s,user,guest,auto=True):return False
+    if s["kind"]=="question_bank":s.get("bank_guests",{}).pop(user.id,None)
+    if not guest:s["members"][user.id]=(time.monotonic()+20,user)
+    return True
+
+
+def game_path(s):
+    prefix={"color_control":"colors","pool":"pool","carrom":"carrom","question_bank":"bank"}.get(s["kind"],"arena")
+    return f"/{prefix}/?"+urlencode({"room":s.get("room",s["id"])})
+
+
+async def open_invite_link(uid,value):
+    s=lookup_code(value)
+    if not s or not BOT:raise Expired("انتهت الدعوة أو اكتمل العدد.")
+    try:
+        cm=await asyncio.wait_for(BOT.get_chat_member(s["cid"],uid),4)
+        user=cm.user
+    except Exception:
+        raise Denied("تعذر التحقق من دخول الجولة.")
+    if user.id!=uid or user.is_bot or muted(s["cid"],uid) or not invite_open(s):
+        raise Denied("لا يمكنك الانضمام لهذه الجولة.")
+    if cm.status=="left":guest=True
+    elif cm.status in ("member","administrator","creator") or (cm.status=="restricted"
+              and cm.is_member and cm.can_send_messages):guest=False
+    else:raise Denied("لا يمكنك الانضمام لهذه الجولة.")
+    if not prepare_invited_user(s,user,guest=guest):raise Expired("انتهت الدعوة أو اكتمل العدد.")
+    return {"path":game_path(s)}
+
 def invitation(s, kind):
     s.update(kind=kind, members={}, ready={}, messages=deque(maxlen=60), sent={}, pages={}, departed=set(),invite_code=new_invite_code() if s.get("cid",-1)<0 else None)
+    if kind=="xo" and s.get("chat") is not None:s["auto_accept_host"]=True
     ROOMS[s["id"]] = s
     return invitation_markup(s,kind)
 
 
 def invitation_markup(s, kind):
-    if kind == "color_control":
-        return InlineKeyboardMarkup([[InlineKeyboardButton("انضم إلى سيطرة الألوان",callback_data=f"ax:colorjoin:{s['id']}")]])
-    url = f"https://t.me/{s['bot'].username}?start=arena_{s['id']}"
-    text = {"xo":"الانتقال إلى إكس أو","color_control":"انضم إلى سيطرة الألوان","pool":"دخول طاولة البلياردو","carrom":"دخول لوح الكيرم"}.get(kind,"دخول مسابقة المليون")
+    text = {"xo":"انضم إلى إكس أو","color_control":"انضم إلى سيطرة الألوان",
+            "pool":"انضم إلى البلياردو","carrom":"انضم إلى الكيرم",
+            "question_bank":"انضم إلى بنك الأسئلة"}.get(kind,"انضم إلى مسابقة المليون")
+    # For Bank and Colors this remains the same join link after play begins.
+    url = code_url(s) if s.get("invite_code") else f"https://t.me/{s['bot'].username}?start=arena_{s['id']}"
     return InlineKeyboardMarkup([[InlineKeyboardButton(text, url=url)]])
-
 
 def close(s, reason):
     key = s.get("room", s["id"])
@@ -187,16 +260,16 @@ async def launch(up, ctx, key):
             return await up.effective_message.reply_text(unavailable)
         key=s["id"]
     elif by_code:
-        is_guest=not is_member
-        if is_guest:
+        if is_member:
+            ok=prepare_invited_user(s,user)
+        else:
             try:
-                member_status=await asyncio.wait_for(ctx.bot.get_chat_member(s["cid"],uid),4)
-                if member_status.status!="left" or user.is_bot or muted(s["cid"],uid):
-                    return await up.effective_message.reply_text(unavailable)
+                cm=await asyncio.wait_for(ctx.bot.get_chat_member(s["cid"],uid),4)
+                ok=(cm.status=="left" and getattr(getattr(cm,"user",None),"id",uid)==uid
+                    and prepare_invited_user(s,user,guest=True))
             except Exception:
-                return await up.effective_message.reply_text(unavailable)
-        if not claim_code(s,user,is_guest):
-            return await up.effective_message.reply_text(unavailable)
+                ok=False
+        if not ok:return await up.effective_message.reply_text(unavailable)
         key=s.get("room",s["id"])
     elif not is_member:
         if s["kind"]!="question_bank" or s["phase"]!="lobby" or user.is_bot or muted(s["cid"],uid):
@@ -296,7 +369,7 @@ def rematch(s, uid, action, body):
         s["reply"] = "cancelled" if sender else "declined"
     elif action == "rematch_accept" and not sender:
         players = (s["a"], s["b"])
-        if any(muted(cid, player) for player in players):
+        if any(muted(cid, player) or code_guest(s,player) for player in players):
             s.pop("offer")
             raise Denied("تعذرت مشاركة أحد اللاعبين.")
         # A fresh match ID keeps the score ledger independent. Do not copy
@@ -307,7 +380,6 @@ def rematch(s, uid, action, body):
                    members={p:s["members"][p] for p in players}, ready={p:now for p in players},
                    points={p:0 for p in players}, sent={}, messages=deque(maxlen=60),
                    pages={p:s.get("pages",{}).get(p) for p in players},departed=set(),invite_code=new_invite_code(),
-                   guest_user=s.get("guest_user"),
                    phase="board", slots=[""]*9, turn=s["a"], seq=0, deadline=now+180, consented=True)
         ROOMS[key] = A.MATCHES[cid] = new
         A.arm(new, 180)
@@ -512,11 +584,9 @@ async def page_access(s,uid,action,body):
         return None
     if not has_page_seat(s,uid) and action not in ("join","accept"):
         return None
-    if (action in ("join","accept") and uid not in (s.get("code_claimant"),invite_host(s))
-            and not has_page_seat(s,uid) and s.get("code_claimant")
-            and not has_page_seat(s,s["code_claimant"]) and s.get("code_until",0)>time.monotonic()
-            and invite_seats(s)<=1):
-        raise Denied("المقعد الأخير محجوز لصاحب كود الدعوة.")
+    if (action in ("join","accept") and uid!=invite_host(s)
+            and not has_page_seat(s,uid) and not has_spare_seat(s,uid)):
+        raise Denied("المقاعد المتبقية محجوزة مؤقتًا لأصحاب روابط الدعوة.")
     if not valid_page(page):
         raise Denied("حدّث واجهة اللعبة بإعادة فتحها من /games.")
     if existing and existing!=page and has_page_seat(s,uid):
@@ -590,14 +660,17 @@ async def dispatch_round(uid, body):
         raise Denied("لا يمكنك دخول هذه الجولة.")
     if code_guest(s,uid) and (action in ("replay","million_replay","share","invite") or action.startswith("rematch")):
         raise Denied("الدعوة الخاصة تفتح هذه الجولة فقط. اطلب دعوة جديدة.")
-    if (action=="state" and s["kind"]=="carrom" and s["phase"]=="lobby"
-            and A.carrom.watching(s,uid) and not has_page_seat(s,uid) and invite_open(s)
-            and not (s.get("code_claimant") not in (None,uid)
-                     and not has_page_seat(s,s["code_claimant"])
-                     and s.get("code_until",0)>time.monotonic() and invite_seats(s)<=1)):
-        # Opening the shared Carrom page takes a free seat, if the chosen
-        # mode is accepting players. Once full, the same link is watch-only.
-        action="join"
+    if action=="state":
+        hold=reservation_for(s,uid)
+        if invite_open(s) and hold and hold[2] and not has_page_seat(s,uid):
+            action="accept" if s["kind"]=="xo" else "join"
+            body=dict(body,stamp=s.get("stamp",s["id"]))
+        elif s["kind"]=="xo" and s["phase"]=="invite" and uid==s["a"] and s.get("auto_accept_host"):
+            action="accept"
+            body=dict(body,stamp=s["id"])
+        elif (s["kind"]=="carrom" and s["phase"]=="lobby" and A.carrom.watching(s,uid)
+              and not has_page_seat(s,uid) and invite_open(s) and has_spare_seat(s,uid)):
+            action="join"
     life=await page_access(s,uid,action,body)
     if life is not None:return life
     if s["kind"] == "color_control":
@@ -686,7 +759,9 @@ def handle(handler, token, web, *, lounge=False):
         return web.response(handler,400,{"error":"طلب غير صالح."})
     if not LOOP or not LOOP.is_running():
         return web.response(handler,503,{"error":"انتظر بدء الخدمة."})
-    request = dispatch_with_counts(uid,body,token,lounge)
+    request = (open_invite_link(uid,body.get("code"))
+               if not lounge and body.get("action")=="invite_link"
+               else dispatch_with_counts(uid,body,token,lounge))
     job = asyncio.run_coroutine_threadsafe(request, LOOP)
     try:
         result = job.result(timeout=12)

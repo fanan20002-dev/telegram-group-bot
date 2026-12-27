@@ -1,5 +1,6 @@
 """Two- or three-player Color Control, on the existing private arena bridge."""
 import asyncio
+import arena_waiting as waiting
 from collections import Counter, deque
 import logging
 import re
@@ -14,7 +15,7 @@ log = logging.getLogger("groupbot.colors")
 SIDE = 8
 CELLS = SIDE * SIDE
 ROUND = 30
-LOBBY = 120
+LOBBY = waiting.GROUP_WAIT_SECONDS
 BASES = {2:(0,63),3:(0,7,59)}
 ACTIVE = {}
 
@@ -27,8 +28,14 @@ def adjacent(i):
 NEIGHBORS=tuple(adjacent(i) for i in range(CELLS))
 
 
+def join_open(room):
+    return (not room["solo"] and len(room["players"])<room["size"]
+            and (room["phase"]=="lobby" or room["phase"]=="playing" and room["size"]==3)
+            and time.monotonic()<room["deadline"])
+
+
 def allowed(room, uid):
-    return uid in room["players"] or room["phase"]=="lobby" and len(room["players"])<room["size"]
+    return uid in room["players"] or (uid not in room.get("departed",()) and join_open(room))
 
 
 def opened(room,uid):
@@ -39,10 +46,10 @@ async def enter_from_group(A,up,ctx,key):
     room=A.live.ROOMS.get(key)
     q,chat,user=up.callback_query,up.effective_chat,up.effective_user
     if (not room or room.get("kind")!="color_control" or not A.groupchat(chat) or not user or chat.id!=room["cid"]
-            or room["phase"]=="finished" or (room["phase"]=="lobby" and time.monotonic()>=room["deadline"])
+            or room["phase"]=="finished" or (time.monotonic()>=room["deadline"])
             or not allowed(room,user.id) or not await A.valid(ctx.bot,chat,user)):
         return await q.answer("انضم من رسالة الدعوة في القروب نفسه. قد تكون الدعوة انتهت أو المقاعد اكتملت.",show_alert=True)
-    if A.live.ROOMS.get(key) is not room or room["phase"]=="finished" or (room["phase"]=="lobby" and time.monotonic()>=room["deadline"]) or not allowed(room,user.id):
+    if A.live.ROOMS.get(key) is not room or room["phase"]=="finished" or (time.monotonic()>=room["deadline"]) or not allowed(room,user.id):
         return await q.answer("الدعوة غير متاحة الآن.",show_alert=True)
     passes=room["group_open"]
     now=time.monotonic()
@@ -55,14 +62,15 @@ async def enter_from_group(A,up,ctx,key):
 
 
 def invite_text(room):
-    return f"🎨 سيطرة الألوان · دعوة من {room['names'][room['host']]}\n" + (
-        f"العدد: {room['size']} · الجولة ٣٠ ثانية. اضغط للانضمام من القروب نفسه.")
+    if room["phase"]=="playing":
+        return "🎨 سيطرة الألوان · بقي مقعد واحد\nانضم قبل انتهاء الجولة الحالية من القروب نفسه."
+    return f"🎨 سيطرة الألوان · {waiting.WAITING_TITLE}\nدعوة من {room['names'][room['host']]}. " + (
+        f"العدد: {room['size']} · الجولة ٣٠ ثانية. انضم خلال دقيقتين من القروب نفسه.")
 
 
 async def share(A,room,user,denied):
     now=time.monotonic()
-    if (ACTIVE.get(room["cid"]) is not room or room["phase"]!="lobby" or now>=room["deadline"]
-            or len(room["players"])>=room["size"] or user.id not in room["players"]):
+    if (ACTIVE.get(room["cid"]) is not room or not join_open(room) or user.id not in room["players"]):
         raise denied("المشاركة متاحة للاعبين قبل اكتمال المقاعد.")
     if now-room["shared_at"]<12:
         raise denied("الدعوة موجودة بالقروب. انتظر قليلًا قبل إعادة نشرها.")
@@ -183,10 +191,11 @@ async def create(A, bot, cid, user, size, denied):
         return room["id"]
     try:
         keyboard=A.live.invitation(room,"color_control")
-        await bot.send_message(chat_id=cid,text=invite_text(room),reply_markup=keyboard)
+        sent=await bot.send_message(chat_id=cid,text=invite_text(room),reply_markup=keyboard)
+        room["inviteMessage"]=getattr(sent,"message_id",None)
         if not A.enabled(cid) or ACTIVE.get(slot) is not room:
             raise denied("الألعاب متوقفة في هذا القروب.")
-        arm(A,room,LOBBY)
+        arm(A,room,waiting.remaining(room))
     except BaseException:
         if ACTIVE.get(slot) is room:
             drop(A,cid)
@@ -217,7 +226,7 @@ def view(room, uid, call=None):
                 players=names,
                 left=max(0,round(room["deadline"]-time.monotonic(),2)), near=room["near"], bases=BASES[max(2,room["size"])],
                 seq=room["seq"], result=room.get("ended"), winners=room["winners"],
-                canShare=room["phase"]=="lobby" and uid in seats and len(seats)<room["size"])
+                canShare=uid in seats and join_open(room), canJoin=uid not in seats and join_open(room))
     if uid in seats:
         output["board"]=room["board"][:]
         if len(seats)>=2 and room["phase"] in ("lobby","playing"):
@@ -226,6 +235,34 @@ def view(room, uid, call=None):
         if call:
             output["voice"]=call
     return output
+
+
+def sync_invite(A,room):
+    mid=room.get("inviteMessage")
+    if type(mid) is not int or room["size"]!=3 or room["phase"]!="playing":
+        return
+    previous=room.get("inviteEdit")
+    async def edit():
+        if previous:
+            await previous
+        if room["phase"]!="playing":return
+        free=join_open(room)
+        text=invite_text(room) if free else "🎨 سيطرة الألوان · الجولة جارية واكتملت المقاعد"
+        try:
+            await room["bot"].edit_message_text(chat_id=room["cid"],message_id=mid,text=text,
+                reply_markup=A.live.invitation_markup(room,"color_control") if free else None)
+        except Exception:
+            log.debug("Color Control invitation could not be updated")
+    room["inviteEdit"]=asyncio.create_task(edit())
+
+
+def begin(A,room,now):
+    room["phase"]="playing"
+    room["deadline"]=now+ROUND
+    for color in room["players"].values():
+        room["board"][BASES[room["size"]][color-1]]=color
+    arm(A,room,ROUND)
+    sync_invite(A,room)
 
 
 def play(A,room,user,action,body,denied):
@@ -239,12 +276,18 @@ def play(A,room,user,action,body,denied):
             raise denied("انتهت الدعوة.")
         return view(room,uid)
     if action=="join":
-        if room["phase"]!="lobby" or (uid not in seats and len(seats)>=room["size"]):
-            raise denied("اكتمل عدد اللاعبين.")
         if uid not in seats:
+            if not join_open(room) or not opened(room,uid) or uid in room.get("departed",()):
+                raise denied("الانضمام من دعوة القروب قبل اكتمال المقاعد.")
             color=next(i for i in range(1,room["size"]+1) if i not in seats.values())
             seats[uid]=color
             room["names"][uid]=A.uidname(user)
+            if room["phase"]=="lobby" and room["cid"]<0 and len(seats)>=2:
+                begin(A,room,now)
+            elif room["phase"]=="playing":
+                room["board"][BASES[room["size"]][color-1]]=color
+                room["seq"]+=1
+                sync_invite(A,room)
     elif action=="state" and uid not in seats:
         return view(room,uid)
     elif uid not in seats:
@@ -260,13 +303,13 @@ def play(A,room,user,action,body,denied):
         room["messages"].clear()
         return view(room,uid)
     elif action=="start":
-        if uid!=room["host"] or room["phase"]!="lobby" or len(seats)!=room["size"]:
-            raise denied("يبدأ المضيف المباراة بعد اكتمال العدد.")
-        room["phase"]="playing"
-        room["deadline"]=now+ROUND
-        for color in seats.values():
-            room["board"][BASES[room["size"]][color-1]]=color
-        arm(A,room,ROUND)
+        if uid!=room["host"]:
+            raise denied("هذا الزر متاح للمضيف فقط.")
+        if room["phase"]=="playing":
+            return view(room,uid)
+        if room["phase"]!="lobby" or len(seats)<2:
+            raise denied("تبدأ الجولة بعد انضمام لاعب آخر.")
+        begin(A,room,now)
     elif action=="claim":
         cell=body.get("cell"); color=seats[uid]; board=room["board"]
         if room["phase"]!="playing":
