@@ -14,6 +14,7 @@ from difflib import SequenceMatcher
 import html
 import io
 import httpx
+import group_memory
 from collections import defaultdict, deque
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
@@ -4141,6 +4142,8 @@ async def get_verified_active_watched_groups(bot, limit=None):
 async def start(update, context):
     remember_delegated_user(update.effective_user)
     if update.effective_chat.type == ChatType.PRIVATE:
+        if context.args and context.args[0].startswith("memory_"):
+            return await group_memory.launch(update, context, DB_PATH, context.args[0])
         if context.args and context.args[0].startswith("lounge_"):
             base = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/") or "https://telegram-group-bot-kfba.onrender.com"
             return await arcade_v3.lounge.launch(arcade_v3, update, context, context.args[0][7:], TOKEN, base)
@@ -4206,6 +4209,7 @@ async def help_cmd(update, context):
     uid = update.effective_user.id if update.effective_user else 0
     text = (
         "📚 دليل البوت العربي\n\n"
+        "📚 /memory — ذاكرة القروب. للحفظ أو الاقتراح ردّ بـ «احفظ».\n"
         "🏠 /panel — لوحة التحكم من الخاص (للمصرح لهم)\n"
         "🛡️ من الخاص: اختر القروب ثم غيّر إعدادات الحماية.\n"
         "💬 ردود القروب الخارجية: /autoreplies /addreply العبارة | الرد /delreply العبارة (للمالك أو المدير العام المعيّن).\n"
@@ -19692,6 +19696,7 @@ class HealthHandler(BaseHTTPRequestHandler):
                 return
             member_services.student_services.student_web.response(self,200,result)
             return
+        if group_memory.handle_get(self,path):return
         if member_services.student_services.notes_web.handle_get(self,path):return
         if member_services.student_services.student_web.handle_get(self,path):return
         if path == "/health":
@@ -19716,6 +19721,7 @@ class HealthHandler(BaseHTTPRequestHandler):
             return arcade_v3.live.handle(self,TOKEN,member_services.student_services.student_web,lounge=True)
         if path == "/api/arena":
             return arcade_v3.live.handle(self,TOKEN,member_services.student_services.student_web)
+        if group_memory.handle_post(self,path,TOKEN,DB_PATH):return
         if academic_calendar.handle_post(self,path,TOKEN,DB_PATH):return
         if member_services.student_services.notes_web.handle_post(self,path,TOKEN,DB_PATH):return
         if member_services.student_services.student_web.handle_post(self,path,TOKEN,DB_PATH):return
@@ -21243,6 +21249,8 @@ def main():
         command_handlers[name] = member_services.command
     from telegram.ext import TypeHandler
     usage_stats.install(db)
+    group_memory.install(db)
+    group_memory.register(app,DB_PATH)
     usage_observer = usage_stats.observer(DB_PATH, set(command_handlers) | set(LOCK_MAP) | {"cancel"}, is_direct_bot_call)
     app.add_handler(TypeHandler(Update, usage_observer), group=-30)
     for name, fn in command_handlers.items():
