@@ -9,11 +9,12 @@ let game = null, screen = 'lobby', busy = false, denied = false, coverTimer;
 let deadline = 0, displayed, displayUrgent, audio, enabled = true;
 if(solo){
   $('soloCards').hidden=false;
+  if($('groupHowTo'))$('groupHowTo').hidden=false;
   $('groupCards').hidden=true;
   $('joinCodeForm').hidden=true;
   document.querySelector('nav').hidden=true;
   document.querySelector('header .eyebrow').textContent='ألعابك في الخاص';
-  document.querySelector('header p').textContent='العب فردي أو ضد الكمبيوتر. الجولات الجماعية تبدأ من قروب مفعّل فقط.';
+  document.querySelector('header p').textContent='من الخاص تلعب لحالك أو ضد الكمبيوتر، بدون ما تحتاج تضيف البوت لأي قروب.';
   $('status').textContent='جارٍ تجهيز ألعابك…';
 }
 const lines=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
