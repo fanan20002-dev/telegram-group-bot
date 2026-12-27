@@ -20176,28 +20176,45 @@ async def weekly_group_ad_worker(app):
         [InlineKeyboardButton("التطبيقات التفاعلية", url=f"{bot_url}?start=apps")],
         [InlineKeyboardButton("الألعاب التفاعلية", url=f"{bot_url}?start=games")],
     ])
+    moved_date = datetime(2026, 12, 27, tzinfo=tz).date()
+    moved_until = datetime(2026, 12, 27, 13, 0, tzinfo=tz)
     one_off_targets = (datetime(2026, 12, 31, 21, 0, tzinfo=tz),)
     while True:
         try:
             current = datetime.now(tz)
+            owner_now = False
+            if current.date() == moved_date and current < moved_until and OWNER_ID:
+                # Durable claim: another startup must not repeat today's immediate broadcast.
+                db.execute("CREATE TABLE IF NOT EXISTS bot_ad_manual_runs(ad_date TEXT PRIMARY KEY, claimed_at TEXT NOT NULL)")
+                with db:
+                    claim = db.execute(
+                        "INSERT OR IGNORE INTO bot_ad_manual_runs(ad_date,claimed_at) VALUES(?,?)",
+                        (moved_date.isoformat(), now())
+                    )
+                owner_now = claim.rowcount == 1
             days_until_sunday = (6 - current.weekday()) % 7
             target_date = current.date() + timedelta(days=days_until_sunday)
             target = datetime.combine(target_date, datetime.min.time(), tzinfo=tz).replace(
                 hour=21, minute=0, second=0, microsecond=0
             )
-            if target <= current:
+            if target <= current or target.date() == moved_date:
                 target += timedelta(days=7)
             target = min((target, *(extra for extra in one_off_targets if extra > current)))
-            await asyncio.sleep(max(1, (target - current).total_seconds()))
+            if owner_now:
+                target = current
+            else:
+                await asyncio.sleep(max(1, (target - current).total_seconds()))
 
             # The date key allows the approved extra slot but prevents a second send to a group in that slot.
             ad_date = target.date().isoformat()
             internal_ids = {int(r[0]) for r in owner_managed_group_rows()}
-            external_rows = db.execute(
-                "SELECT chat_id FROM external_group_control WHERE is_external=1 AND is_member=1 AND enabled=1"
-            ).fetchall()
+            external_sql = "SELECT chat_id FROM external_group_control WHERE is_external=1 AND is_member=1 AND enabled=1"
+            if owner_now:
+                external_rows = db.execute(external_sql + " AND added_by=?", (OWNER_ID,)).fetchall()
+            else:
+                external_rows = db.execute(external_sql).fetchall()
             external_ids = {int(r[0]) for r in external_rows} - internal_ids
-            sent_count = failed_count = skipped_count = 0
+            sent_count = failed_count = skipped_count = unverified_count = 0
             for chat_id in sorted(internal_ids | external_ids):
                 if db.execute(
                     "SELECT 1 FROM bot_ad_deliveries WHERE chat_id=? AND ad_date=?",
@@ -20205,6 +20222,17 @@ async def weekly_group_ad_worker(app):
                 ).fetchone():
                     skipped_count += 1
                     continue
+                if owner_now and chat_id in external_ids:
+                    try:
+                        creator = await app.bot.get_chat_member(chat_id=chat_id, user_id=OWNER_ID)
+                        if creator.status != "creator":
+                            unverified_count += 1
+                            continue
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        unverified_count += 1
+                        continue
                 try:
                     await app.bot.send_message(
                         chat_id=chat_id,
@@ -20225,8 +20253,12 @@ async def weekly_group_ad_worker(app):
                     failed_count += 1
                     log.warning("Weekly Madar group ad failed chat=%s: %s", chat_id, exc)
                 await asyncio.sleep(0.15)
-            log.info("Weekly Madar announcement date=%s sent=%d failed=%d already_sent=%d",
-                     ad_date, sent_count, failed_count, skipped_count)
+            if owner_now:
+                log.info("Madar owner immediate announcement date=%s sent=%d failed=%d already_sent=%d unverified=%d",
+                         ad_date, sent_count, failed_count, skipped_count, unverified_count)
+            else:
+                log.info("Weekly Madar announcement date=%s sent=%d failed=%d already_sent=%d",
+                         ad_date, sent_count, failed_count, skipped_count)
         except asyncio.CancelledError:
             raise
         except Exception:
