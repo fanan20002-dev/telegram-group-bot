@@ -5,6 +5,7 @@ import json
 import html
 import logging
 import asyncio
+import group_media_policy
 from types import SimpleNamespace as NS
 from pathlib import Path
 
@@ -21,7 +22,7 @@ INSERT INTO watched_groups VALUES(-1001,'internal'),(-1002,'other internal');
 INSERT INTO external_group_control VALUES(-1003,'external',1,1,1),(-1004,'disabled',1,1,0);
 INSERT INTO member_violations VALUES(-1001,77,'عضو','',2,1,'قديم','[{"reason":"قديم","type":"abusive"}]','old');
 """)
-g={"db":db,"json":json,"html":html,"now":lambda:"2026-12-25","log":logging.getLogger("warning-test"),
+g={"db":db,"group_media_policy":group_media_policy,"_media_penalties_in_flight":set(),"json":json,"html":html,"now":lambda:"2026-12-25","log":logging.getLogger("warning-test"),
    "is_owner":lambda u:u==1,"is_delegated_owner":lambda u:False,"is_deputy_owner":lambda u:u==2,
    "is_general_manager":lambda u:False,"is_protection_manager":lambda u:False,
    "can_use_capability":lambda u,cap,cid:u==2 and cid==-1001,
