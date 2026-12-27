@@ -99,7 +99,7 @@ def sanitize_image(mime, encoded):
 
 def _item(row):
     return dict(id=row[0], title=row[1], category=row[2], displayLabel=row[3],
-                allowReuse=bool(row[4]), status=row[5])
+                allowReuse=False, status=row[5])
 
 
 def _text(value, limit, required=False):
@@ -133,15 +133,14 @@ def operation(db, uid, owner_id, body):
         offset = body.get("offset",0)
         if type(offset) is not int or not 0 <= offset <= 100_000:
             raise Problem(400, "رقم صفحة غير صالح.")
-        rows = db.execute(f"SELECT {COLS} FROM tg_card_gallery WHERE {where} ORDER BY created DESC, id LIMIT 51 OFFSET ?",(*param,offset)).fetchall()
-        return {"items":[_item(row) for row in rows[:50]],"nextOffset":offset + 50 if len(rows)>50 else None,"canReview":is_owner}
+        rows = db.execute(f"SELECT {COLS} FROM tg_card_gallery WHERE {where} ORDER BY created DESC, id LIMIT 13 OFFSET ?",(*param,offset)).fetchall()
+        return {"items":[_item(row) for row in rows[:12]],"nextOffset":offset + 12 if len(rows)>12 else None,"canReview":is_owner}
 
     if action == "submit":
         if body.get("consent") is not True:
             raise Problem(400, "يلزم تأكيد موافقتك على النشر داخل المعرض بعد المراجعة.")
-        allow_reuse = body.get("allowReuse",False)
-        if type(allow_reuse) is not bool:
-            raise Problem(400, "خيار السماح بإعادة الاستخدام غير صالح.")
+        if type(body.get("allowReuse",False)) is not bool:
+            raise Problem(400,"طلب غير صالح.")
         title = _text(body.get("title"),100,True)
         category = _text(body.get("category"),40,True)
         if category not in CATEGORIES:
@@ -166,7 +165,7 @@ def operation(db, uid, owner_id, body):
             db.execute("BEGIN IMMEDIATE")
             submission_quota()
             ident = secrets.token_hex(12)
-            row = (ident,title,category,display,allow_reuse,"pending")
+            row = (ident,title,category,display,False,"pending")
             db.execute(f"INSERT INTO tg_card_gallery({COLS},submitter,image,created) VALUES(?,?,?,?,?,?,?,?,?)",(*row,uid,image,now))
         return {"item":_item(row)}
 
@@ -187,14 +186,21 @@ def operation(db, uid, owner_id, body):
 
     if action == "open":
         purpose = body.get("purpose","view")
-        if purpose not in ("view","reuse"):
+        if purpose not in ("view","thumbnail","reuse"):
             raise Problem(400,"الغرض غير صالح.")
+        if purpose == "reuse":
+            raise Problem(403, "تصاميم الأعضاء للعرض فقط.")
         row = get_row(blob=True)
         if row[5] != "approved" and not (row[5] == "pending" and (row[6] == uid or is_owner)):
             raise Problem(404, "التصميم غير متاح.")
-        if purpose == "reuse" and (row[5] != "approved" or not row[4]):
-            raise Problem(403, "إعادة استخدام هذا التصميم غير مسموحة.")
-        return {"item":_item(row),"mime":"image/webp","imageBase64":base64.b64encode(row[7]).decode("ascii")}
+        raw = row[7]
+        if purpose == "thumbnail":
+            with Image.open(io.BytesIO(raw), formats=["WEBP"]) as image:
+                image.thumbnail((300,300), Image.Resampling.LANCZOS)
+                with io.BytesIO() as out:
+                    image.save(out,format="WEBP",quality=72)
+                    raw = out.getvalue()
+        return {"item":_item(row),"mime":"image/webp","imageBase64":base64.b64encode(raw).decode("ascii")}
 
     with db:
         db.execute("BEGIN IMMEDIATE")

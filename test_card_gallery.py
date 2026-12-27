@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import io
 import json
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -92,6 +93,7 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual(self.req(VIEWER,action="list")["items"],[])
         self.assertEqual(self.req(DESIGNER,action="list",scope="mine")["items"],[item])
         self.req(VIEWER,403,action="list",scope="review")
+        self.req(VIEWER,404,action="open",purpose="thumbnail",id=ident)
         self.req(VIEWER,404,action="open",id=ident)
         self.req(DESIGNER,403,action="approve",id=ident)
         review = self.req(OWNER,action="list",scope="review")
@@ -116,11 +118,15 @@ class GalleryTests(unittest.TestCase):
         self.req(VIEWER,404,action="open",id=ident)
         self.assertFalse(self.req(VIEWER,action="list")["items"])
 
-    def test_opted_in_reuse_and_rejection(self):
+    def test_legacy_reuse_denied_and_rejection(self):
         ident = self.req(DESIGNER,**self.submission(allowReuse=True))["item"]["id"]
         self.req(DESIGNER,403,action="open",purpose="reuse",id=ident)
         self.req(OWNER,action="approve",id=ident)
-        self.req(VIEWER,action="open",purpose="reuse",id=ident)
+        with sqlite3.connect(self.db_path) as db:
+            db.execute("UPDATE tg_card_gallery SET allow_reuse=1 WHERE id=?",(ident,))
+        self.req(VIEWER,403,action="open",purpose="reuse",id=ident)
+        self.assertIs(self.req(VIEWER,action="list")["items"][0]["allowReuse"],False)
+        self.req(VIEWER,action="open",purpose="thumbnail",id=ident)
         second = self.req(DESIGNER,**self.submission())["item"]["id"]
         self.req(OWNER,action="reject",id=second)
         self.req(DESIGNER,404,action="open",id=second)

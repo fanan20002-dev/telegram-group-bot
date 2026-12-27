@@ -322,7 +322,7 @@ function refresh(){
  if(state.scene>=0&&sceneItems[state.scene]&&!sceneLoaded.has(sceneItems[state.scene].img))sceneImage(state.scene).then(()=>refresh()).catch(()=>{});
  render($('card'),state,decoded);$('preview-title').textContent=state.headline||'بطاقة بلا عنوان';
  $('stage').dataset.format=state.format;$('size-label').textContent=formats[state.format][2];
- document.querySelectorAll('[data-format][role], .formats button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.format===state.format)));
+ document.querySelectorAll('[data-format][role], .formats button[data-format]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.format===state.format)));
 }
 function mark(b,selected){b.setAttribute('aria-pressed',String(selected));return b}
 function drawChoices(){
@@ -502,6 +502,7 @@ function validURL(raw){
  try{const u=new URL(raw);return u.protocol==='https:'&&!!u.hostname&&!u.username&&!u.password}catch{return false}
 }
 function tabs(t){
+ document.body.classList.toggle('browsing-members',t==='gallery');
  document.querySelectorAll('.tab').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tab===t)));
  for(const id of ['text','style','photos','drafts','gallery'])$('view-'+id).hidden=id!==t;
  if(t==='gallery')window.CardGallery?.open();
@@ -596,7 +597,7 @@ function start(){
  opts($('category'),groups.map(([g])=>[g,g]));
  opts($('back-filter'),[['','كل الخلفيات'],...Array.from(new Set(art.backgrounds.map(b=>b.tag))).map(t=>[t,t])]);
  document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>tabs(b.dataset.tab));
- document.querySelectorAll('.formats button').forEach(b=>b.onclick=()=>{state.format=b.dataset.format;refresh();report('تغيّر المقاس وأُعيد ترتيب البطاقة.')});
+ document.querySelectorAll('.formats button[data-format]').forEach(b=>b.onclick=()=>{state.format=b.dataset.format;refresh();report('تغيّر المقاس وأُعيد ترتيب البطاقة.')});
  for(const k of ['headline','subline','detail','signature','font'])$(k).oninput=e=>{state[k]=e.target.value;if(k!=='font'&&e.target.value.trim())state.avatar=false;refresh()};
  $('sign-style').onchange=e=>{state.signStyle=e.target.value;refresh()};
  for(const k of ['photo','logo','background']){
@@ -652,14 +653,16 @@ function start(){
  document.fonts?.load('700 26px CardSans','دعوة').then(refresh).catch(()=>{});
  document.fonts?.load('700 26px CardKufi','دعوة').then(refresh).catch(()=>{});
 }
-window.CardStudio={async usePublishedDesign(data){
- if(typeof data!=='string'||!/^data:image\/webp;base64,[a-z0-9+/=]+$/i.test(data)||data.length>1400000)return false;
- try{
-   const img=await decode(data);
-   state={...defaultState,headline:'',subline:'',detail:'',signature:'',background:data,avatar:true};
-   decoded={photo:null,logo:null,background:img};draftId='';
-   syncFields();refresh();tabs('text');report('أُضيف التصميم كخلفية. اكتب نصّك، أو اختر «إعادة النص إلى البطاقة» إذا أردت إظهاره.');
-   return true;
- }catch{return false}
+window.CardStudio={openGallery(){tabs('gallery')},async snapshot(){
+ const change={...state}, assets={...decoded};
+ if(document.fonts?.status==='loading')await document.fonts.ready;
+ if(change.scene>=0)await sceneImage(change.scene);
+ if(change.flag)await flagAtlas();
+ const canvas=document.createElement('canvas');
+ render(canvas,change,assets);
+ const factor=Math.min(1,1600/Math.max(canvas.width,canvas.height));
+ const small=thumb(Math.round(canvas.width*factor),Math.round(canvas.height*factor));
+ small.getContext('2d').drawImage(canvas,0,0,small.width,small.height);
+ return {blob:await blobOf(small,'image/jpeg',.9),title:change.headline||''};
 }};
 start();
