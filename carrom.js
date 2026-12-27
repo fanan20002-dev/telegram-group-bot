@@ -344,3 +344,11 @@ document.addEventListener('pointerdown',unlock,{capture:true,once:true});
 document.addEventListener('visibilitychange',()=>{if(document.hidden){window.CarromVoice?.leave();clearTimeout(timer);const pending=poll;poll=null;pending?.abort()}else{requestPaint();void go()}syncClock()});
 window.addEventListener('pagehide',e=>{window.CarromVoice?.leave();if(!e.persisted&&room&&tg?.initData&&state?.member&&state.phase!=='finished')void send('close_page',{closeMatch:room},null,true).catch(()=>{})});
 if(room&&tg?.initData)void go();else $('notice').textContent='افتح الكيرم من زر الألعاب التفاعلية في القروب.';
+
+window.AppsNavigation?.beforeLeave(()=>{
+ if(terminal||!tg?.initData||!room)return true;
+ if(busy||!state&&poll){$('notice').textContent='لحظة، انتظر اكتمال الطلب قبل الرجوع.';return false}
+ if(!state?.member||state.spectator||state.phase==='finished')return true;
+ const warning=state.phase==='lobby'?(state.host?'الرجوع يلغي دعوة الكيرم. تريد المتابعة؟':'الرجوع يخرجك من انتظار مباراة الكيرم. تريد المتابعة؟'):'الرجوع الآن يُعد انسحابًا ويُنهي مباراة الكيرم. تريد المتابعة؟';
+ return window.AppsNavigation.confirm(warning);
+});

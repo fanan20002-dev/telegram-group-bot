@@ -1,4 +1,5 @@
 'use strict';
+let navigationAction=null;;
 const $=id=>document.getElementById(id);
 const tg=window.Telegram?.WebApp;
 const pageId=window.crypto?.randomUUID?.()??(Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2));
@@ -123,7 +124,7 @@ async function request(action='state',extra={}){
   if(action!=='state'&&action!=='claim'&&!queue.some(p=>p[0]===action))queue.push([action,extra]);
   return;
  }
- busy=true;clearTimeout(timer);let ok=false;
+ busy=true;clearTimeout(timer);navigationAction=action;let ok=false;
  try{
   const response=await postArena(action,extra),body=await response.json();
   if(!response.ok){
@@ -140,7 +141,7 @@ async function request(action='state',extra={}){
  }catch{
   notice('الاتصال متقطّع. جرّب مرة ثانية.');$('retry').hidden=false;
  }finally{
-  Voice.settled(action,ok);busy=false;
+  Voice.settled(action,ok);busy=false;navigationAction=null;
   const next=queue.shift();
   if(active&&!document.hidden)next?request(...next):timer=setTimeout(()=>request(),state?.phase==='playing'?720:1100);
  }
@@ -158,3 +159,12 @@ window.addEventListener('pagehide',event=>{
 });
 try{tg?.onEvent?.('deactivated',leavePage);tg?.onEvent?.('activated',()=>{if(!document.hidden)request();});}catch{}
 if(tg?.initData&&room)request();else notice('افتح الدعوة من القروب ثم من زر البوت داخل تيليجرام.');
+
+window.AppsNavigation?.beforeLeave(()=>{
+ if(!active||!tg?.initData||!room)return true;
+ if((busy&&(!state||navigationAction!=='state'))||queue.some(([action])=>!action.startsWith('voice_'))){
+  notice('لحظة، انتظر اكتمال الطلب قبل الرجوع.');return false;
+ }
+ if(!state?.mine||state.phase==='finished')return true;
+ return window.AppsNavigation.confirm(state.phase==='lobby'?'الرجوع يخرجك من انتظار الجولة. تريد المتابعة؟':'الرجوع الآن يُعد مغادرة لهذه الجولة. تريد المتابعة؟');
+});

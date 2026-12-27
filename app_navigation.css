@@ -1,0 +1,13 @@
+.apps-nav{display:flex;justify-content:flex-start;margin:0 0 .7rem;min-width:0}
+.apps-back{display:inline-flex;align-items:center;gap:.45rem;min-height:44px;max-width:100%;border:1px solid #648980;border-radius:12px;padding:.25rem .7rem;background:#f3f7f4;color:#0e342d;font:700 .9rem/1.35 system-ui,sans-serif;text-decoration:none;box-sizing:border-box;touch-action:manipulation}
+.apps-back:hover,.apps-back:focus-visible{background:#e0ede5;color:#0e342d;outline:2px solid #3c7265;outline-offset:2px}
+.apps-back span[aria-hidden]{font-size:1.15em}
+/* Telegram and the device reserve separate insets in fullscreen. Keep the
+   content scrollable, and keep buttons below the notch / Telegram header. */
+html.tg-fullscreen body{
+  box-sizing:border-box;
+  padding-top:max(.55rem,env(safe-area-inset-top),var(--apps-inset-top,0px));
+  padding-right:max(.35rem,env(safe-area-inset-right),var(--apps-inset-right,0px));
+  padding-bottom:max(.55rem,env(safe-area-inset-bottom),var(--apps-inset-bottom,0px));
+  padding-left:max(.35rem,env(safe-area-inset-left),var(--apps-inset-left,0px));
+}

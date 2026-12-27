@@ -5,7 +5,7 @@ header,.row,.line{display:flex;align-items:center;justify-content:space-between;
 header{margin-bottom:14px;font-size:26px}
 header strong::before{content:"";display:inline-block;width:11px;height:11px;margin-inline-end:9px;background:var(--sun);border-radius:50%;vertical-align:middle;box-shadow:0 0 0 4px #ffdb9126}
 button{padding:10px 14px}
-#home{font-size:15px;padding:6px 16px}
+#home{font-size:.85rem;min-height:44px;padding:6px 12px;white-space:nowrap}
 #hero{width:100%;text-align:right;padding:15px 21px;background:var(--hero);border-radius:23px;box-shadow:0 8px 22px #03272340}
 #clock{display:block;font:600 clamp(32px,9.5vw,48px)/1.35 system-ui;text-align:right;font-variant-numeric:tabular-nums}
 #today{font-size:14px}

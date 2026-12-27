@@ -46,7 +46,7 @@ async function request(action='state',extra={}){
   render();
   if(data.stoppedByHost){
    running=false;stopSounds();
-   setTimeout(()=>tg?.close(),1250);
+   $('exit').hidden=false;
    return;
   }
   if(newPhase){lastTick=null;lastSoundKey='';soundPhase();if(expired)tone('end');}
@@ -438,3 +438,11 @@ setInterval(tick,200);
 if(room&&tg?.initData)request();else{
  running=false;$('status').textContent='افتح بنك الأسئلة من قائمة الألعاب في البوت أو من رابط المسابقة في تيليجرام.';
 }
+
+// After a host stops the game, keep the Mini App open for the results and back link.
+window.AppsNavigation?.beforeLeave(()=>{
+ if(!running||!room||!tg?.initData)return true;
+ if(actionPending||!state&&pending){$('notice').textContent='لحظة، انتظر اكتمال الطلب قبل الرجوع.';return false}
+ if(!state?.joined||['finished','cancelled'].includes(state.phase))return true;
+ return window.AppsNavigation.confirm(state.host&&state.phase==='lobby'?'الرجوع يلغي هذه المسابقة قبل بدايتها. تريد المتابعة؟':'الرجوع الآن يخرجك من هذه المسابقة. تريد المتابعة؟');
+});

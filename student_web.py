@@ -98,6 +98,8 @@ ASSETS={
  "/academic/main.js":("academic_ui.js","application/javascript; charset=utf-8"),
  "/apps/theme.css":("theme.css","text/css; charset=utf-8"),
  "/apps/":("hub.html","text/html; charset=utf-8"),
+ "/apps/navigation.css":("app_navigation.css","text/css; charset=utf-8"),
+ "/apps/navigation.js":("app_navigation.js","application/javascript; charset=utf-8"),
  "/apps/style.css":("hub.css","text/css; charset=utf-8"),
  "/apps/main.js":("hub.js","application/javascript; charset=utf-8"),
  "/student":("student_ui.html","text/html; charset=utf-8"),
@@ -300,7 +302,7 @@ def send_private_png(token,uid,photo):
 # Only fixed public application CSS/JS and shared calendar readings use ETags
 # and compression. Never use this path for authenticated JSON or images.
 _PUBLIC_APP_ASSETS = frozenset({
-    "/apps/theme.css", "/apps/style.css", "/apps/main.js",
+    "/apps/theme.css", "/apps/style.css", "/apps/main.js", "/apps/navigation.css", "/apps/navigation.js",
     "/student/app.css", "/student/app.js", "/academic/style.css", "/academic/main.js",
 })
 

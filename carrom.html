@@ -1,7 +1,11 @@
 <!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <title>كيرم · ألعاب القروب</title><link rel="stylesheet" href="/carrom/style.css?v=aim2"><link rel="stylesheet" href="/arena/invite.css?v=1">
-<script defer src="https://telegram.org/js/telegram-web-app.js"></script><script defer src="/arena/invite.js?v=1"></script><link rel="stylesheet" href="/carrom/voice.css?v=1"><script defer src="/carrom/voice.js?v=1"></script><script defer src="/carrom/main.js?v=aimvoice1-idle2"></script></head>
-<body><main><header><div><small>مركز ألعاب القروب</small><h1>كيرم</h1></div><div class="tools"><button type="button" id="rulesOpen">القواعد</button><button type="button" id="audioToggle" aria-pressed="true">🔊 الصوت</button></div></header>
+<script defer src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="stylesheet" href="/apps/navigation.css?v=1">
+<script defer src="/apps/navigation.js?v=1"></script>
+<script defer src="/arena/invite.js?v=1"></script><link rel="stylesheet" href="/carrom/voice.css?v=1"><script defer src="/carrom/voice.js?v=1"></script><script defer src="/carrom/main.js?v=aimvoice1-idle2-appsback1"></script></head>
+<body><main>
+<header><div><small>مركز ألعاب القروب</small><h1>كيرم</h1></div><div class="tools"><button type="button" id="rulesOpen">القواعد</button><button type="button" id="audioToggle" aria-pressed="true">🔊 الصوت</button></div></header>
 <p id="notice" role="status">جارٍ فتح اللوح…</p>
 <div id="watchBar" class="watch" hidden><span id="watchStatus"></span><button id="share" type="button" hidden>مشاركة رابط المباراة</button><button id="entryToggle" type="button" hidden>قفل الدخول</button></div>
 <section id="lobby" class="card" hidden><h2>اختر طريقة اللعب</h2><p id="seatCount"></p><div class="options"><button id="human" data-action="human">لاعبان</button><button id="doubles" data-action="doubles">٤ لاعبين</button><button id="computer" data-action="computer">ضد الكمبيوتر</button><button id="join" data-action="join" class="primary" hidden>انضم للمباراة</button><button id="invite" data-action="invite" hidden>أرسل دعوة للقروب</button><button id="cancel" data-action="cancel">إلغاء</button></div><section id="roundInvite" class="round-invite" hidden aria-label="دعوة لاعب"></section></section>
@@ -34,6 +38,7 @@
   <button id="cvEnd" type="button" hidden>إنهاء الصوت</button>
  </div>
 </section>
+<nav class="apps-nav" aria-label="التطبيقات"><a class="apps-back" href="/apps/" data-apps-back><span aria-hidden="true">→</span> العودة للتطبيقات</a></nav>
 <section id="chat" class="card" hidden><h2>دردشة المباراة</h2><div id="messages" role="log" aria-label="الرسائل"></div><form id="messageForm"><input id="message" maxlength="300" autocomplete="off" placeholder="اكتب رسالة" aria-label="نص الرسالة"><button type="submit">أرسل</button></form></section>
 <dialog id="rules"><div class="dialogBody"><h2>طريقة لعب الكيرم</h2><ul><li>تلعب فرديًا ضد لاعب أو الكمبيوتر، أو زوجيًا بأربعة لاعبين. الشريكان يقابل أحدهما الآخر.</li><li>حرّك الضارب على خطك، والمس اللوح لتصوّب، واضبط القوة ثم اضغط «اضرب». يمكنك التسديد للخلف نحو القطع تحت خطك.</li><li>إذا أدخلت قطعة من لون فريقك دون خطأ، تواصل دورك.</li><li>الملكة الحمراء تحتاج تغطية بقطعة من لون فريقك في الضربة نفسها أو التي تليها؛ إن لم تُغطَّ، تعود إلى وسط اللوح.</li><li>إدخال الضارب خطأ، وقد يعيد قطعة من لون فريقك إلى اللوح. انتبه للعدّاد: ٦٠ ثانية للضربة.</li></ul><p>قواعد رقمية مبسّطة للمباراة داخل البوت.</p><button id="rulesClose" class="primary">إغلاق</button></div></dialog>
 </main></body></html>

@@ -325,6 +325,17 @@ $("imageDialog").addEventListener("close",()=>{if(previewUrl){URL.revokeObjectUR
 $("retry").addEventListener("click",()=>{const c=channels[state.tab];if(c.error?.status!==409&&c.error?.status!==401){c.error=null;flush(state.tab).catch(()=>{});}});
 $("reload").addEventListener("click",async()=>{if(await confirmAction("إعادة فتح الصفحة ستتجاهل التعديلات غير المحفوظة. هل تريد المتابعة؟"))location.reload();});
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"&&state.loaded)flushAll().catch(()=>{});});
+window.AppsNavigation?.beforeLeave(async()=>{
+  if($("imageDialog").open){$("closeImage").click();return false;}
+  if(state.busy)return false;
+  try {
+    await flushAll();
+    return !dirty("study")&&!dirty("gpa");
+  }catch(err){
+    status(err.message||"تعذر حفظ التعديلات. حاول الحفظ قبل الرجوع.",true,![401,409].includes(err.status),[401,409].includes(err.status));
+    return false;
+  }
+});
 async function boot(){
   enableControls();
   try{tg?.ready?.();tg?.expand?.();tg?.setHeaderColor?.("#0b3434");tg?.setBackgroundColor?.("#0b3434");tg?.setBottomBarColor?.("#0b3434");}catch(_){}

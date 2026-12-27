@@ -86,6 +86,7 @@ function sceneImage(n){
  return scenePending.get(path);
 }
 const defaultState={template:0,bg:0,palette:0,format:'square',font:'sans',headline:'دعوة للعشاء',subline:'يسعدنا حضوركم',detail:'يوم الجمعة\nالساعة ٨ مساءً',signature:'',signStyle:'simple',url:'',photo:'',logo:'',background:'',scene:-1,sceneAlign:'bottom',sceneShade:'regular',gift:-1,giftTo:'',giftFrom:'',giftDate:'',giftTitle:null,giftPhrase:null,cardDate:'',avatar:false,flag:'',cardLayout:0,fg:'',accent:''};
+let savedDesign={...defaultState};
 let state={...defaultState}, bgPage=0, draftId='', qrCache=['',null], decoded={photo:null,logo:null,background:null}, assetsGeneration=0;
 const isBot=/^\/cards(?:\/|$)/.test(location.pathname)&&location.hostname.endsWith('onrender.com');
 if(isBot)$('environment').textContent='التطبيقات التفاعلية';
@@ -421,7 +422,7 @@ function saveDraft(copy=false){
  if((copy||!draftId)&&all.length>=10){report('عندك ١٠ مسودات. احذف واحدة قبل حفظ مسودة جديدة.');return}
  const id=!copy&&draftId?draftId:crypto.randomUUID?.()||String(Date.now())+Math.random();
  if(!putDrafts([{id,state:{...state},when:Date.now()},...all.filter(d=>d.id!==id)]))return;
- draftId=id;report(copy?'حُفظت نسخة جديدة من المسودة.':'حُفظت المسودة على هذا الجهاز.');
+ savedDesign={...state};draftId=id;report(copy?'حُفظت نسخة جديدة من المسودة.':'حُفظت المسودة على هذا الجهاز.');
  drawDrafts();
 }
 function safeDraft(d){
@@ -461,7 +462,7 @@ function drawDrafts(){
 function decode(src){return new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=reject;img.src=src})}
 async function loadDraft(d){
  const ver=++assetsGeneration, s=safeDraft(d.state||{});
- draftId=d.id||'';state=s;decoded={logo:null,photo:null,background:null};syncFields();refresh();drawChoices();
+ draftId=d.id||'';state=s;savedDesign={...s};decoded={logo:null,photo:null,background:null};syncFields();refresh();drawChoices();
  for(const k of ['photo','logo','background'])if(s[k])try{const img=await decode(s[k]);if(ver===assetsGeneration&&state[k]===s[k])decoded[k]=img}catch{}
  if(ver===assetsGeneration)refresh();
 }
@@ -648,7 +649,7 @@ function start(){
  const markTyping=()=>document.documentElement.classList.toggle('typing',document.activeElement?.matches('textarea,input:not([type=color]):not([type=file])')===true);
  document.addEventListener('focusin',markTyping);
  document.addEventListener('focusout',()=>requestAnimationFrame(markTyping));
- applyTemplate(0);syncFields();
+ applyTemplate(0);syncFields();savedDesign={...state};
  document.fonts?.load('700 26px CardNaskh','دعوة').then(refresh).catch(()=>{});
  document.fonts?.load('700 26px CardSans','دعوة').then(refresh).catch(()=>{});
  document.fonts?.load('700 26px CardKufi','دعوة').then(refresh).catch(()=>{});
@@ -666,3 +667,8 @@ window.CardStudio={openGallery(){tabs('gallery')},async snapshot(){
  return {blob:await blobOf(small,'image/jpeg',.9),title:change.headline||''};
 }};
 start();
+window.AppsNavigation?.beforeLeave(()=>{
+ if($('large-preview')?.open){$('large-preview').close();return false;}
+ if(!Object.keys(state).some(key=>state[key]!==savedDesign[key]))return true;
+ return window.AppsNavigation.confirm('البطاقة فيها تغييرات غير محفوظة. ترجع للتطبيقات بدون حفظ؟');
+});
