@@ -41,7 +41,7 @@ async def entry(update, context, admin_markup=None):
     import member_services
     rows = [[button(member_services.hub_button().web_app.url)], *(admin_markup.inline_keyboard if admin_markup else ())]
     return await update.effective_message.reply_text(
-        "🎮 الألعاب التفاعلية\nالعب لحالك أو ضد الكمبيوتر. تبدأ الجولات الجماعية من /games داخل قروب مفعّل.",
+        "🎮 الألعاب التفاعلية\nالخاص للعب الفردي أو ضد الكمبيوتر. للجولة الجماعية، اكتب /games من قروب مضاف فيه «مدار القروبات» والألعاب مفعّلة فيه.",
         reply_markup=InlineKeyboardMarkup(rows))
 
 

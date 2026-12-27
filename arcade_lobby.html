@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>الألعاب التفاعلية</title>
-<link rel="stylesheet" href="/lounge/style.css?v=private2">
+<link rel="stylesheet" href="/lounge/style.css?v=private3">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script defer src="/lounge/main.js?v=private2"></script>
+<script defer src="/lounge/main.js?v=private3"></script>
 </head>
 <body>
 <main>
@@ -22,6 +22,7 @@
       <input id="joinCode" maxlength="8" autocapitalize="characters" autocorrect="off" autocomplete="off" placeholder="كود الجلسة" dir="ltr" aria-label="كود الجلسة من ثمانية رموز">
       <button type="submit">دخول بالكود</button>
     </form>
+    <p id="groupHowTo" class="join-code" hidden><strong>👥 تبي تلعب مع غيرك؟</strong><span>افتح قروب مضاف فيه «مدار القروبات» والألعاب مفعّلة، واكتب <bdi dir="ltr">/games</bdi> لبدء الجولة الجماعية من هناك.</span></p>
     <div id="soloCards" class="cards" hidden>
       <article><h2>🌾 مزرعتي</h2><p>مزرعة خاصة في حسابك. ازرع وربِّ الحيوانات وتعامل مع السوق المباشر.</p><button data-game="farm_open" type="button">افتح مزرعتي</button></article>
       <article><h2>❌⭕ إكس أو</h2><p>ضع ثلاث علامات متتالية قبل الكمبيوتر.</p><button data-game="xo_practice" type="button">العب ضد الكمبيوتر</button></article>
