@@ -1,15 +1,23 @@
 <!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>بطاقتك | استوديو مدار القروبات</title><meta name="description" content="صمّم دعوة أو تهنئة عربية وصدّرها للستوري والطباعة.">
-<meta name="theme-color" content="#173c32"><link rel="stylesheet" href="./app.css">
-<script src="./catalog.js" defer></script><script src="./qr.js" defer></script><script src="./app.js" defer></script></head>
+<meta name="theme-color" content="#173c32"><link rel="stylesheet" href="./app.css?v=photos1">
+<script src="./catalog.js" defer></script><script src="./qr.js" defer></script><script src="./app.js?v=photos1" defer></script></head>
 <body><div class="page">
 <header class="mast"><div class="brand"><div class="mark" aria-hidden="true">▤</div><div><strong>بطاقتك</strong><small>استوديو مدار القروبات</small></div></div><span id="environment" class="tag">معاينة خاصة</span></header>
 <main>
 <section class="intro"><div><div class="kicker">استوديو البطاقات العربية</div><h1>صمّم بطاقة لمناسبتك.</h1><p>اكتب التفاصيل واختر من التصاميم الجاهزة.</p></div><div class="counts"><span><b>٤٨</b> قالبًا</span><span><b>٢٠٠</b> خلفية</span><span><b>٢٤</b> لوحة ألوان</span></div></section>
 <div class="workbench">
 <section class="editor panel" aria-label="محرر البطاقة">
-<nav class="tabs" aria-label="خطوات التصميم"><button class="tab" data-tab="text" aria-pressed="true">النص</button><button class="tab" data-tab="style" aria-pressed="false">التصميم</button><button class="tab" data-tab="drafts" aria-pressed="false">مسوداتي</button></nav>
+<nav class="tabs" aria-label="خطوات التصميم"><button class="tab" data-tab="text" aria-pressed="true">النص</button><button class="tab" data-tab="style" aria-pressed="false">التصميم</button><button class="tab" data-tab="photos" aria-pressed="false">الصور</button><button class="tab" data-tab="drafts" aria-pressed="false">مسوداتي</button></nav>
 <section id="view-text" class="control-view">
+<div id="gift-form" hidden>
+ <h2 class="gallery-title">بيانات الإهداء</h2><p class="hint">العبارة والخلفية ثابتتان في هذه البطاقة. عدّل بيانات الإهداء فقط.</p>
+ <div class="fields"><div><label for="gift-to">المُهدى إليه</label><input id="gift-to" maxlength="45" placeholder="الاسم"></div>
+ <div><label for="gift-from">اسم المُهدي</label><input id="gift-from" maxlength="45" placeholder="الاسم (اختياري)"></div>
+ <div class="date-field"><label for="gift-date">التاريخ <small>اختياري</small></label><div class="date-row"><input id="gift-date" type="date" min="1900-01-01" max="2199-12-31" aria-label="اختر تاريخ البطاقة"><button id="add-gift-date" type="button" class="secondary">إضافة التاريخ</button></div><div class="date-added" id="gift-date-added" hidden><span id="gift-date-print"></span><button id="remove-gift-date" type="button" class="link">إزالة التاريخ</button></div></div></div>
+ <button id="gift-free" type="button" class="link">تحويل إلى تصميم حر</button>
+</div>
+<div id="free-form">
 <label for="brief">اكتب فكرتك</label><div class="brief"><textarea id="brief" maxlength="360" rows="2" placeholder="مثال: دعوة عشاء يوم الجمعة الساعة ٨"></textarea><button id="suggest" class="secondary">اقترح ٣ تصاميم</button></div>
 <div id="suggestions" class="suggestions" hidden></div>
 <div class="fields">
@@ -17,19 +25,32 @@
 <div><label for="subline">سطر إضافي</label><input id="subline" maxlength="95" value="يسعدنا حضوركم"></div>
 <div><label for="detail">التفاصيل</label><textarea id="detail" rows="3" maxlength="360">يوم الجمعة
 الساعة ٨ مساءً</textarea></div>
-<div><label for="signature">التوقيع <small>اختياري</small></label><input id="signature" maxlength="48"></div>
+<div class="date-field"><label for="card-date">التاريخ <small>اختياري</small></label><div class="date-row"><input id="card-date" type="date" min="1900-01-01" max="2199-12-31" aria-label="اختر تاريخ البطاقة"><button id="add-card-date" type="button" class="secondary">إضافة التاريخ</button></div><div class="date-added" id="card-date-added" hidden><span id="card-date-print"></span><button id="remove-card-date" type="button" class="link">إزالة التاريخ</button></div></div><div><label for="signature">التوقيع أسفل النص <small>اختياري</small></label><input id="signature" maxlength="48" placeholder="اكتب اسمك"></div>
+<div><label for="sign-style">شكل التوقيع</label><select id="sign-style"><option value="simple">خط بسيط</option><option value="ink">حبر مائل</option><option value="stamp">ختم بيضاوي</option><option value="ribbon">شريط صغير</option></select></div>
 </div>
 <details id="attachments"><summary>إضافة صورة أو شعار أو رمز QR</summary>
 <div class="fields"><div class="upload-grid"><div><label for="photo">صورتك</label><input id="photo" type="file" accept="image/png,image/jpeg,image/webp"><button id="clear-photo" class="link" hidden>حذف الصورة</button></div>
 <div><label for="logo">شعارك</label><input id="logo" type="file" accept="image/png,image/jpeg,image/webp"><button id="clear-logo" class="link" hidden>حذف الشعار</button></div></div>
 <div><label for="url">رابط الموقع أو التسجيل</label><div class="brief"><input type="url" id="url" dir="ltr" maxlength="250" placeholder="https://…"><button id="apply-url" class="secondary">اعتماد QR</button></div><p id="approved-url" class="hint" dir="auto"></p><button id="clear-url" class="link" hidden>إزالة QR</button></div></div></details>
-</section>
+</div></section>
 <section id="view-style" class="control-view" hidden>
 <label for="category">القوالب</label><select id="category"></select><div id="templates" class="choices"></div>
-<label for="back-filter">الخلفيات</label><select id="back-filter"></select><div id="backgrounds" class="choices" aria-label="الخلفيات"></div><div class="pager"><button class="secondary" id="prev-bg">السابق</button><span id="pages-bg"></span><button class="secondary" id="next-bg">التالي</button></div>
+<div class="gallery-shortcut"><label for="back-filter">الخلفيات المرسومة</label><button id="open-photos" type="button" class="secondary">صور ومناظر</button></div><select id="back-filter"></select><div id="backgrounds" class="choices" aria-label="الخلفيات"></div><div class="pager"><button class="secondary" id="prev-bg">السابق</button><span id="pages-bg"></span><button class="secondary" id="next-bg">التالي</button></div>
 <label>لوحات الألوان</label><div id="palettes" class="palettes"></div>
 <div class="inline"><label for="custom-fg">لون النص</label><input type="color" id="custom-fg" value="#18372c"><label for="custom-accent">لون الزخرفة</label><input type="color" id="custom-accent" value="#bc8c4c"><button id="reset-colors" class="link">استعادة</button></div>
 <label for="font">الخط</label><select id="font"><option value="sans">عربي واضح</option><option value="serif">نسخ كلاسيكي</option><option value="bold">كوفي عريض</option></select>
+</section>
+<section id="view-photos" class="control-view" hidden>
+  <div class="formats" aria-label="قسم الصور"><button id="scene-mode" type="button" aria-pressed="true">خلفيات ورمزيات</button><button id="gift-mode" type="button" aria-pressed="false">إهداءات ومناسبات</button></div>
+  <div id="gift-gallery" hidden><h2 class="gallery-title">عبارات جاهزة على الصور</h2><p class="hint">اختر صورة بعبارتها، ثم أضف بيانات الإهداء.</p><label for="gift-category">المناسبة</label><select id="gift-category"></select><div id="gift-grid" class="scene-grid" aria-label="بطاقات إهداء جاهزة"></div></div>
+  <div id="scene-gallery"><h2 class="gallery-title">صور ومناظر</h2>
+  <p class="hint">اختر صورة تملأ البطاقة، أو استخدمها رمزًا من دون كتابة.</p>
+  <label for="scene-category">نوع الصورة</label><select id="scene-category"></select>
+  <div id="scene-grid" class="scene-grid" aria-label="صور خلفية جاهزة"></div>
+  <div class="scene-controls"><div><label for="scene-align">موضع النص</label><select id="scene-align"><option value="bottom">أسفل الصورة</option><option value="center">وسط الصورة</option><option value="top">أعلى الصورة</option></select></div>
+  <div><label for="scene-shade">التظليل خلف النص</label><select id="scene-shade"><option value="regular">متوسط</option><option value="light">خفيف</option><option value="strong">قوي</option></select></div></div>
+  <label for="background">أو استخدم صورتك كخلفية كاملة</label><input id="background" type="file" accept="image/jpeg,image/png,image/webp">
+  <button id="clear-background" class="link" hidden>حذف صورتي</button><button id="remove-scene" class="link">الرجوع للخلفية المرسومة</button><button id="scene-avatar" class="link">رمزية بدون نص</button></div>
 </section>
 <section id="view-drafts" class="control-view" hidden><p class="hint">المسودات محفوظة على هذا الجهاز فقط، ولا تُرسل لأحد.</p><div id="drafts"></div><button id="new" class="secondary">بطاقة جديدة</button></section>
 </section>
