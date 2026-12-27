@@ -385,6 +385,9 @@ async def start_round(update,context,kind):
     if group.is_group_kind(kind) or kind in MULTI or kind in ("snake","baloot","million","pool","carrom"):
         if not groupchat(update.effective_chat) or not update.effective_user:
             return await say(update,"الألعاب متاحة داخل القروبات المفعّلة فقط.")
+        ensure=CORE.get("game_ensure_bot_admin")
+        if ensure and not CORE["chat_text_lock_enabled"](update.effective_chat.id):
+            await ensure(context.bot,update.effective_chat.id)
         if not enabled(update.effective_chat.id):
             if CORE["chat_text_lock_enabled"](update.effective_chat.id):return
             return await say(update,"الألعاب متوقفة أو غير متاحة حاليًا. اطلب من الإدارة تفعيلها.")

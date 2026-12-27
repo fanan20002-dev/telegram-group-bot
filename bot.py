@@ -6848,6 +6848,11 @@ async def my_chat_member_handler(update, context):
     actor = getattr(cm, "from_user", None) or update.effective_user
     old_status = getattr(cm.old_chat_member, "status", "left")
     new_status = getattr(cm.new_chat_member, "status", "left")
+    role_date=getattr(cm,"date",None)
+    if old_status!=new_status or new_status=="administrator":
+        arcade_admin_access.observe(db,chat.id,new_status,role_date.timestamp() if role_date else None)
+        if new_status=="administrator" and not db.execute("SELECT 1 FROM external_group_control WHERE chat_id=?",(chat.id,)).fetchone():
+            register_group(chat,actor)
     was_present = usage_stats.present(cm.old_chat_member)
     is_present = usage_stats.present(cm.new_chat_member)
     bot_joined = is_present and not was_present
@@ -20731,15 +20736,23 @@ def game_group_row(cid):
     return db.execute("SELECT is_external,added_by,COALESCE(NULLIF(title,''),CAST(chat_id AS TEXT)) FROM external_group_control WHERE chat_id=? AND enabled=1 AND is_member=1", (int(cid),)).fetchone()
 
 
+import arcade_admin_access
+arcade_admin_access.install(db)
+
+
+async def game_ensure_bot_admin(bot,cid):
+    return await arcade_admin_access.ensure(db,bot,cid)
+
+
 def game_group_state(cid):
     row = db.execute("SELECT enabled,owner_blocked,updated_by FROM tg_arcade_v2_group_settings WHERE chat_id=?", (int(cid),)).fetchone()
     group = game_group_row(cid)
     if row:
         # Legacy automatic defaults are not explicit administrator choices.
-        if group and group[0] and not row[2] and not row[1]:
-            return True, False
+        if group and not row[2] and not row[1]:
+            return arcade_admin_access.role(db,cid)[0], False
         return bool(row[0]), bool(row[1])
-    return (bool(group and group[0]), False)
+    return bool(group and arcade_admin_access.role(db,cid)[0]), False
 
 
 def game_can_manage(uid, cid):
@@ -20790,7 +20803,7 @@ def game_admin_groups(uid):
 
 def game_enabled(cid):
     enabled, blocked = game_group_state(cid)
-    return bool(game_group_row(cid) and enabled and not blocked and not chat_text_lock_enabled(cid))
+    return bool(game_group_row(cid) and not chat_text_lock_enabled(cid) and arcade_admin_access.effective(db,cid,enabled,blocked))
 
 
 def game_set_state(cid, uid, enabled=None, blocked=None):
@@ -21028,6 +21041,7 @@ async def game_command(update,context):
     if chat.type not in (ChatType.GROUP,ChatType.SUPERGROUP): return
     # Never let game commands generate public responses while a text lock is in force.
     if chat_text_lock_enabled(chat.id): return
+    await game_ensure_bot_admin(context.bot,chat.id)
     if cmd!="type":
         game_prune()
         if time.monotonic()-GAME_MENU_LAST.get(chat.id,-1e9)<3: return
@@ -21127,6 +21141,7 @@ async def game_play_callback(update,context):
             await q.answer("إعدادات الألعاب للمصرح لهم فقط.",show_alert=True); return
         text,markup=game_admin_card(cid,user.id,False)
         await q.answer(); await q.edit_message_text(text,reply_markup=markup); return
+    await game_ensure_bot_admin(context.bot,cid)
     if action=="play" and len(parts)==3 and parts[2] in ("xo","million"):
         return await q.answer("انتقلت اللعبتان إلى مركز الألعاب. افتح /games.",show_alert=True)
     if action=="play" and len(parts)==3 and parts[2] in GAME_LABELS:

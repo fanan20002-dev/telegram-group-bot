@@ -41,3 +41,9 @@ progress.urgent{accent-color:#ff9e86}
 #groupHelpDialog{width:min(calc(100% - 24px),460px);max-height:calc(100dvh - 24px);padding:20px;border:1px solid #b99049;border-radius:18px;background:#172638;color:#fff8e6}
 #groupHelpDialog::backdrop{background:#080e18c9}
 #groupHelpDialog form{margin:16px 0 0}
+#groupHelpGame{margin-bottom:3px}
+.group-help-steps{padding-inline-start:1.45rem;margin:10px 0 14px;color:var(--muted);line-height:1.6}
+.group-help-steps li+li{margin-top:7px}
+.group-help-steps li::marker{color:var(--gold);font-weight:700}
+.group-help-steps code{display:inline-block;color:#fff1d0;unicode-bidi:isolate;background:#223349;border-radius:5px;padding:0 5px}
+.group-help-note{font-size:.88rem;margin-bottom:0;padding-top:11px;border-top:1px solid #6b593d}

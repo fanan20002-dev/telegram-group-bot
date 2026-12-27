@@ -79,6 +79,9 @@ async def launch(A, up, ctx, key, token, base):
     cid=farm_share_group(key,token) if farm_only else group_id(key,token)
     msg=up.effective_message
     user=up.effective_user
+    if cid is not None and user and not user.is_bot:
+        check=getattr(A,"CORE",{}).get("game_ensure_bot_admin")
+        if check:await check(ctx.bot,cid)
     if cid is not None and user and not user.is_bot and A.enabled(cid):
         try:
             if farm_only:
