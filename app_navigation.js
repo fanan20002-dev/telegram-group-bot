@@ -8,6 +8,7 @@
     const root = document.documentElement;
     const fullscreen = telegram?.isFullscreen === true;
     root.classList.toggle('tg-fullscreen', fullscreen);
+    root.classList.toggle('tg-ios', telegram?.platform === 'ios');
     for (const side of ['top', 'right', 'bottom', 'left']) {
       const total = [telegram?.safeAreaInset?.[side], telegram?.contentSafeAreaInset?.[side]]
         .filter(value => Number.isFinite(value) && value > 0)

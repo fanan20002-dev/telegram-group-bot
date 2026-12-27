@@ -1,5 +1,5 @@
 'use strict';
-let navigationAction=null;;
+let navigationAction=null;
 const $=id=>document.getElementById(id);
 const tg=window.Telegram?.WebApp;
 const pageId=window.crypto?.randomUUID?.()??(Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2));
@@ -37,7 +37,6 @@ const cells=Array.from({length:64},(_,i)=>{
  $('grid').append(button);return button;
 });
 for(const action of ['join','start','leave','share'])$(action).onclick=()=>{unlock();effect('tap');request(action);};
-$('close').onclick=()=>tg?.close?.();
 $('retry').onclick=()=>{active=true;request();};
 $('send').onclick=()=>{
  unlock();const text=$('message').value.trim();if(text)request('chat',{text});
@@ -83,7 +82,7 @@ function render(s,action){
  $('share').hidden=!s.canShare;
  $('leave').textContent=s.host?'إلغاء الدعوة':'مغادرة الدعوة';
  $('close').hidden=!finish;
- $('grid').hidden=!s.board||lobby;
+ $('grid').hidden=!s.board||lobby||(finish&&!s.board.some(Boolean));
  $('players').replaceChildren(...s.players.map(p=>{
   const el=card((p.color===s.mine?'أنت · ':'')+p.name+(p.left?' (غادر)':'')+' · '+num(p.score));
   el.className='score c'+p.color+(play&&p.color===s.near?' near':'');return el;
@@ -135,6 +134,7 @@ async function request(action='state',extra={}){
    return;
   }
   ok=true;$('retry').hidden=true;
+  if(!state)notice('');
   if(action==='chat'&&$('message').value.trim()===extra.text)$('message').value='';
   if(!document.hidden){render(body,action);if(body.shared)notice('أُعيدت مشاركة الدعوة في القروب.');}
   else if(body.voice?.outgoing||body.voice?.phase==='talk')postArena('voice_end',{callId:body.voice.id},true).catch(()=>{});
@@ -153,18 +153,27 @@ function leavePage(){
 }
 document.addEventListener('visibilitychange',()=>{if(document.hidden)leavePage();else{unlock();request();}});
 window.addEventListener('pagehide',event=>{
- if(!event.persisted&&room&&tg?.initData&&state?.mine&&state.phase!=='finished')
+ if(!event.persisted&&room&&tg?.initData&&state?.mine&&state.phase==='playing')
   postArena('close_page',{closeMatch:room},true).catch(()=>{});
  leavePage();
 });
 try{tg?.onEvent?.('deactivated',leavePage);tg?.onEvent?.('activated',()=>{if(!document.hidden)request();});}catch{}
 if(tg?.initData&&room)request();else notice('افتح الدعوة من القروب ثم من زر البوت داخل تيليجرام.');
 
-window.AppsNavigation?.beforeLeave(()=>{
+window.AppsNavigation?.beforeLeave(async()=>{
  if(!active||!tg?.initData||!room)return true;
  if((busy&&(!state||navigationAction!=='state'))||queue.some(([action])=>!action.startsWith('voice_'))){
   notice('لحظة، انتظر اكتمال الطلب قبل الرجوع.');return false;
  }
  if(!state?.mine||state.phase==='finished')return true;
- return window.AppsNavigation.confirm(state.phase==='lobby'?'الرجوع يخرجك من انتظار الجولة. تريد المتابعة؟':'الرجوع الآن يُعد مغادرة لهذه الجولة. تريد المتابعة؟');
+ const lobby=state.phase==='lobby';
+ if(!await window.AppsNavigation.confirm(lobby?'الرجوع يخرجك من انتظار الجولة. تريد المتابعة؟':'الرجوع الآن يُعد مغادرة لهذه الجولة. تريد المتابعة؟'))return false;
+ if(!lobby)return true;
+ try{
+  const response=await postArena('leave',{},true);
+  if(response.ok||response.status===410)return true;
+  const body=await response.json();
+  notice(body.error||'تعذّرت مغادرة الدعوة. حاول مرة ثانية.');
+ }catch{notice('الاتصال متقطّع. تعذّرت مغادرة الدعوة.');}
+ return false;
 });
