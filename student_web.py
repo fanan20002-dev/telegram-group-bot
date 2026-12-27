@@ -51,6 +51,7 @@ ASSETS={
  "/seal/main.js":("seal.js","application/javascript; charset=utf-8"),
  "/seal/scene.js":("seal_3d.js","application/javascript; charset=utf-8"),
  "/seal/water.webp":("seal_water.webp","image/webp"),
+ "/seal/ice.webp":("seal_ice.webp","image/webp"),
  "/lounge/":("arcade_lobby.html","text/html; charset=utf-8"),
  "/lounge/style.css":("arcade_lobby.css","text/css; charset=utf-8"),
  "/lounge/main.js":("arcade_lobby.js","application/javascript; charset=utf-8"),

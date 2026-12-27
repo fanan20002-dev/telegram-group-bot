@@ -45,7 +45,7 @@ def _distances(s, start):
 def layout(stage=1):
     if type(stage) is not int or not 1 <= stage <= STAGES:
         raise ValueError("Seal stage must be 1–30")
-    width, height = 11 + 2 * ((stage - 1) // 5), 11 + 2 * ((stage - 1) // 6)
+    width, height = 11 + 2 * ((stage - 1) // 5), 15 + 2 * ((stage - 1) // 7)
     grid = [[1] * width for _ in range(height)]
     s = dict(stage=stage, width=width, height=height, grid=grid)
     seed = (0xcab13a7d ^ (stage * 7919)) & 0xffffffff
@@ -74,6 +74,7 @@ def layout(stage=1):
     for _ in range(min(len(walls), max(4, math.floor(len(walls) * .42 + .5)))):
         x, y = walls.pop(rng(len(walls)))
         grid[y][x] = 0
+    grid[1][2] = grid[2][1] = 0  # Two initial escape routes, matching the browser.
     dist, order = _distances(s,start)
     exit_id = order[-1]
     far = max(10, math.floor(dist[exit_id] * .55))
@@ -87,14 +88,14 @@ def layout(stage=1):
         (i for i in order if i != exit_id), key=first_dist.__getitem__)
     excluded = {_key(s, start), exit_id, first, second}
     candidates = [i for i in order if i not in excluded]
-    count = min(len(candidates),8 + stage)
-    collectibles = set()
+    count = min(len(candidates),9 + stage)
+    collectibles = []
     for i in range(count):
         begin, end = i * len(candidates) // count, (i+1) * len(candidates) // count
-        collectibles.add(candidates[begin + rng(end-begin)])
+        collectibles.append(candidates[begin + rng(end-begin)])
     s.update(start=start, exit=_point(s,exit_id), spawns=(_point(s,first),_point(s,second)),
-             collectibles=collectibles, playerMs=max(90,125-stage), enemyMs=940-16*stage,
-             hunterMs=max(155,185-stage))
+             collectibles=set(collectibles), gold=collectibles[count*7//10], playerMs=max(78,107-stage), enemyMs=790-14*stage,
+             hunterMs=max(125,153-stage))
     return s
 
 
@@ -105,11 +106,11 @@ def create(stage=1, score=0, now=None):
              remaining=len(s["collectibles"]), status="playing", winner=None,
              direction={"runner":None,"hunter":None}, buffered={"runner":None,"hunter":None}, next_at={"runner":now,"hunter":now,"ai":now+3},
              interval=dict(zip(ACTORS,(s["playerMs"]/1000,s["hunterMs"]/1000,s["enemyMs"]/1000))),
-             last_tick=now, ai_step=0, revision=0)
+             last_tick=now, boost_until=0.0, ai_step=0, revision=0)
     return s
 
 
-def _step(s,actor):
+def _step(s,actor,when):
     p=s["positions"]
     if actor=="ai":
         choices = [q for q in _neighbors(s,p["ai"]) if q!=p["hunter"]]
@@ -137,8 +138,11 @@ def _step(s,actor):
         if i in s["collectibles"]:
             s["collectibles"].remove(i)
             s["remaining"]=len(s["collectibles"])
-            s["score"]+=10
-            events.append(dict(type="collect",points=10))
+            gold=i==s["gold"]
+            points=30 if gold else 10
+            s["score"]+=points
+            if gold:s["boost_until"]=when+2.4
+            events.append(dict(type="collect",points=points,gold=gold))
         if q==s["exit"] and not s["remaining"]:
             s.update(status="won" if s["stage"]==STAGES else "cleared",winner="runner")
             events.append(dict(type="win" if s["stage"]==STAGES else "clear"))
@@ -159,8 +163,9 @@ def tick(s,now=None):
         actor=min(ACTORS,key=deadlines.__getitem__)
         when=deadlines[actor]
         if when>now:break
-        deadlines[actor]=when+s["interval"][actor]
-        events.extend(_step(s,actor))
+        events.extend(_step(s,actor,when))
+        rate=.70 if actor=="runner" and when<s["boost_until"] else 1
+        deadlines[actor]=when+s["interval"][actor]*rate
     if events:s["revision"]+=1
     return events
 
@@ -182,10 +187,10 @@ def input_direction(s,role,direction,now=None):
 def view(s):
     as_xy=lambda p:dict(x=p[0],y=p[1])
     result={key:s[key] for key in ("stage","score","width","height","grid","remaining","status","winner",
-                                  "playerMs","hunterMs","enemyMs","revision")}
+                                  "playerMs","hunterMs","enemyMs","revision","gold")}
     result.update(player=as_xy(s["positions"]["runner"]),
                   pursuers=[as_xy(s["positions"][role]) for role in ("hunter","ai")],
-                  exit=as_xy(s["exit"]),collectibles=sorted(s["collectibles"]))
+                  exit=as_xy(s["exit"]),collectibles=sorted(s["collectibles"]),boost=s["boost_until"]>s["last_tick"])
     return result
 
 
