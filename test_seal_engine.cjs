@@ -28,7 +28,8 @@ test("all thirty deterministic distinct stages are fully connected and ramp diff
       if(boundary)assert.equal(s.grid[y][x],1);
       if(s.grid[y][x]===0)assert.notEqual(route(s,s.start,{x,y}),null);
     }
-    assert.equal(s.collectibles.size,8+stage);
+    assert.equal(s.collectibles.size,9+stage);
+    assert.ok(s.collectibles.has(s.gold));
     const special=[s.start,s.exit,...s.spawns];
     assert.equal(new Set(special.map(p=>p.y*s.width+p.x)).size,4);
     for(const p of special)assert.equal(s.collectibles.has(p.y*s.width+p.x),false);
@@ -56,14 +57,14 @@ test("a player can reach the exit early, but only a complete collection unlocks 
     for(const direction of route(s,s.player,point(s,id)))Engine.step(s,direction);
   }
   assert.equal(s.remaining,0);
-  assert.equal(s.score,110);
+  assert.equal(s.score,140);
   for(const direction of route(s,s.player,s.exit))Engine.step(s,direction);
   assert.equal(s.status,"cleared");
   const next=Engine.next(s);
   assert.equal(next.stage,2);
   assert.equal(next.status,"playing");
-  assert.equal(next.score,110);
-  assert.equal(next.remaining,10);
+  assert.equal(next.score,140);
+  assert.equal(next.remaining,11);
 });
 
 test("walls, invalid directions and terminal states never mutate the player",()=>{

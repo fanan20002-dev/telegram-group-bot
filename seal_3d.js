@@ -7,10 +7,16 @@ function create(canvas){
  if(!gl)return null;
  const vert=`attribute vec3 p,n; uniform mat4 vp; uniform vec3 origin, size; uniform float yaw;
  varying vec3 N,W; void main(){float s=sin(yaw),c=cos(yaw); vec3 a=p*size; W=origin+vec3(c*a.x+s*a.z,a.y,-s*a.x+c*a.z);vec3 v=n/size;N=normalize(vec3(c*v.x+s*v.z,v.y,-s*v.x+c*v.z));gl_Position=vp*vec4(W,1.);}`;
- const frag=`precision mediump float; varying vec3 N,W; uniform vec3 tint;uniform float material,tick;
+ const frag=`precision mediump float; varying vec3 N,W; uniform vec3 tint;uniform float material,tick; uniform sampler2D polar;
  void main(){vec3 n=normalize(N);float h=sin(W.x*16.+W.z*12.)*sin(W.y*31.-W.z*19.);vec3 col=tint;vec3 L=normalize(vec3(-.6,1.,.36));
- if(material==1.){float phase=W.x*11.+W.z*7.+tick*1.9;float y=W.z*18.-W.x*9.+tick*.8;float ripple=sin(phase+sin(y)*1.8)*sin(y+sin(phase));n=normalize(vec3(.095*cos(phase),1.,.16*cos(y)));col*=.91+.17*ripple;col+=vec3(.025,.16,.22)*pow(max(0.,ripple),4.);}
- if(material==2.){float vein=pow(1.-abs(sin(W.x*26.+W.z*23.+sin(W.y*16.+W.z*7.)*.7)),10.);col=mix(col,vec3(.43,.81,.95),.16*vein+.09*h);col*=.95+.05*sin(W.x*2.7-W.z*4.2);col+=vec3(.09,.19,.22)*pow(1.-abs(n.y),2.);}
+ if(material==1.){float phase=W.x*11.+W.z*7.+tick*1.9;float y=W.z*18.-W.x*9.+tick*.8;float ripple=sin(phase+sin(y)*1.8)*sin(y+sin(phase));n=normalize(vec3(.095*cos(phase),1.,.16*cos(y)));vec2 coords=fract(vec2(W.x+W.z*.17,W.z-W.x*.13)*.058+.52);
+ vec3 photo=texture2D(polar,coords+vec2(.005*sin(y),.006*cos(phase))).rgb;
+ float depths=.74+.28*sin(W.x*.34-W.z*.23)*sin(W.z*.46);
+ col=mix(col*.45,photo*1.28,.69)*depths*(.94+.13*ripple);
+ col+=vec3(.035,.14,.17)*pow(max(0.,ripple),5.);}
+ if(material==2.){float vein=pow(1.-abs(sin(W.x*26.+W.z*23.+sin(W.y*16.+W.z*7.)*.7)),10.);col=mix(col,vec3(.43,.81,.95),.16*vein+.09*h);vec3 fleck=texture2D(polar,fract(vec2(W.x+W.y*.1,W.z+W.y*.45)*.19)).rgb;
+ float frost=.93+.09*sin(W.x*2.7-W.z*4.2)+.11*fleck.b;
+ col*=frost;col+=vec3(.09,.19,.22)*pow(1.-abs(n.y),2.);}
  if(material==3.)col*=.98+.10*h+.05*sin(W.x*62.-W.z*28.+sin(W.y*92.)*2.);
  float k=.58+.42*max(dot(n,L),0.);float spark=pow(max(0.,dot(n,normalize(L+vec3(.16,.8,.66)))),22.);
  gl_FragColor=vec4(col*k+vec3(.16,.22,.23)*spark+(material==4.?col*.40:vec3(0.)),1.);}`;
@@ -21,11 +27,22 @@ function create(canvas){
  const loc={};for(const key of ['vp','origin','size','yaw','tint','material','tick'])loc[key]=gl.getUniformLocation(prog,key);
  const p=gl.getAttribLocation(prog,'p'),n=gl.getAttribLocation(prog,'n');
  gl.enableVertexAttribArray(p);gl.enableVertexAttribArray(n);
+ const tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([12,61,77,255]));
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+ gl.uniform1i(gl.getUniformLocation(prog,'polar'),0);
+ const photo=new Image();photo.onload=()=>{
+  if(gl.isContextLost())return;
+  gl.bindTexture(gl.TEXTURE_2D,tex);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,photo);
+ };
+ photo.src='/seal/water.webp';
  function mesh(triangles){const a=[];for(const t of triangles){const [A,B,C]=t;let u=[B[0]-A[0],B[1]-A[1],B[2]-A[2]],v=[C[0]-A[0],C[1]-A[1],C[2]-A[2]],nn=unit(cross(u,v));for(const point of t)a.push(point[0],point[1],point[2],...(point[3]||nn));}const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(a),gl.STATIC_DRAW);return [b,a.length/6];}
  function cross(a,b){return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];}
  function unit(a){const l=Math.hypot(...a)||1;return a.map(i=>i/l);}
  function sphere(){
-  const tris=[],r=10,c=18;
+  const tris=[],r=8,c=14;
   const pt=(i,j)=>{const t=Math.PI*i/r,f=TAU*j/c,a=[Math.sin(t)*Math.cos(f),Math.cos(t),Math.sin(t)*Math.sin(f)];return [...a,a]};
   for(let i=0;i<r;i++)for(let j=0;j<c;j++){const a=pt(i,j),b=pt(i+1,j),d=pt(i,j+1),e=pt(i+1,j+1);tris.push([a,b,d],[b,e,d]);}
   return mesh(tris);
@@ -84,11 +101,13 @@ function create(canvas){
    }
   });
  }
- function fish(x,z,t,k){
+ function fish(x,z,t,k,gold){
   const y=.20+Math.sin(t*2+k)*.046,angle=t*.9+k*.77;
+  if(gold)part(orb,x,.018,z,.34,.012,.33,[.45,.24,.035],4);
+  const body=gold?[1,.71,.22]:shade.fish,finColor=gold?[.83,.43,.08]:shade.fishFin;
   local([x,y,z],angle,e=>{
-   e(0,0,0,.087,.073,.173,shade.fish,4);e(0,.09,-.009,.10,.119,.115,shade.fishFin,4,0,fin);
-   e(0,0,-.142,.043,.094,.076,shade.fishFin,4);e(.063,.028,.094,.017,.018,.018,shade.eye);
+   e(0,0,0,.087,.073,.173,body,4);e(0,.09,-.009,.10,.119,.115,finColor,4,0,fin);
+   e(0,0,-.142,.043,.094,.076,finColor,4);e(.063,.028,.094,.017,.018,.018,shade.eye);
    e(-.063,.028,.094,.017,.018,.018,shade.eye);
   });
  }
@@ -111,7 +130,7 @@ function create(canvas){
    else R[2]=Math.atan2(tx-R[4],tz-R[5]);
    R[4]=tx;R[5]=tz;
   }
-  const f=1-Math.exp(-15*Math.max(0,Math.min(.15,t-R[3])));R[3]=t;
+  const f=1-Math.exp(-26*Math.max(0,Math.min(.15,t-R[3])));R[3]=t;
   R[0]+=(tx-R[0])*f;R[1]+=(tz-R[1])*f;
   const light=[[.17,.74,.63],[.82,.25,.24],[.63,.33,.87]][kind];
   part(orb,R[0],.027,R[1],.38,.009,.45,light,4,R[2]);
@@ -120,16 +139,16 @@ function create(canvas){
  }
  function draw(board){
   const w=board?.width,h=board?.height,grid=board?.grid;if(!w||!h||!grid||gl.isContextLost())return false;
-  const d=Math.min(1.45,window.devicePixelRatio||1),W=Math.max(1,Math.round(canvas.clientWidth*d)),H=Math.max(1,Math.round(canvas.clientHeight*d));
+  const d=Math.min(1.45,window.devicePixelRatio||1,1100/Math.max(canvas.clientWidth,canvas.clientHeight,1)),W=Math.max(1,Math.round(canvas.clientWidth*d)),H=Math.max(1,Math.round(canvas.clientHeight*d));
   if(canvas.width!==W||canvas.height!==H){canvas.width=W;canvas.height=H;}
   gl.viewport(0,0,W,H);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);last=null;
   const t=performance.now()/1000;
   // Orthographic top-oblique camera: world y/z project separately, and Z-buffer resolves geometry.
-  const s=.60,c=.80, aspect=W/H, halfY=Math.max(h*.5*s+1,w/(2*aspect)+.45);
-  const halfX=halfY*aspect,depth=Math.max(w,h)+8,camOffset=.42;
+  const portrait=H>W, s=portrait?.89:.79,c=Math.sqrt(1-s*s),aspect=W/H,halfY=Math.max(h*.5*s+.5,(w*.5+.22)/aspect);
+  const halfX=halfY*aspect,depth=Math.max(w,h)+8,camOffset=.22;
   gl.uniformMatrix4fv(loc.vp,false,new Float32Array([1/halfX,0,0,0,0,c/halfY,-s/depth,0,0,-s/halfY,-c/depth,0,0,-camOffset/halfY,0,1]));
   gl.uniform1f(loc.tick,t%500);
-  part(water,0,-.04,0,w*.80,1,h*1.12,[.07,.39,.50],1);
+  part(water,0,-.04,0,halfX*1.18,1,halfY/s*1.27,[.07,.39,.50],1);
   const ox=(w-1)/2,oz=(h-1)/2;
   const sig=w+'x'+h+':'+grid.join(';');
   if(sig!==wallSignature){
@@ -145,7 +164,7 @@ function create(canvas){
   }
   if(wallBuffer)part(wallBuffer,0,0,0,1,1,1,[.68,.83,.95],2);
   if(board.exit)gate(board.exit.x-ox,board.exit.y-oz,t,board.remaining===0);
-  for(const k of board.collectibles||[])if(Number.isInteger(k))fish(k%w-ox,Math.floor(k/w)-oz,t,k);
+  for(const k of board.collectibles||[])if(Number.isInteger(k))fish(k%w-ox,Math.floor(k/w)-oz,t,k,k===board.gold);
   for(let i=0;i<(board.pursuers||[]).length;i++)actor(board.pursuers[i],i+1,t,w,h,i===0?1:2);
   actor(board.player,0,t,w,h,0);
   return true;

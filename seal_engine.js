@@ -37,7 +37,7 @@
   }
   function layout(stage=1){
     if(!Number.isInteger(stage)||stage<1||stage>STAGES) throw new RangeError("Seal stage must be 1–30");
-    const width=11+2*Math.floor((stage-1)/5),height=11+2*Math.floor((stage-1)/6);
+    const width=11+2*Math.floor((stage-1)/5),height=15+2*Math.floor((stage-1)/7);
     const grid=Array.from({length:height},()=>Array(width).fill(1));
     const s={stage,width,height,grid};
     const rng=random(0xcab13a7d^Math.imul(stage,7919));
@@ -72,7 +72,7 @@
     const second=position(s,secondOptions[rng(secondOptions.length)]??queue.filter(i=>i!==key(s,exit)).sort((a,b)=>firstDist[b]-firstDist[a])[0]);
     const excluded=new Set([key(s,start),key(s,exit),key(s,first),key(s,second)]);
     const candidates=queue.filter(i=>!excluded.has(i));
-    const count=Math.min(candidates.length,8+stage);
+    const count=Math.min(candidates.length,9+stage);
     // Spread snacks from the shallows to the far end of the maze.
     const collectibles=new Set();
     for(let i=0;i<count;i++){
@@ -80,8 +80,8 @@
       const end=Math.floor((i+1)*candidates.length/count);
       collectibles.add(candidates[begin+rng(end-begin)]);
     }
-    return {...s,start,exit,spawns:[first,second],collectibles,
-      playerMs:Math.max(90,125-stage),enemyMs:940-16*stage};
+    return {...s,start,exit,spawns:[first,second],collectibles,gold:[...collectibles][Math.floor(count*.7)],
+      playerMs:Math.max(78,107-stage),enemyMs:790-14*stage};
   }
   function create(stage=1,score=0){
     const l=layout(stage);
@@ -101,10 +101,12 @@
       s.status="caught";
       return [...events,{type:"caught"}];
     }
-    if(s.collectibles.delete(key(s,s.player))){
+    const id=key(s,s.player);
+    if(s.collectibles.delete(id)){
       s.remaining=s.collectibles.size;
-      s.score+=10;
-      events.push({type:"collect",points:10});
+      const gold=id===s.gold,points=gold?30:10;
+      s.score+=points;
+      events.push({type:"collect",points,gold});
     }
     if(same(s.player,s.exit)){
       if(s.remaining===0){
