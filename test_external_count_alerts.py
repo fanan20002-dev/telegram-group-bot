@@ -29,7 +29,8 @@ def test_external_directory_saves_counts_without_notices():
         send_message=AsyncMock(),
     )
     scope = dict(db=db, OWNER_ID=25, now=lambda: "2026-12-27T22:16:00",
-                 membership_notification_recipients=lambda: [25])
+                 membership_notification_recipients=lambda: [25],
+                 _staff_start_admins=SimpleNamespace(remember=lambda *a: None))
     exec(compile(ast.Module(body=[node], type_ignores=[]), str(SOURCE), "exec"), scope)
     sync = scope["sync_group_link_record"]
     async def run():
