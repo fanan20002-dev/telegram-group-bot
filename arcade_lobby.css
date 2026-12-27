@@ -36,3 +36,8 @@ progress.urgent{accent-color:#ff9e86}
 .farm-card-heading h2{margin:0}
 #xoBoard{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;max-width:370px;margin:12px auto 16px}
 #xoBoard button{aspect-ratio:1;padding:3px;font-size:clamp(1.35rem,8vw,2.5rem);line-height:1}
+.solo-actions,.group-help{margin-top:7px}
+#soloCards .group-help{background:#223349;color:#fff1d0;border-color:#a78042;margin-top:7px}
+#groupHelpDialog{width:min(calc(100% - 24px),460px);max-height:calc(100dvh - 24px);padding:20px;border:1px solid #b99049;border-radius:18px;background:#172638;color:#fff8e6}
+#groupHelpDialog::backdrop{background:#080e18c9}
+#groupHelpDialog form{margin:16px 0 0}
