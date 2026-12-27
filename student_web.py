@@ -5,6 +5,8 @@ and derives the account ID from its signed user object, never request fields.
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from functools import lru_cache
+import gzip
 import hashlib
 import hmac
 import json
@@ -295,10 +297,81 @@ def send_private_png(token,uid,photo):
     except (httpx.HTTPError,ValueError):
         raise Problem(502,"تعذر إرسال الصورة إلى محادثتك الخاصة مع البوت. حاول مجددًا.")
 
+# Only fixed public application CSS/JS and shared calendar readings use ETags
+# and compression. Never use this path for authenticated JSON or images.
+_PUBLIC_APP_ASSETS = frozenset({
+    "/apps/theme.css", "/apps/style.css", "/apps/main.js",
+    "/student/app.css", "/student/app.js", "/academic/style.css", "/academic/main.js",
+})
+
+def _app_asset(path):
+    name, ctype = ASSETS[path]
+    f = BASE / name
+    stat = f.stat()
+    return ctype, _app_asset_payload(name, stat.st_mtime_ns, stat.st_size)
+
+@lru_cache(maxsize=len(_PUBLIC_APP_ASSETS) * 2)
+def _app_asset_payload(name, _mtime_ns, _size):
+    return _public_payload((BASE / name).read_bytes())
+
+def _public_payload(raw):
+    compressed = gzip.compress(raw, compresslevel=5, mtime=0)
+    return tuple((data, '"' + hashlib.sha256(data).hexdigest() + '"') for data in (raw, compressed))
+
+def _accepts_gzip(header):
+    values = {}
+    for field in header.split(","):
+        coding, *options = field.lower().split(";")
+        q = 1.0
+        for option in options:
+            name, _, value = option.strip().partition("=")
+            if name == "q":
+                try:
+                    q = float(value)
+                except ValueError:
+                    q = 0.0
+        values[coding.strip()] = 0 < q <= 1
+    return values.get("gzip", values.get("*", False))
+
+def _serve_public(handler, ctype, versions):
+    gz = _accepts_gzip(handler.headers.get("Accept-Encoding", ""))
+    content, etag = versions[gz]
+    tags = handler.headers.get("If-None-Match", "").split(",")
+    match = any(tag.strip().removeprefix("W/") in ("*", etag) for tag in tags)
+    headers = {"Cache-Control": "public, no-cache", "Vary": "Accept-Encoding", "ETag": etag}
+    if gz:
+        headers["Content-Encoding"] = "gzip"
+    send(handler, 304 if match else 200, b"" if match else content, ctype, extra=headers)
+
+_public_data_lock = threading.Lock()
+_public_data_cache = (None, None)
+
+def _daily_app_data():
+    import member_services as services
+    import saudi_prayer as prayer
+    global _public_data_cache
+    # Read the day while holding the lock so a delayed request cannot replace
+    # recently generated data with yesterday's entries at Riyadh midnight.
+    with _public_data_lock:
+        day = services.now_riyadh().date()
+        if _public_data_cache[0] == day:
+            return _public_data_cache[1]
+        ramadan = services.student_services.ramadan(day)
+        cities = {}
+        for key, (name, _, _) in prayer.CITIES.items():
+            times = prayer.timings(day, key, ramadan)
+            cities[key] = [name, list(zip(prayer.NAMES, map(prayer.fmt, times)))]
+        readings = [services.adhkar(k).split("\n\n")[1:] for k in ("morning", "evening")]
+        payload = _public_payload(encode({"cities": cities, "readings": readings}).encode("utf-8"))
+        _public_data_cache = (day, payload)
+        return payload
+
 def send(handler,status,content,ctype,extra=None):
     handler.send_response(status)
-    handler.send_header("Content-Type",ctype);handler.send_header("Content-Length",str(len(content)))
-    handler.send_header("Cache-Control", "public, max-age=31536000, immutable" if getattr(handler,"path","").split("?",1)[0] in ("/arena/quiz-score-v1.mp3","/arena/quiz-score-v2.mp3","/arena/applause-correct-v1.mp3","/arena/applause-win-v1.mp3","/arena/quiz-hero-v1.svg") and status==200 else "no-store, private, max-age=0")
+    handler.send_header("Content-Type",ctype)
+    if status != 304:handler.send_header("Content-Length",str(len(content)))
+    if not extra or "Cache-Control" not in extra:
+        handler.send_header("Cache-Control", "public, max-age=31536000, immutable" if getattr(handler,"path","").split("?",1)[0] in ("/arena/quiz-score-v1.mp3","/arena/quiz-score-v2.mp3","/arena/applause-correct-v1.mp3","/arena/applause-win-v1.mp3","/arena/quiz-hero-v1.svg") and status==200 else "no-store, private, max-age=0")
     handler.send_header("X-Content-Type-Options","nosniff");handler.send_header("Referrer-Policy","no-referrer")
     if ctype.startswith("text/html"):
         ws = ""
@@ -319,16 +392,15 @@ def handle_get(handler,path):
         return True
     if path.startswith("/apps/feed/"):return daily_feed(handler,path.split("/")[-1])
     if path=="/apps/data.json":
-        import member_services as services
-        import saudi_prayer as prayer
-        day=services.now_riyadh().date()
-        ramadan=services.student_services.ramadan(day)
-        cities={}
-        for key,(name,_,_) in prayer.CITIES.items():
-            times=prayer.timings(day,key,ramadan)
-            cities[key]=[name,list(zip(prayer.NAMES,map(prayer.fmt,times)))]
-        readings=[services.adhkar(k).split("\n\n")[1:] for k in ("morning","evening")]
-        response(handler,200,{"cities":cities,"readings":readings})
+        _serve_public(handler, "application/json; charset=utf-8", _daily_app_data())
+        return True
+    if path in _PUBLIC_APP_ASSETS:
+        try:
+            ctype, versions = _app_asset(path)
+        except OSError:
+            response(handler,503,{"error":"واجهة الطلاب غير متاحة."})
+        else:
+            _serve_public(handler, ctype, versions)
         return True
     spec=ASSETS.get(path)
     if not spec:return False

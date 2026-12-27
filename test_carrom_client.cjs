@@ -1,4 +1,6 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+let rafRequests=0;
+const callbacks=[];
 function node(tag='div'){
  return {value:'',textContent:'',hidden:false,children:[],style:{},classList:{toggle(){}},clientWidth:340,width:0,height:0,
   append(...x){this.children.push(...x)},replaceChildren(...x){this.children=x},setAttribute(){},removeAttribute(){},
@@ -11,7 +13,7 @@ const document={hidden:false,getElementById(id){if(!ids.has(id))ids.set(id,node(
 let now=10000, raf, fixture, slowPoll=false, pollSignal, actions=[];
 const window={Telegram:{WebApp:{initData:'fixture'}},crypto:{randomUUID:()=> 'carrom-test'},addEventListener(){}};
 const uri='https://games.example/carrom/?room=test';
-const page={window,document,console,URLSearchParams,URL,location:{href:uri,search:'?room=test'},history:{replaceState(){}},localStorage:{carromSound:'off'},AbortController,AbortSignal,devicePixelRatio:2,performance:{now:()=>now},requestAnimationFrame(f){raf=f},setTimeout(){return 1},clearTimeout(){},
+const page={window,document,console,URLSearchParams,URL,location:{href:uri,search:'?room=test'},history:{replaceState(){}},localStorage:{carromSound:'off'},AbortController,AbortSignal,devicePixelRatio:2,performance:{now:()=>now},requestAnimationFrame(f){rafRequests++;callbacks.push(f);raf=t=>callbacks.shift()?.(t)},setTimeout(){return 1},clearTimeout(){},
  fetch(path,req){
   if(path!=='/api/arena')return Promise.reject(Error('unexpected'));
   const data=JSON.parse(req.body);actions.push(data);
@@ -29,7 +31,8 @@ const $=document.getElementById.bind(document);
 (async()=>{
  await step();assert.equal($('lobby').hidden,false);assert.equal($('human').hidden,false);
  fixture={...one,phase:'ready',rev:2,turn:true,side:1,leftMs:60000,queen:'pending',queenTeam:0,pots:[1,0],totals:[0,0],chat:[],roster:[{name:'أحمد',mine:true,team:0,turn:true}]};
- await vm.runInContext('go()',vp);raf(now);
+ await vm.runInContext('go()',vp);raf(now); const idleRequests=rafRequests; assert.equal(callbacks.length,0,'idle board must stop requesting frames');
+ const roster=$('roster').children[0]; await vm.runInContext('go()',vp);raf(now+1);assert.equal($('roster').children[0],roster,'same roster should preserve DOM');assert.equal(rafRequests,idleRequests+1);
  assert.equal($('game').hidden,false);assert.equal($('controls').hidden,false);assert.match($('queen').textContent,/تغطية/);assert.equal($('chat').hidden,false);
  assert.deepEqual(Array.from(vm.runInContext('worldStriker()',vp)),[108,320]);
  const guide=vm.runInContext("guideGeometry(320,532,0,[])",vp);
@@ -46,7 +49,7 @@ const $=document.getElementById.bind(document);
  slowPoll=true;void vm.runInContext('go()',vp);assert.equal(pollSignal.aborted,false);
  $('shoot').onclick();await step();
  const shot=actions.find(a=>a.action==='shoot');assert.equal(pollSignal.aborted,true);assert.equal(shot.power,.5);assert.equal(shot.offset,0);assert.equal(shot.angle,0);
- assert.equal($('controls').hidden,true);now+=500;raf(now);
+ assert.equal($('controls').hidden,true);now+=500;raf(now);assert.ok(callbacks.length,'rolling should schedule next frame');now+=900;raf(now);assert.equal(callbacks.length,0,'rolling should stop after final animation frame');
  for(const [s,x,y] of [[0,320,532],[1,108,320],[2,320,108],[3,532,320]]){
   assert.deepEqual(Array.from(vm.runInContext('inverse(320,532,'+s+')',vp)),[x,y]);
  }

@@ -15,6 +15,8 @@ import html
 import io
 import httpx
 import group_memory
+import staff_security
+import backup_security
 from collections import defaultdict, deque
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
@@ -77,7 +79,8 @@ def _resolve_database_path():
     if os.path.isfile(target) and os.path.getsize(target) > 0:
         try:
             backup_dir = os.path.join(parent, ".bot_backups")
-            os.makedirs(backup_dir, exist_ok=True)
+            os.makedirs(backup_dir, mode=0o700, exist_ok=True)
+            os.chmod(backup_dir, 0o700)
             stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             backup_path = os.path.join(backup_dir, f"bot_prestart_{stamp}.db")
             src = sqlite3.connect(target, timeout=30)
@@ -87,7 +90,8 @@ def _resolve_database_path():
             finally:
                 dst.close()
                 src.close()
-            backups = sorted((os.path.join(backup_dir, n) for n in os.listdir(backup_dir) if n.endswith(".db")), key=os.path.getmtime, reverse=True)
+            os.chmod(backup_path, 0o600)
+            backups = sorted((os.path.join(backup_dir, n) for n in os.listdir(backup_dir) if n.startswith("bot_prestart_") and n.endswith(".db")), key=os.path.getmtime, reverse=True)
             for stale in backups[3:]:
                 try: os.remove(stale)
                 except OSError: pass
@@ -18297,31 +18301,33 @@ async def _callback_impl(update, context):
         if not is_owner(uid):
             await safe_callback_answer(q, "⛔ النسخ الاحتياطي للمالك الأساسي فقط.", show_alert=True)
             return
-        # Create a consistent SQLite snapshot without exposing the live database file.
-        backup_path = None
+        cert = os.getenv("BACKUP_RECIPIENT_CERT_PEM", "").strip()
+        keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ الرئيسية", callback_data="home")]])
         try:
-            fd, backup_path = tempfile.mkstemp(prefix="telegram_group_bot_backup_", suffix=".db")
-            os.close(fd)
-            backup_db = sqlite3.connect(backup_path)
-            try:
-                db.backup(backup_db)
-            finally:
-                backup_db.close()
-            with open(backup_path, "rb") as backup_file:
-                await context.bot.send_document(
-                    chat_id=uid,
-                    document=backup_file,
-                    filename="telegram_group_bot_backup.db",
-                    caption="💾 نسخة احتياطية من قاعدة بيانات البوت. احتفظ بها في مكان آمن ولا تشاركها؛ قد تحتوي على سجلات وإعدادات خاصة."
+            await safe_callback_answer(q, "جارٍ تجهيز النسخة الاحتياطية…")
+            if not cert:
+                await asyncio.to_thread(backup_security.keep_local_snapshot, DB_PATH)
+                await q.edit_message_text(
+                    "✅ حُفظت نسخة احتياطية على خادم البوت. لم تُرسل إلى تيليجرام. "
+                    "لإرسال نسخة مشفّرة، اضبط شهادة التشفير العامة للمالك أولًا.",
+                    reply_markup=keyboard,
                 )
-            await q.edit_message_text("✅ تم إنشاء النسخة الاحتياطية وإرسالها إلى محادثتك الخاصة.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ الرئيسية", callback_data="home")]]))
+                return
+            with tempfile.TemporaryDirectory(prefix="madar-backup-") as workdir:
+                encrypted = await asyncio.to_thread(backup_security.encrypt_snapshot, DB_PATH, cert, workdir)
+                with encrypted.open("rb") as backup_file:
+                    await context.bot.send_document(
+                        chat_id=uid, document=backup_file, filename=encrypted.name,
+                        protect_content=True,
+                        caption="💾 نسخة احتياطية مشفّرة. تُفتح بمفتاح المالك الخاص خارج تيليجرام.",
+                    )
+            await q.edit_message_text("✅ أُرسلت النسخة المشفّرة إلى محادثتك الخاصة.", reply_markup=keyboard)
         except Exception as exc:
-            log.exception("Backup failed")
-            await q.edit_message_text("❌ تعذر إنشاء النسخة الاحتياطية أو إرسالها. تحقق من أن البوت يستطيع مراسلتك خاصًا وأن قاعدة البيانات قابلة للقراءة.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ الرئيسية", callback_data="home")]]))
-        finally:
-            if backup_path and os.path.exists(backup_path):
-                try: os.remove(backup_path)
-                except OSError: pass
+            log.warning("Secure backup failed: %s", type(exc).__name__)
+            await q.edit_message_text(
+                "❌ تعذّر تجهيز النسخة أو إرسالها. لم يُرسل ملف غير مشفّر. تحقّق من إعداد النسخ الاحتياطي.",
+                reply_markup=keyboard,
+            )
         return
 
     if data == "owner_system":
@@ -19687,28 +19693,20 @@ class HealthHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(raw)))
         self.end_headers(); self.wfile.write(raw)
     def _body(self):
-        length = min(int(self.headers.get("Content-Length", "0") or 0), 1_000_000)
-        return json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+        if self.headers.get_content_type() != "application/json":
+            raise ValueError("Expected JSON")
+        length = int(self.headers.get("Content-Length", "0"))
+        if not 0 < length <= 16384:
+            raise ValueError("Invalid request length")
+        data = json.loads(self.rfile.read(length).decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Expected a JSON object")
+        return data
     def _user_id(self):
-        # Verify Telegram Mini App initData using Telegram's documented HMAC scheme.
-        init_data = self.headers.get("X-Telegram-Init-Data", "")
-        if not TOKEN or not init_data: return None
-        from urllib.parse import parse_qsl
-        pairs = dict(parse_qsl(init_data, keep_blank_values=True))
-        supplied = pairs.pop("hash", None)
-        if not supplied: return None
-        import hashlib, hmac
-        check = "\n".join(f"{k}={v}" for k,v in sorted(pairs.items()))
-        secret = hmac.new(b"WebAppData", TOKEN.encode(), hashlib.sha256).digest()
-        expected = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(expected, supplied): return None
-        try:
-            auth_date = int(pairs.get("auth_date", "0"))
-            if abs(int(time.time()) - auth_date) > 86400: return None
-            user = json.loads(pairs.get("user", "{}"))
-            uid = int(user["id"])
-            return uid if uid > 0 else None
-        except Exception: return None
+        return staff_security.staff_user_id(
+            self.headers.get("X-Telegram-Init-Data", ""), TOKEN,
+            member_services.student_services.student_web.verify_init_data,
+        )
     def do_GET(self):
         from urllib.parse import urlparse
         path = urlparse(self.path).path
@@ -19750,19 +19748,23 @@ class HealthHandler(BaseHTTPRequestHandler):
         if academic_calendar.handle_post(self,path,TOKEN,DB_PATH):return
         if member_services.student_services.notes_web.handle_post(self,path,TOKEN,DB_PATH):return
         if member_services.student_services.student_web.handle_post(self,path,TOKEN,DB_PATH):return
+        if path not in {"/api/staff/panel", "/api/staff/target", "/api/staff/grant"}:
+            self.send_error(404); return
         uid=self._user_id()
-        if not uid: self._json(401,{"error":"تعذر التحقق من تيليجرام؛ افتح الواجهة من زر البوت."}); return
-        try: data=self._body()
-        except Exception: self._json(400,{"error":"بيانات الطلب غير صالحة."}); return
-        now=datetime.now(timezone.utc).isoformat(timespec="seconds")
+        if not uid: self._json(401,{"error":"انتهت جلسة الإدارة أو تعذر التحقق. أغلق اللوحة وافتحها من زر البوت من جديد."}); return
         if path == "/api/staff/panel":
-            if not (is_owner(uid) or is_delegated_owner(uid) or is_general_manager(uid)):
+            owner = is_owner(uid)
+            delegated = not owner and is_delegated_owner(uid)
+            if not (owner or delegated or is_general_manager(uid)):
                 self._json(403,{"error":"هذه اللوحة مخصصة لفريق الإدارة."}); return
-            owner=is_owner(uid); role="المالك الأساسي" if owner else ("المالك المفوض" if is_delegated_owner(uid) else "مدير")
-            groups=[{"id":int(cid),"title":title} for cid,title in db.execute("SELECT chat_id,title FROM watched_groups ORDER BY title")]
-            rows=db.execute("SELECT capability,chat_id FROM staff_capabilities WHERE user_id=? ORDER BY capability,chat_id",(uid,)).fetchall()
-            my_caps=[{"capability":cap,"chat_id":int(cid),"label":STAFF_CAPABILITY_LABELS.get(cap,cap),"group_title":next((g["title"] for g in groups if g["id"]==int(cid)),"")} for cap,cid in rows]
-            self._json(200,{"owner":owner,"role":role,"capabilities":STAFF_CAPABILITY_LABELS,"groups":groups,"my_capabilities":my_caps}); return
+            role = "المالك الأساسي" if owner else ("المالك المفوض" if delegated else "مدير")
+            self._json(200, staff_security.panel_data(db, uid, owner=owner, role=role, labels=STAFF_CAPABILITY_LABELS))
+            return
+        if not is_owner(uid):
+            self._json(403,{"error":"إدارة الصلاحيات متاحة للمالك الأساسي فقط."}); return
+        try: data=self._body()
+        except (ValueError, TypeError, UnicodeError):
+            self._json(400,{"error":"بيانات الطلب غير صالحة."}); return
         if path == "/api/staff/target":
             if not is_owner(uid): self._json(403,{"error":"إدارة الصلاحيات متاحة للمالك الأساسي فقط."}); return
             try: target=int(data.get("target_uid",0))
@@ -19773,7 +19775,8 @@ class HealthHandler(BaseHTTPRequestHandler):
         if path == "/api/staff/grant":
             if not is_owner(uid): self._json(403,{"error":"منح الصلاحيات وسحبها متاح للمالك الأساسي فقط."}); return
             try:
-                target=int(data.get("target_uid",0)); cap=str(data.get("capability","")); scope=int(data.get("chat_id",0)); enabled=bool(data.get("enabled"))
+                target=int(data.get("target_uid",0)); cap=str(data.get("capability","")); scope=int(data.get("chat_id",0)); enabled=data.get("enabled")
+                if type(enabled) is not bool: raise ValueError
                 if target<=0 or target==OWNER_ID or is_delegated_owner(target) or cap not in STAFF_CAPABILITY_LABELS: raise ValueError
                 if scope and not db.execute("SELECT 1 FROM watched_groups WHERE chat_id=?",(scope,)).fetchone(): self._json(400,{"error":"القروب غير مسجل في البوت."}); return
                 if enabled:

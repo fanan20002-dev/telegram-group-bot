@@ -9,6 +9,7 @@ const pockets=[[6,6],[420,3],[834,6],[6,414],[420,417],[834,414]];
 const colours=['#ecf0de','#e8aa18','#2855b0','#c52d32','#704992','#e4772c','#158049','#8c3332','#181819'];
 const assets={music:'/arena/quiz-score-v2.mp3',clap:'/arena/applause-correct-v1.mp3',win:'/arena/applause-win-v1.mp3'};
 let room=roomFrom(),state=null,deadline=0,seen=0,anim=null,waiting=null,busy=false,queued=null,terminal=false;
+let paintPending=false,clockTimer=null;
 let stateRead=null,shotSending=false,lastPaint='';
 let placing=false,lastTurnKey='',lastChat='',angle=0,power=.95,notice='',until=0,lastClap=-Infinity;
 let lastCueSeq=0,lastPocketSeq=0;
@@ -62,11 +63,11 @@ function resizeView(zoom,anchorX,anchorY){
  camera.zoom=Math.min(2.2,Math.max(1,zoom));
  const base=cameraMatrix(camera.w,camera.h,camera.degrees,camera.zoom);
  const [nx,ny]=projected(base,...world);
- camera.panX=x-nx;camera.panY=y-ny;getCamera();cameraLabels();
+ camera.panX=x-nx;camera.panY=y-ny;getCamera();cameraLabels();requestPaint();
 }
-$('viewAngle').oninput=e=>{camera.degrees=Math.max(0,Math.min(180,Number(e.target.value)));getCamera();cameraLabels()};
+$('viewAngle').oninput=e=>{camera.degrees=Math.max(0,Math.min(180,Number(e.target.value)));getCamera();cameraLabels();requestPaint()};
 $('viewZoom').oninput=e=>resizeView(Number(e.target.value)/100);
-function resetView(){Object.assign(camera,{degrees:defaultAngle(),zoom:1,panX:0,panY:0});cameraLabels()}
+function resetView(){Object.assign(camera,{degrees:defaultAngle(),zoom:1,panX:0,panY:0});cameraLabels();requestPaint()}
 $('viewReset').onclick=resetView;
 cameraMenu.ontoggle=()=>{if(cameraMenu.open===false)resetView()};
 cameraLabels();
@@ -219,7 +220,7 @@ function labelSound(){
 }
 $('sound').onclick=()=>{sound=!sound;labelSound();try{localStorage.poolSound=sound?'on':'off'}catch{}if(sound)unlock();else audioOff()};
 labelSound();
-function tell(text,ms=4300){notice=text||'';until=performance.now()+ms;$('notice').textContent=notice}
+function tell(text,ms=4300){notice=text||'';until=performance.now()+ms;$('notice').textContent=notice;syncClock()}
 function ballArt(g,n){
  g.save();
  g.fillStyle='#0007';g.beginPath();g.ellipse(2,3,R*.98,R*.78,0,0,Math.PI*2);g.fill();
@@ -270,15 +271,23 @@ function animateShot(timestamp){
  const frames=anim.frames;
  if(elapsed>=anim.duration)return frames[frames.length-1]||[];
  const ix=Math.max(0,Math.min(frames.length-2,elapsed/anim.duration*(frames.length-1)));
- const i=Math.floor(ix),p=ix-i, after=new Map(frames[i+1].map(x=>[x[0],x]));
+ const i=Math.floor(ix),p=ix-i;
+ if(anim.cacheIndex!==i){anim.cacheIndex=i;anim.after=new Map(frames[i+1].map(x=>[x[0],x]));}
+ const after=anim.after;
  return frames[i].map(([n,x,y])=>{
   const b=after.get(n);if(b)return [n,x+(b[1]-x)*p,y+(b[2]-y)*p];
   const near=pockets.reduce((a,c)=>Math.hypot(c[0]-x,c[1]-y)<Math.hypot(a[0]-x,a[1]-y)?c:a);
   return [n,x+(near[0]-x)*p,y+(near[1]-y)*p,1-p];
  });
 }
+function requestPaint(){
+ if(paintPending||document.hidden||!state||$('game').hidden)return;
+ paintPending=true;requestAnimationFrame(draw);
+}
 function draw(t){
- if(g&&state&&state.phase!=='lobby'){
+ paintPending=false;
+ if(document.hidden)return;
+ if(g&&state&&state.phase!=='lobby'&&!$('game').hidden){
   const m=getCamera();
   const paintKey=[state.room,state.phase,state.shotSeq,state.turn,state.ballInHand,placing,camera.w,camera.h,camera.dpr,m.x,m.y,m.rad,m.scale,angle,power,$('pocket').value,$('ball').value,...state.balls.flat()].join('/');
   if(paintKey!==lastPaint||state.phase==='rolling'){
@@ -329,18 +338,26 @@ function draw(t){
   g.restore();
   }
  }
- if(state){
-  const seconds=state.phase==='paused'?state.left:Math.max(0,Math.ceil((deadline-t)/1000));
-  const time=(state.phase==='ready'||state.phase==='paused')?num(seconds)+' ث':state.autoShot?'ضربة تلقائية':'';
-  const timer=$('clock');
-  if(timer.textContent!==time)timer.textContent=time;
-  timer.classList.toggle('urgent',state.phase==='ready'&&seconds<=10);
-  timer.classList.toggle('frozen',state.phase==='paused');warnClock(state,seconds);
-  if(notice&&t>until){notice='';$('notice').textContent=state.note||''}
- }
- requestAnimationFrame(draw);
+ if(state?.phase==='rolling'&&anim&&t-anim.started<1000*(anim.duration+.07))requestPaint();
 }
-requestAnimationFrame(draw);
+function syncClock(){
+ clearTimeout(clockTimer);clockTimer=null;
+ if(document.hidden||!state)return;
+ const t=performance.now(), ready=state.phase==='ready', paused=state.phase==='paused';
+ const seconds=paused?state.left:Math.max(0,Math.ceil((deadline-t)/1000));
+ const time=ready||paused?num(seconds)+' ث':state.autoShot?'ضربة تلقائية':'';
+ const timer=$('clock');
+ if(timer.textContent!==time)timer.textContent=time;
+ timer.classList.toggle('urgent',ready&&seconds<=10);
+ timer.classList.toggle('frozen',paused);warnClock(state,seconds);
+ if(notice&&t>=until){notice='';$('notice').textContent=state.note||''}
+ const nextSecond=ready&&seconds>0?deadline-t-(seconds-1)*1000+12:Infinity;
+ const nextNotice=notice?until-t+12:Infinity;
+ const next=Math.min(nextSecond,nextNotice);
+ if(Number.isFinite(next))clockTimer=setTimeout(syncClock,Math.max(24,next));
+}
+if(typeof ResizeObserver==='function')new ResizeObserver(requestPaint).observe(table);
+window.addEventListener('resize',requestPaint,{passive:true});
 function groupLabel(x){return x==='solids'?'كرات سادة':x==='stripes'?'كرات مخططة':'الطاولة مفتوحة'}
 function validBalls(s){
  return s.balls.map(a=>a[0]).filter(n=>{
@@ -377,6 +394,7 @@ function paintTarget(){
   hasBall&&hasPocket?'تم تحديد الكرة والجيب. اضبط قوتك وسدّد.':'المس الطاولة للتصويب، أو حدّد الكرة والجيب بلمسهما.';
  $('targetSummary').textContent=(hasBall?'الكرة '+num(b):'')+(hasBall&&hasPocket?' · ':'')+(hasPocket?'الجيب '+num(Number(p)+1):'')||'ضربة أمان · بدون تحديد';
  $('clearTarget').hidden=!hasBall&&!hasPocket;
+ requestPaint();
 }
 $('ball').onchange=paintTarget;$('pocket').onchange=paintTarget;
 $('clearTarget').onclick=()=>{$('ball').value='';$('pocket').value='';paintTarget()};
@@ -448,7 +466,7 @@ function apply(s){
    lastTurnKey=k;
   }
  }
- deadline=performance.now()+(s.leftMs??s.left*1000);state=s;render();void syncMusic();
+ deadline=performance.now()+(s.leftMs??s.left*1000);state=s;render();syncClock();requestPaint();void syncMusic();
  if(s.phase==='finished'&&s.result?.hasWinner&&finalKey!==s.room){finalKey=s.room;void announce(s)}
 }
 async function announce(s){
@@ -524,14 +542,14 @@ for(const button of document.querySelectorAll('[data-action]')){
 }
 $('exit').onclick=()=>tg?.close();
 $('place').onclick=()=>{posing();};
-function posing(){unlock();placing=!placing;render()}
-$('angle').oninput=e=>{angle=Number(e.target.value)*Math.PI/180};
-$('power').oninput=e=>{power=Number(e.target.value)/100;$('powerValue').textContent=num(power*100)+'٪'};
+function posing(){unlock();placing=!placing;render();requestPaint()}
+$('angle').oninput=e=>{angle=Number(e.target.value)*Math.PI/180;requestPaint()};
+$('power').oninput=e=>{power=Number(e.target.value)/100;$('powerValue').textContent=num(power*100)+'٪';requestPaint()};
 function aimAt(px,py){
  if(state?.phase!=='ready'||!state.turn)return;
  const [x,y]=cameraWorld(getCamera(),px,py);
  if(x<-13||x>W+13||y<-13||y>H+13)return;
- if(placing){placing=false;render();void go('place',{x,y});return}
+ if(placing){placing=false;render();requestPaint();void go('place',{x,y});return}
  if(!state.breaking){
   const idx=pockets.findIndex(([u,v])=>Math.hypot(x-u,y-v)<43);
   if(idx>=0){$('pocket').value=String(idx);paintTarget();return}
@@ -541,7 +559,7 @@ function aimAt(px,py){
 
  }
  const white=state.balls.find(b=>b[0]===0);
- if(white){angle=Math.atan2(y-white[2],x-white[1]);$('angle').value=String(angle*180/Math.PI)}
+ if(white){angle=Math.atan2(y-white[2],x-white[1]);$('angle').value=String(angle*180/Math.PI);requestPaint()}
 }
 const touches=new Map();
 let moved=false,multitouch=false;
@@ -567,7 +585,7 @@ table.onpointermove=e=>{
  }else{
   const dx=point[0]-prev[0],dy=point[1]-prev[1];
   if(camera.zoom>1&&(moved||Math.hypot(dx,dy)>3)){
-   camera.panX+=dx;camera.panY+=dy;getCamera();touches.set(e.pointerId,point);moved=true;
+   camera.panX+=dx;camera.panY+=dy;getCamera();requestPaint();touches.set(e.pointerId,point);moved=true;
   }else if(camera.zoom<=1&&Math.hypot(dx,dy)>4)moved=true;
  }
 };
@@ -593,7 +611,8 @@ window.addEventListener('pagehide',event=>{
 document.addEventListener('visibilitychange',()=>{
  clearTimeout(waiting);
  if(document.hidden){audioOff();audio?.suspend().catch(()=>{})}
- else{unlock();void go()}
+ else{unlock();requestPaint();void go()}
+ syncClock();
 });
 document.addEventListener('pointerdown',unlock,{capture:true,once:true});
 if(!room||!tg?.initData)tell('افتح البلياردو من زر الألعاب التفاعلية في قروب تيليجرام.',86400000);

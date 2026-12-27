@@ -136,6 +136,6 @@ def run():
         assert req("load").json()["gpa"]["result"]["final"]=="4.33"
         with sqlite3.connect(path) as db:
             assert db.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
-            assert db.execute("SELECT count(*) FROM tg_student_gpa WHERE uid=?",(A,)).fetchone()[0]==1
+            assert db.execute("SELECT count(*) FROM tg_student_gpa WHERE uid=?",(A,)).fetchone()[0]==1  # gitleaks:allow
         print("PASS signed authentication, stale/tampered/duplicate requests, cross-account isolation, old data, optimistic concurrency, autosave persistence, exact weighted GPA, PNG preview and authenticated private export")
 if __name__=="__main__":run()

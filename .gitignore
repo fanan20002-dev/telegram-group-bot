@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+*.key
+*.p12
+*.pfx
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+.bot_backups/
+__pycache__/
+.venv/
