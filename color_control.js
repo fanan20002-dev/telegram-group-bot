@@ -53,6 +53,7 @@ function clock(){
 }
 setInterval(clock,140);
 function render(s,action){
+ window.GameLeaderboard?.show(s,s.room||room);
  const usageBadge=$('gamePlayerCount'),usageCount=s.playerCount;
  if(usageBadge&&Number.isInteger(usageCount)&&usageCount>=0){
    usageBadge.hidden=false;
@@ -128,7 +129,7 @@ async function request(action='state',extra={}){
   const response=await postArena(action,extra),body=await response.json();
   if(!response.ok){
    if([401,410].includes(response.status)||action==='state'&&response.status===403){
-    active=false;Voice.leave();window.ArcadeInvite?.show(null);$('stage').hidden=true;$('chat').hidden=true;$('messages').replaceChildren();
+    active=false;Voice.leave();window.ArcadeInvite?.show(null);window.GameLeaderboard?.show(null);$('stage').hidden=true;$('chat').hidden=true;$('messages').replaceChildren();
    }
    notice(body.error||'تعذّر تحديث الجولة.');
    return;

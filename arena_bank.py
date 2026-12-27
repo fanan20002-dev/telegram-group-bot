@@ -47,6 +47,7 @@ def create(A, bot, chat, user):
              players={}, phase="lobby", round=0, seen=set(), topics=[], version=0, roster_version=0, chat_open=True)
     live.invitation(s, "question_bank")
     add_player(A,s,user)
+    s["record_score"]=getattr(A,"CORE",{}).get("game_record")
     s["used"]={row[0] for row in A.db().execute("SELECT question FROM tg_quiz_bank_used WHERE chat_id=?",(chat.id,))}
     ACTIVE[chat.id] = s
     arm(s, waiting.duration(s,240))
@@ -161,9 +162,18 @@ def stop(s,message):
     live.close(s,message)
 
 
+def record_points(s,uid,points):
+    record=s.get("record_score")
+    if record and s["cid"]<0 and COMPUTER_ID not in s["players"] and uid>0 and s["round"]>0:
+        if s["players"][uid].get("first_round",1)<=s["round"]:
+            record(s["cid"],"bank:"+s["id"],uid,s["players"][uid]["name"],"question_bank",points,points==3)
+
+
 def leave(s,uid):
     if uid not in s["players"]:return
     s["roster_version"]+=1
+    if s["phase"] in CHAT_PHASES:
+        record_points(s,uid,-1)
     if s["phase"]=="lobby":
         if uid==s["host"]:return close(s,"ألغى المنظّم المسابقة قبل البداية.")
         s["players"].pop(uid)
@@ -362,6 +372,8 @@ def finish(s,winner=None,tie_draw=False):
     if not alive(s):return
     top=[u for u in ranked(s) if u not in s["departed"] and s["players"][u].get("first_round",1)<=s["round"]]
     if winner is None and not tie_draw and top and s["players"][top[0]]["correct"]>0:winner=top[0]
+    for uid in top:
+        record_points(s,uid,0 if winner is None else 3 if uid==winner else -1)
     if tie_draw:s["notice"]="انتهت المسابقة بالتعادل؛ لم تُسجّل إجابة صحيحة في الأسئلة الفاصلة."
     s.update(phase="finished",win=winner,stamp=secrets.token_urlsafe(12),speech=None,sound_job=None,
              applause_at=time.monotonic()+2 if winner is not None else None)
@@ -458,6 +470,8 @@ async def play(A,s,user,action,body,denied):
         if s.get("timer"):s["timer"].cancel()
         await question(s)
     elif action=="bank_stop" and uid==s["host"] and phase not in ("finished","cancelled"):
+        if phase in CHAT_PHASES:
+            record_points(s,uid,-1)
         s["host_stopped"]=True
         close(s,"أغلق مدير اللعبة المسابقة للجميع.")
     elif action=="bank_chat_toggle":

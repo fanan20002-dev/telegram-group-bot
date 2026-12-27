@@ -213,6 +213,7 @@ function apply(s){
 }
 function render(){
  const s=state;if(!s)return;
+ window.GameLeaderboard?.show(s,s.room||room);
  const lobby=s.phase==='lobby',fin=s.phase==='finished',ready=s.phase==='ready', paused=s.phase==='paused', closeable=ready||paused;
  $('lobby').hidden=!lobby;$('game').hidden=lobby||fin;$('result').hidden=!fin;document.body?.classList.toggle('playing',!lobby&&!fin);
  $('notice').textContent=s.note||'';
@@ -259,7 +260,7 @@ function render(){
 async function send(action,extra={},signal,keepalive=false){
  const res=await fetch('/api/arena',{method:'POST',credentials:'omit',cache:'no-store',keepalive,signal:signal||AbortSignal.timeout?.(9000),headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},body:JSON.stringify({room,action,page:pageId,rev:state?.rev,seen,device:window.CarromVoice?.device,...extra})});
  const out=await res.json();
- if(!res.ok){if(action==='state'&&!signal?.aborted&&[401,403,410].includes(res.status)){terminal=true;window.CarromVoice?.reset();for(const k of ['lobby','game','chat','result'])$(k).hidden=true;}throw Error(out.error||'تعذّر الاتصال بالمباراة.')}
+ if(!res.ok){if(action==='state'&&!signal?.aborted&&[401,403,410].includes(res.status)){terminal=true;window.GameLeaderboard?.show(null);window.CarromVoice?.reset();for(const k of ['lobby','game','chat','result'])$(k).hidden=true;}throw Error(out.error||'تعذّر الاتصال بالمباراة.')}
  return out;
 }
 window.CarromVoice?.configure((action,body,keepalive=false)=>send(action,body,undefined,keepalive));

@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import arcade_live as live
 import arcade_million as million
+import arcade_season
 import arena_finish
 import million_balance as wallet
 from arcade_million_bank import GENERAL_LOOKUP
@@ -63,6 +64,7 @@ class WalletSession(unittest.IsolatedAsyncioTestCase):
         self.db=sqlite3.connect(":memory:")
         self.db.execute("""CREATE TABLE tg_arcade_v2_score_events(
           chat_id,event_id,user_id,display_name,game,points,won,play_date,UNIQUE(chat_id,event_id,user_id))""")
+        arcade_season.install(self.db)
         self.addCleanup(self.db.close)
         self.arc=N(enabled=lambda c: True,uidname=lambda user:user.full_name,group=N(SESSIONS={}),
                    extra=N(total=lambda *a:0,score_changed=Mock()))
@@ -73,7 +75,7 @@ class WalletSession(unittest.IsolatedAsyncioTestCase):
                     patch.object(live,"ROOMS",{}),patch.object(million,"A",self.arc),patch.object(million,"CORE",{}),
                     patch.object(million.arena_quiz_voice,"load",return_value=("AA==",.7))):
             ctx.start();self.addCleanup(ctx.stop)
-        million.install(self.arc,{"db":self.db,"now":lambda:"today","GAME_LABELS":{},"game_day":lambda:N(isoformat=lambda:"today")})
+        million.install(self.arc,{"db":self.db,"now":lambda:"today","GAME_LABELS":{},"game_day":lambda:N(isoformat=lambda:"today"),"game_record":lambda cid,event,uid,name,game,points,won:arcade_season.record(self.db,cid,event,uid,name,game,points,"2026-12-28")})
         self.s=dict(cid=self.chat.id,chat=self.chat,bot=self.bot,id="original",stamp="old",starter=1,
                     phase="lobby",round=0,players={},mid=0,visual=False)
         million.SESSIONS[self.chat.id]=self.s
@@ -211,7 +213,7 @@ class WalletSession(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.s["phase"],"between")
         self.assertEqual(self.s["players"][million.COMPUTER_ID]["solved"],1)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM tg_million_players WHERE user_id<0").fetchone()[0],0)
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM tg_arcade_v2_score_events WHERE user_id<0").fetchone()[0],0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM tg_arcade_competition_season1 WHERE user_id<0").fetchone()[0],0)
 
     async def test_human_mode_starts_on_second_seat_and_refuses_third(self):
         million.cancel_timer(self.s)
@@ -242,20 +244,20 @@ class WalletSession(unittest.IsolatedAsyncioTestCase):
             b=await million.play(self.s,self.u[1],"quiz_result_audio",stamp)
             self.assertEqual(a["speech"],b["speech"])
             self.assertIn("ربحت",b["speech"])
-        self.assertEqual(self.db.execute("SELECT count(*) FROM tg_arcade_v2_score_events").fetchone()[0],0)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM tg_arcade_competition_season1").fetchone()[0],0)
 
     async def test_resignation_finishes_both_and_records_rank_once(self):
         self.s["players"][2]["provisional"]=900000
         result=await million.play(self.s,self.u[1],"resign",self.s["id"])
         self.assertEqual(result["phase"],"finished")
-        self.assertEqual(result["rankDelta"],-5)
+        self.assertEqual(result["rankDelta"],-1)
         other=million.view(self.s,1)
         self.assertEqual(other["phase"],"finished")
         self.assertTrue(other["duelWon"])
         self.assertEqual(other["rankDelta"],3)
         self.assertEqual(result["prize"],900000)
         await million.play(self.s,self.u[1],"resign",self.s["id"])
-        self.assertEqual(self.db.execute("SELECT user_id,points,won FROM tg_arcade_v2_score_events ORDER BY user_id").fetchall(),[(1,3,1),(2,-5,0)])
+        self.assertEqual(self.db.execute("SELECT user_id,points,won FROM tg_arcade_competition_season1 ORDER BY user_id").fetchall(),[(1,3,1),(2,-1,0)])
 
     async def test_host_stop_closes_both_without_rank_changes(self):
         await million.play(self.s,self.u[1],"stop",self.s["id"])
@@ -263,12 +265,12 @@ class WalletSession(unittest.IsolatedAsyncioTestCase):
         stop=await million.play(self.s,self.u[0],"stop",self.s["id"])
         self.assertEqual(stop["phase"],"finished")
         self.assertEqual(million.view(self.s,2)["phase"],"finished")
-        self.assertEqual(self.db.execute("SELECT count(*) FROM tg_arcade_v2_score_events").fetchone()[0],0)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM tg_arcade_competition_season1").fetchone()[0],0)
 
-    async def test_regular_finish_credits_only_the_winner_three_points(self):
+    async def test_regular_finish_credits_winner_and_deducts_loser(self):
         self.s["players"][2]["provisional"]=75000
         await million.finish(self.s,"انتهت الأسئلة")
-        self.assertEqual(self.db.execute("SELECT user_id,points,won FROM tg_arcade_v2_score_events").fetchall(),[(2,3,1)])
+        self.assertEqual(self.db.execute("SELECT user_id,points,won FROM tg_arcade_competition_season1").fetchall(),[(1,-1,0),(2,3,1)])
         self.assertEqual(million.view(self.s,2)["rankDelta"],3)
 
 
@@ -277,6 +279,6 @@ class WalletSession(unittest.IsolatedAsyncioTestCase):
             await live.page_access(self.s,2,"state",{"page":"a"*32})
             with self.assertRaises(live.Expired):
                 await live.page_access(self.s,2,"state",{"page":"b"*32})
-        self.assertEqual(million.view(self.s,2)["rankDelta"],-5)
+        self.assertEqual(million.view(self.s,2)["rankDelta"],-1)
         self.assertEqual(million.view(self.s,1)["rankDelta"],3)
         self.assertEqual(million.view(self.s,1)["phase"],"finished")

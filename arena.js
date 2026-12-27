@@ -470,6 +470,7 @@ function celebrateQuiz(s,answerJustScored=false){
 }
 let quizReadyStamp,quizReadyAttempt=0
 function render(s){
+ window.GameLeaderboard?.show(s,s.room||room);
  const usageBadge=$('gamePlayerCount'),usageCount=s.playerCount;
  if(usageBadge&&Number.isInteger(usageCount)&&usageCount>=0){
    usageBadge.hidden=false;
@@ -525,7 +526,7 @@ function notice(text){
  noteTimer=setTimeout(()=>{$('notice').textContent=''},3500)
 }
 function fail(message,terminal=false){
- window.ArcadeInvite?.show(null);running=false;stopQuizResult();stopFinish();stopQuestionVoice(true);stopQuizMusic(true);clearChat();Voice.leave();previous=null;viewKey='';queued.length=0
+ window.ArcadeInvite?.show(null);window.GameLeaderboard?.show(null);running=false;stopQuizResult();stopFinish();stopQuestionVoice(true);stopQuizMusic(true);clearChat();Voice.leave();previous=null;viewKey='';queued.length=0
  const action=terminal?button('exit','العودة إلى تيليجرام'):button('retry','إعادة المحاولة')
  $('stage').innerHTML='<div class="panel">'+esc(message)+'<div class="stack">'+action+'</div></div>'
 }

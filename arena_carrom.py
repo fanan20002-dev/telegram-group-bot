@@ -356,17 +356,19 @@ def drop(A,cid):
 async def finish(A,s,winner_team,reason):
     if SESSIONS.get(s["cid"]) is not s:
         return
+    ranked=s["cid"]<0 and s["phase"]!="lobby" and s["mode"]!="computer" and len(s["players"])==s["size"]
     SESSIONS.pop(s["cid"],None)
     cancel_timer(s)
     winners=[p for p in seats(s) if team(s,p)==winner_team]
     name=" و".join(s["players"][p] for p in winners)
-    points=2 if s["mode"]!="computer" and any(p>0 for p in winners) else 0
+    points=(3 if ranked else 2) if s["mode"]!="computer" and any(p>0 for p in winners) else 0
     s.update(phase="finished",rev=s["rev"]+1,note=reason,replay_until=time.monotonic()+180,
              result=dict(team=winner_team,name=name,reason=reason,points=points))
-    if points:
-        for p in winners:
+    if ranked:
+        for p in seats(s):
             if p>0:
-                A.CORE["game_record"](s["cid"],"carrom:"+s["id"],p,s["players"][p],GAME,points,True)
+                A.CORE["game_record"](s["cid"],"carrom:"+s["id"],p,s["players"][p],GAME,
+                                      0 if winner_team is None else 3 if p in winners else -1,p in winners)
     live.close(s,reason)
     if s["mid"]:
         try:

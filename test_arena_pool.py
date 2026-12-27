@@ -140,15 +140,16 @@ class PoolRooms(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pool.room_view(self.s,2)["otherPots"],0)
         self.assertIn(8,self.s["balls"])
 
-    async def test_stop_resume_resign_two_points_once_and_replay(self):
+    async def test_stop_resume_resign_scores_both_once_and_replay(self):
         await self.match()
         self.assertEqual((await self.action(2,"pause"))["phase"],"paused")
         self.assertEqual((await self.action(1,"resume"))["phase"],"ready")
         await self.action(1,"resign")
         await pool.finish(self.a,self.s,2,"previous")
-        self.records.assert_called_once_with(-1001,"pool:"+self.s["id"],2,"Player 2","pool",2,True)
+        self.assertEqual([(c.args[1],c.args[2],c.args[5],c.args[6]) for c in self.records.call_args_list],
+                         [("pool:"+self.s["id"],1,-1,False),("pool:"+self.s["id"],2,3,True)])
         self.assertTrue(pool.room_view(self.s,2)["result"]["won"])
-        self.assertEqual(pool.room_view(self.s,2)["result"]["points"],2)
+        self.assertEqual(pool.room_view(self.s,2)["result"]["points"],3)
         replay=await self.action(2,"replay")
         self.assertEqual(replay["state"]["phase"],"lobby")
         self.assertEqual(replay["state"]["count"],1)

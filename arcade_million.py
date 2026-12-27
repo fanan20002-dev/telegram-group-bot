@@ -18,7 +18,7 @@ COMPUTER_ID=-1
 QUESTION_SECONDS=30
 READY_GRACE=9
 WIN_POINTS=3
-RESIGN_POINTS=-5
+RESIGN_POINTS=-1
 READ_LEAD=1.5
 REVEAL_SECONDS=13
 STAGES=("البداية","التحدي","الاحتراف","النخبة","المليون")
@@ -400,16 +400,16 @@ async def advance(s):
 
 
 def rank_events(s,winner,resigned):
-    recorded=[]
-    for uid,points,won in ((winner,WIN_POINTS,True),(resigned,RESIGN_POINTS,False)):
-        if uid is None or uid==COMPUTER_ID or uid not in s["players"]:continue
-        name=s["players"][uid]["name"]
-        before=A.extra.total(s["cid"],uid)
-        event="win" if won else "resign"
-        cur=db().execute("INSERT OR IGNORE INTO tg_arcade_v2_score_events(chat_id,event_id,user_id,display_name,game,points,won,play_date) VALUES(?,?,?,?,?,?,?,?)",
-            (s["cid"],f"million:{s['id']}:final:{event}",uid,name,"million",points,int(won),CORE["game_day"]().isoformat()))
-        if cur.rowcount:recorded.append((uid,name,before,points))
-    return recorded
+    # The Million wallet/ranking is separate from the competitive season.
+    if winner is None:return {}
+    record=CORE["game_record"]
+    result={}
+    for uid,participant in s["players"].items():
+        if not isinstance(uid,int) or uid<=0:continue
+        points=WIN_POINTS if uid==winner else RESIGN_POINTS
+        recorded=record(s["cid"],f"million:{s['id']}:final",uid,participant["name"],"million",points,uid==winner)
+        if recorded is not False:result[uid]=points
+    return result
 
 
 async def finish(s,why,cancelled=False,resigned=None):
@@ -431,10 +431,10 @@ async def finish(s,why,cancelled=False,resigned=None):
             elif p["status"]=="active":
                 wallet.settle(p,"duel_tie" if s["duelTie"] else "completed")
             persist(s,uid,p)
-        earned=rank_events(s,s["duelWinner"],resigned) if s["cid"]<0 and len(rows)==DUEL_SEATS else []
-        s["rankChanges"]={uid:points for uid,_,_,points in earned}
         db().commit()
-        for uid,name,before,points in earned:A.extra.score_changed(s["cid"],uid,name,before,before+points)
+        s["rankChanges"]=(rank_events(s,s["duelWinner"],resigned)
+            if s["cid"]<0 and s.get("round",0)>0 and len(rows)==DUEL_SEATS
+            and all(type(uid) is int and uid>0 for uid,_ in rows) else {})
         if s["duelWinner"] is not None:
             s["reason"]=why+" الفائز: "+s["players"][s["duelWinner"]]["name"]+"."
         elif s["duelTie"]:
@@ -484,14 +484,14 @@ async def replay(old,user):
 def scoreboard(cid,mode="all",uid=None):
     if mode=="mine":
         row=db().execute("""SELECT COALESCE(SUM(earned),0),COALESCE(SUM(solved),0),COALESCE(SUM(points),0),COALESCE(SUM(CASE WHEN status='winner' THEN 1 ELSE 0 END),0),COALESCE(SUM(provisional),0) FROM tg_million_players WHERE chat_id=? AND user_id=?""",(cid,uid)).fetchone()
-        return f"💰 رصيدك: {money(row[0])} ريال افتراضي\nالمؤقت: {money(row[4])}\nإجابات صحيحة: {row[1]} | نقاط: {row[2]}\nمرات المليون: {row[3]}"+("\n👑 مليونير الألعاب" if row[3] else "")
+        return f"💰 رصيدك: {money(row[0])} ريال افتراضي\nالمؤقت: {money(row[4])}\nإجابات صحيحة: {row[1]} | نقاط: {row[2]}\nمرات المليون: {row[3]}"+("\n👑 مليونير الألعاب" if row[3] and uid!=CORE.get("OWNER_ID",0) else "")
     if mode=="last":
         game=db().execute("SELECT session,status,round FROM tg_million_games WHERE chat_id=? ORDER BY rowid DESC LIMIT 1",(cid,)).fetchone()
         if not game:return "📋 لم تبدأ مسابقة بعد."
-        rows=db().execute("SELECT name,solved,speedwins,points,status,provisional,earned FROM tg_million_players WHERE chat_id=? AND session=? ORDER BY earned DESC,solved DESC,speedwins DESC,user_id LIMIT 10",(cid,game[0])).fetchall()
+        rows=db().execute("SELECT name,solved,speedwins,points,status,provisional,earned FROM tg_million_players WHERE chat_id=? AND session=? AND user_id>0 AND user_id<>? ORDER BY earned DESC,solved DESC,speedwins DESC,user_id LIMIT 10",(cid,game[0],CORE.get("OWNER_ID",0))).fetchall()
         labels={"active":"مؤهل","eliminated":"خارج المسابقة","winner":"مليونير","duel_winner":"فاز بالمواجهة","duel_tie":"تعادل","resigned":"انسحب","cancelled":"ألغيت المشاركة","completed":"أنهى المسابقة","cashed":"حفظ رصيده"}
         return "📋 آخر مسابقة — أفضل 10\n"+"\n".join(f"{i}. {r[0]} — {r[1]}/25 | {r[3]} نقطة\n{labels.get(r[4],r[4])} — {money(r[5]+r[6])} ر.س افتراضي" for i,r in enumerate(rows,1)) if rows else "لم يشارك أحد."
-    rows=db().execute("""SELECT user_id,(SELECT name FROM tg_million_players p2 WHERE p2.chat_id=p.chat_id AND p2.user_id=p.user_id ORDER BY rowid DESC LIMIT 1),SUM(earned),SUM(solved),SUM(points),SUM(CASE WHEN status='winner' THEN 1 ELSE 0 END),SUM(speedwins) FROM tg_million_players p WHERE chat_id=? GROUP BY user_id ORDER BY SUM(earned) DESC,SUM(solved) DESC,SUM(speedwins) DESC,user_id LIMIT 10""",(cid,)).fetchall()
+    rows=db().execute("""SELECT user_id,(SELECT name FROM tg_million_players p2 WHERE p2.chat_id=p.chat_id AND p2.user_id=p.user_id ORDER BY rowid DESC LIMIT 1),SUM(earned),SUM(solved),SUM(points),SUM(CASE WHEN status='winner' THEN 1 ELSE 0 END),SUM(speedwins) FROM tg_million_players p WHERE chat_id=? AND user_id>0 AND user_id<>? GROUP BY user_id ORDER BY SUM(earned) DESC,SUM(solved) DESC,SUM(speedwins) DESC,user_id LIMIT 10""",(cid,CORE.get("OWNER_ID",0))).fetchall()
     return "🏆 مليونيرات القروب — أفضل 10\nالأرصدة الافتراضية المحفوظة والإنجازات\n\n"+("\n".join(f"{i}. {r[1]} {'👑 مليونير الألعاب' if r[5] else ''}\n{money(r[2])} ر.س | {r[3]} صحيحة | {r[4]} نقطة | {r[5]} مليون" for i,r in enumerate(rows,1)) or "لا توجد نتائج بعد.")
 async def board(up,ctx,parts):
     q=up.callback_query;chat=up.effective_chat;u=up.effective_user

@@ -41,7 +41,7 @@ class FinishTests(unittest.IsolatedAsyncioTestCase):
         x, o = (live.xo_view(self.room,i) for i in (1,2))
         self.assertEqual(x["announcement"],o["announcement"])
         self.assertEqual(x["announcement"],{"outcome":"win","speech":"الفائز هو: نورة."})
-        self.assertEqual((x["points"],o["points"]),(1,3))
+        self.assertEqual((x["points"],o["points"]),(-1,3))
 
     async def test_audio_responds_only_for_current_finished_round_participants(self):
         with self.assertRaises(live.Denied):

@@ -26,7 +26,7 @@ const button=(act,label,params={},ghost=false)=>'<button type="button" '+(ghost?
 const person=p=>esc(p.name)+(p.serial?' · <bdi class="numbers">'+codeFmt(p.serial)+'</bdi>':'');
 function say(text,isError=false){clearTimeout(statusTimer);$('status').textContent=text||'';$('status').classList.toggle('warn',isError);if(text)statusTimer=setTimeout(()=>{$('status').textContent=''},6400)}
 function id(){return window.crypto?.randomUUID?.()??(Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2))}
-const readonly=new Set(['state','find','visit','estate_view']);
+const readonly=new Set(['state','find','visit','estate_view','leaderboard']);
 const shelterActions=new Set(['herd','door','release']),foreground=new Map();
 let flight=Promise.resolve(),penFeedback='',penError=false;
 function penNotice(text,error=false){
@@ -80,6 +80,11 @@ async function perform(act,context,k,silent){
    feedback(res.error||'تعذّر تحديث المزرعة.',true);
    if(silent&&act==='state'&&(r.status===401||r.status===403))say(res.error||'أعد فتح مزرعتك.',true);
    return null;
+  }
+  if(act==='leaderboard'){
+   clean=true;
+   if(Array.isArray(res.farmLeaderboard))return res.farmLeaderboard;
+   feedback('تعذّر تحميل الترتيب.',true);return null;
   }
   const next=res.farmState;
   if(!next?.me){feedback('تعذّر تحميل المزرعة.',true);return null}
@@ -248,9 +253,17 @@ function renderEstates(){
   '<article class="card"><h2>المزارع المعروضة للبيع</h2><p class="note">المفاوضة تُحسب ضمن رسائلك العشر اليومية. لا تحوّل رصيدك يدويًا؛ الدفع يتم عند تأكيد العقد.</p>'+offers+'</article>'+
   '<article class="card"><h2>عقود البيع والشراء</h2>'+contracts+'</article>';
 }
+function renderLeaderboard(rows){
+ return '<p class="note">الترتيب حسب رصيد عملات مزرعتي الحالي في هذا القروب، وليس نقاط الألعاب.</p>'+
+ (rows.length?rows.map(row=>'<div class="line"><span>'+num(row.rank)+' · '+esc(row.name)+'</span><strong>'+money(row.coins)+'</strong></div>').join(''):'<p>ما فيه مزارعون في الترتيب حتى الآن.</p>');
+}
+async function showLeaderboard(){
+ const rows=await call('leaderboard');
+ if(rows)form('ترتيب عملات مزرعتي · أفضل ١٠',renderLeaderboard(rows));
+}
 function renderWallet(){
  const s=state;
- return (s.guest?'<article class="card"><h2>محفظتي · '+money(s.coins)+'</h2><p>التحويل والدين متاحان لأعضاء القروب.</p></article>':'<article class="card"><h2>محفظتي · '+money(s.coins)+'</h2><p class="note">حد التحويل: ثلاث عمليات أو ١٬٥٠٠ عملة خلال ٢٤ ساعة، داخل القروب فقط.</p><div class="buttons">'+button('money_send','حوّل برقم المزارع')+button('loan_prepare','اعرض دينًا بلا فوائد',{},true)+'</div></article>'+
+ return (s.guest?'<article class="card"><h2>محفظتي · '+money(s.coins)+'</h2><p>التحويل والدين متاحان لأعضاء القروب.</p></article>':'<article class="card"><h2>محفظتي · '+money(s.coins)+'</h2><p class="note">حد التحويل: ثلاث عمليات أو ١٬٥٠٠ عملة خلال ٢٤ ساعة، داخل القروب فقط.</p><div class="buttons">'+button('money_send','حوّل برقم المزارع')+button('loan_prepare','اعرض دينًا بلا فوائد',{},true)+button('leaderboard','🏆 ترتيب عملات مزرعتي',{},true)+'</div></article>'+
  '<article class="card"><h2>الدين والسداد</h2><p class="note">لا ينتقل المبلغ قبل الموافقة والضمان. بعد الموعد يمكن السداد أو الخصم وفق العقد أو تمديد يتفق عليه الطرفان.</p>'+
  (s.debts.length?s.debts.map(d=>'<div class="line"><span>'+person(d.other)+' · '+money(d.left)+' باقي · '+esc(tstamp(d.due))+' '+(d.late&&d.state==='active'?'<b class="warn">متأخر</b>':'')+'</span><div class="buttons">'+debtButtons(d)+'</div></div>').join(''):'<p class="note">لا توجد عقود.</p>')+'</article>')+
  '<article class="card"><h2>سجل المحفظة</h2>'+s.ledger.map(l=>'<div class="line"><span>'+esc(l.text)+'<br><small>'+esc(tstamp(l.at))+'</small></span><strong class="'+(l.delta<0?'warn':'good')+'">'+(l.delta>0?'+':'')+num(l.delta)+' ❋</strong></div>').join('')+'</article>';
@@ -526,6 +539,7 @@ document.addEventListener('click',async ev=>{
  unlock();
  const d=b.dataset,a=d.act;
  if(['money_send','loan_prepare','letter'].includes(a)){visiting=null;farmForm(a,d.to||'');return}
+ if(a==='leaderboard'){await showLeaderboard();return}
  if(a==='visit'){await visit(d.key);return}
  if(a.startsWith('estate_')){await estateUI(a,d);return}
  if(a==='switch_yard'){

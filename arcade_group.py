@@ -8,7 +8,8 @@ from arcade_group_banks import BANKS as NEW_BANKS,norm,render_color
 log=logging.getLogger("groupbot.arcade.group")
 A=None;CORE=None
 SESSIONS={};TIMERS={};LAST={}
-WIN_POINTS=3;LOSS_POINTS=1;DRAW_POINTS=2
+WIN_POINTS=3;LOSS_POINTS=-1;DRAW_POINTS=0
+QUESTION_CORRECT_POINTS=3;QUESTION_WRONG_POINTS=1
 GROUP_JOIN_SECONDS=120
 NATIVE={"dice":("🎲",6),"football":("⚽",5),"basketball":("🏀",5)}
 CATEGORIES={
@@ -20,7 +21,7 @@ CATEGORIES={
 "sports":("⚽ الرياضة والترفيه",("dice","football","basketball","pool","carrom"))
 }
 LABELS={"letters":"🌍 اسم حيوان نبات جماد بلاد","colors":"🎨 تحدي الألوان","scramble":"🔀 ترتيب الحروف والكلمات","whoami":"🕵️ من أنا؟"}
-MENU="🎮 🏆 مركز الألعاب والتحديات\n━━━━━━━━━━━━━━━━━━\nمسابقات مفتوحة لكل أعضاء القروب؛ أول إجابة تنهي السؤال.\n✅ الفوز +3 | ❌ الخسارة +1 | 🤝 التعادل +2 (إن وُجد). بعض الألعاب لها نظام نقاط مستقل.\nالعب واجمع النقاط وارتقِ بالألقاب. اختر قسمًا:"
+MENU="🎮 🏆 مركز الألعاب والتحديات\n━━━━━━━━━━━━━━━━━━\nمسابقات مفتوحة لكل أعضاء القروب؛ أول إجابة تنهي السؤال.\nبداية الموسم ٥ نقاط. ✅ الفوز +3 | ❌ الخسارة أو الانسحاب −1 | 🤝 التعادل 0.\nالعب واجمع النقاط وارتقِ بالألقاب. اختر قسمًا:"
 def btn(t,d):return InlineKeyboardButton(t,callback_data=d)
 def kb(rows):return InlineKeyboardMarkup(rows)
 def token():return uuid.uuid4().hex[:16]
@@ -41,7 +42,7 @@ def install(a,g):
 def menu(bot=None,cid=None):
     entry = [[InlineKeyboardButton("🕹️ الألعاب التفاعلية",url=A.lounge.menu_url(bot,cid,CORE["TOKEN"]))]] if bot and cid and A.enabled(cid) else []
     return kb(entry+[[btn("🏆 مليونيرات القروب","ax:milboard:all")]]+[[btn(t,f"ax:gcat:{k}")] for k,(t,_) in CATEGORIES.items()]+[
-        [btn("🏆 نخبة أبطال الألعاب","ax:t:elite")],
+        [btn("🏆 نخبة أبطال الألعاب","ax:t:elite")],[btn("🏆 ترتيب كل لعبة","gm:boards:0")],
         [btn("🏅 تدرج الألقاب","ax:t:ladder"),btn("⭐ نقاطي ولقبي","ax:t:mine")],
         [btn("📅 المتصدرون أسبوعيًا","gm:top:week"),btn("🗓️ شهريًا","gm:top:month")],
         [btn("⚙️ إعدادات الألعاب","gm:settings")],[btn("⬅️ مركز خدمات الأعضاء","public:back")]])
@@ -141,7 +142,7 @@ async def point_to_live_card(s, current_message):
 def game_label(k):
     return A.label(k)
 def group_card(s):
-    item=s["item"];text=f"{game_label(s['kind'])} — مسابقة جماعية\nالسؤال {s['round']}/15 | أول إجابة تحسم السؤال | ✅ +3 / ❌ +1\n"
+    item=s["item"];text=f"{game_label(s['kind'])} — مسابقة جماعية\nالسؤال {s['round']}/15 | أول إجابة تحسم السؤال | ترتيب داخلي: ✅ +3 / ❌ +1\n"
     if s.get("previous"):text+=s["previous"]+"\n"
     text+="\n"+item.prompt
     pref=f"ax:g:{s['token']}:"
@@ -158,9 +159,24 @@ async def edit_old(s,text,markup=None):
         else:await s["bot"].edit_message_text(chat_id=s["cid"],message_id=s["mid"],text=text,reply_markup=markup)
     except BadRequest:pass
     except Exception:log.debug("Previous game card could not be edited")
-async def finish(s,message,query=None):
+def record_outcome(cid,event,game,names,participants,winners):
+    """One idempotent ledger result per participant; an empty winners set is a draw."""
+    for uid in participants:
+        won=uid in winners
+        pts=DRAW_POINTS if not winners else WIN_POINTS if won else LOSS_POINTS
+        CORE["game_record"](cid,event,uid,names.get(uid,"عضو"),game,pts,won)
+
+async def finish(s,message,query=None,completed_quiz=False):
     if SESSIONS.get(s["cid"]) is not s:return
     drop(s["cid"]);s["phase"]="finished"
+    if completed_quiz and len(s["scores"])>=2:
+        top=max(s["scores"].values());leaders={uid for uid,p in s["scores"].items() if p==top}
+        winners=leaders if len(leaders)==1 else set()
+        record_outcome(s["cid"],"group-result:"+s["id"],s["kind"],s["names"],s["scores"],winners)
+        if winners:message+=f"؛ الفائز {s['names'][next(iter(winners))]} (+3)، وبقية المشاركين (−1)."
+        else:message+="؛ تعادل في الصدارة، بلا زيادة أو خصم."
+    elif completed_quiz:
+        message+="؛ لم تكتمل منافسة بين مشاركين، بلا نقاط تصنيف."
     if query:await stop_ack(query)
     result=sorted(s["scores"].items(),key=lambda kv:-kv[1])[:10]
     text=f"🏁 {message}\n{game_label(s['kind'])}"
@@ -197,8 +213,8 @@ async def advance(s,message,won=False):
         if SESSIONS.get(s["cid"]) is s:drop(s["cid"])
         return
     s["previous"]=message;s["inactive"]=0 if won or s["attempts"] else s["inactive"]+1
-    if s["round"]>=15:return await finish(s,"اكتملت المسابقة من 15 سؤالًا")
     if s["inactive"]>=3:return await finish(s,"توقفت المسابقة بعد ثلاثة أسئلة بلا مشاركة")
+    if s["round"]>=15:return await finish(s,"اكتملت المسابقة من 15 سؤالًا",completed_quiz=True)
     # A short pause ensures all users can read the result before the next card.
     s["round"]+=1;s["phase"]="between"
     if won:delay=1.2
@@ -218,15 +234,14 @@ async def award(s,user,correct,q=None):
         return False
     s["phase"]="resolving";cancel(s)
     uid=user.id;name=A.uidname(user);s["attempts"].add(uid)
-    points=WIN_POINTS if correct else LOSS_POINTS
-    # Claim and record before the first await; no other answer can award this question.
-    CORE["game_record"](s["cid"],"group:"+s["token"],uid,name,s["kind"],points,correct)
+    points=QUESTION_CORRECT_POINTS if correct else QUESTION_WRONG_POINTS
+    # Claim before the first await; question points only affect this round.
     s["scores"][uid]=s["scores"].get(uid,0)+points;s["names"][uid]=name
     answer=s["item"].answer
     msg=(f"🏆 {name} — إجابة صحيحة! +{points} نقاط" if correct else f"❌ {name} — إجابة خاطئة. +{points} نقطة")+f"\n✅ الإجابة: {answer}"
     s["previous"]=msg
     if q:
-        try:await q.answer("إجابة صحيحة! +3" if correct else "إجابة خاطئة. +1")
+        try:await q.answer("إجابة صحيحة! +3 في ترتيب الجولة" if correct else "إجابة خاطئة. +1 في ترتيب الجولة")
         except Exception:pass
     if not current(s):return True
     await edit_old(s,msg,stop_kb(s))
@@ -258,7 +273,7 @@ async def start(up,ctx,kind):
 async def show_native(s):
     if not current(s):return
     s.update(phase="publishing",rolls={},token=token())
-    text=f"{game_label(s['kind'])} — تحدٍ جماعي لمدة 30 ثانية\nاضغط مشاركة مرة واحدة؛ أعلى نتيجة تفوز. عند التعادل يفوز الأسبق. الفائز +3 نقاط، وبقية المشاركين +1."
+    text=f"{game_label(s['kind'])} — تحدٍ جماعي لمدة 30 ثانية\nاضغط مشاركة مرة واحدة؛ أعلى نتيجة تفوز. عند التعادل يفوز الأسبق. الفائز +3 نقاط، وبقية المشاركين −1."
     try:
         msg=await s["bot"].send_message(chat_id=s["cid"],text=text,reply_markup=kb([
             [btn("🎯 شارك الآن",f"ax:g:{s['token']}:roll")],[btn("⏹ إيقاف",stop_key(s))]]))
@@ -274,14 +289,12 @@ async def waiting_finish(s):
 async def native_finish(s):
     if not current(s) or s["phase"]!="native":return
     s["phase"]="resolving"
-    if not s["rolls"]:return await finish(s,"لم يشارك أحد")
+    if len(s["rolls"])<2:return await finish(s,"لم تكتمل المنافسة؛ لا زيادة أو خصم")
     uid=max(s["rolls"],key=lambda u:s["rolls"][u])
     pts=s["rolls"][uid];name=s["names"][uid]
-    for player in s["rolls"]:
-        points=WIN_POINTS if player==uid else LOSS_POINTS
-        CORE["game_record"](s["cid"],"native:"+s["token"],player,s["names"][player],s["kind"],points,player==uid)
-        s["scores"][player]=points
-    await finish(s,f"🏆 الفائز {name} بنتيجة {pts}/{NATIVE[s['kind']][1]} (+3 نقاط؛ بقية المشاركين +1)")
+    record_outcome(s["cid"],"native-result:"+s["id"],s["kind"],s["names"],s["rolls"],{uid})
+    s["scores"].update(s["rolls"])
+    await finish(s,f"🏆 الفائز {name} بنتيجة {pts}/{NATIVE[s['kind']][1]} (+3 نقاط؛ بقية المشاركين −1)")
 async def callback(up,ctx,parts):
     q,user,chat=up.callback_query,up.effective_user,up.effective_chat
     if not A.groupchat(chat) or not user or user.is_bot:return await q.answer("المسابقة غير متاحة.",show_alert=True)
@@ -292,7 +305,7 @@ async def callback(up,ctx,parts):
     if act=="stop":
         if parts[2]!=s["id"] or not current(s):return await q.answer("انتهت هذه المسابقة.",show_alert=True)
         if user.id!=s["starter"]:return await q.answer("إيقاف المسابقة لمن بدأها فقط.",show_alert=True)
-        return await finish(s,"أوقف منشئ المسابقة الجولة؛ النقاط محفوظة",query=q)
+        return await finish(s,"أوقف منشئ المسابقة الجولة؛ لا نقاط تصنيف",query=q)
     if not await A.valid(ctx.bot,chat,user):return await q.answer("المسابقة غير متاحة.",show_alert=True)
     if not current(s) or s["token"]!=parts[2] or s["mid"]!=q.message.message_id:return await q.answer("انتهى السؤال. شارك في السؤال الجديد.",show_alert=True)
     if act=="join" and s["phase"]=="waiting":

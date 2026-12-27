@@ -41,7 +41,8 @@ class BankTests(unittest.IsolatedAsyncioTestCase):
         bank.install(self.db)
         self.bot=Bot();self.cid=-101;self.token="test-token";self.key=lobby.link_key(self.cid,self.token)
         async def valid(bot,chat,user):return (await bot.get_chat_member(chat.id,user.id)).status=="member"
-        self.app=NS(enabled=lambda cid:cid==self.cid and not getattr(self,"disabled",False),
+        self.recorded=[]
+        self.app=NS(CORE={"game_record":lambda *args:self.recorded.append(args)},enabled=lambda cid:cid==self.cid and not getattr(self,"disabled",False),
                     uidname=lambda u:u.full_name, valid=valid, live=live, lounge=lobby, db=lambda:self.db)
         self.patchers=[
             patch.object(live,"A",self.app),patch.object(live,"BOT",self.bot),
@@ -342,6 +343,22 @@ class BankTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["phase"],"finished")
         self.assertIsNone(result["winner"])
         self.assertIn("التعادل",result["notice"])
+        self.assertEqual({event[2]:event[5] for event in self.recorded},{1:0,2:0})
+
+    async def test_group_withdrawal_is_only_charged_once_and_winner_awarded(self):
+        await self.begin()
+        await self.play(2,"join")
+        await self.play(2,"close_page",closeMatch=self.room)
+        bank.finish(self.s,winner=1)
+        bank.finish(self.s,winner=1)
+        self.assertEqual([(r[1],r[2],r[5],r[6]) for r in self.recorded],
+                         [("bank:"+self.room,2,-1,False),("bank:"+self.room,1,3,True)])
+
+    async def test_waiting_expiry_has_no_ranking_score(self):
+        await self.begin()
+        self.s["deadline"]=time.monotonic()-1
+        await self.play(1)
+        self.assertEqual(self.recorded,[])
 
     async def test_group_waits_two_minutes_and_auto_starts_at_two_players(self):
         await self.begin()
