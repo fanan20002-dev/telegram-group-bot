@@ -31,10 +31,15 @@ def safe_text(value, default, limit):
     return html.escape((" ".join(str(value or "").split()) or default)[:limit])
 
 
-def greeting(user, rights, opened_at=None):
+def dated_heading(user, opened_at=None):
     local = (opened_at or datetime.now(_RIYADH)).astimezone(_RIYADH)
     name = safe_text(user.first_name, "ضيفنا", 120)
     date = f"{_DAYS[local.weekday()]}، {local.day} {_MONTHS[local.month-1]} {local.year}".translate(_DIGITS)
+    return (f"🛡️ <b>أهلًا بك يا {name} في درع القروبات | حماية وخدمات</b>\n\n"
+            f"📅 <b>التاريخ:</b> {date}")
+
+
+def greeting(user, rights, opened_at=None):
     groups = []
     for label, permissions in rights:
         allowed = list(dict.fromkeys(p for p in permissions if p))
@@ -53,8 +58,7 @@ def greeting(user, rights, opened_at=None):
             size += len(line)
         details = "\n\n🔐 <b>صلاحياتك الحالية</b>\n" + "\n".join(lines)
     return (
-        f"🛡️ <b>أهلًا بك يا {name} في درع القروبات | حماية وخدمات</b>\n\n"
-        f"📅 <b>التاريخ:</b> {date}\n\n"
+        dated_heading(user, opened_at) + "\n\n"
         "يسعدنا وجودك ضمن فريق الإدارة والإشراف. من لوحة التحكم، تقدر تدير قروباتك "
         "وتتابع التنبيهات والسجلات حسب الصلاحيات الممنوحة لك."
         + details + "\n\n⚙️ <b>لفتح لوحة الإدارة:</b> /panel"
