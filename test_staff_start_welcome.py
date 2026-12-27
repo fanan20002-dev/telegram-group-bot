@@ -70,11 +70,13 @@ def test_private_start_does_not_expose_staff_text_to_ordinary_members():
             await scope["start"](u,Obj(args=[],bot=Obj(username="bot")))
             reply.assert_awaited_once()
             text = reply.await_args.args[0]
-            assert ("يا خالد" in text) == expected
+            assert "يا خالد" in text and "التاريخ:" in text
+            assert ("فريق الإدارة والإشراف" in text) == expected
             assert "الخدمات العامة" in text
             if uid == 21:
                 assert "<b>ملتقى:</b> إدارة الأعضاء" in text
                 assert "مغلق" not in text and "خارجي" not in text and "unknown" not in text
             if uid == 20:
-                assert text == scope["MADAR_INTRO_TEXT"]
+                assert "صلاحياتك الحالية" not in text and "/panel" not in text
+                assert "الترحيب العام" not in text
     asyncio.run(run())

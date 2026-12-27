@@ -4391,14 +4391,17 @@ async def start(update, context):
                 f"🆘 الدعم الفني — {group_row[0] if group_row else support_chat_id}\nاكتب وصف المشكلة التي تواجهها مع البوت. أرسل /cancel للإلغاء."
             )
             return
-        intro_text = MADAR_INTRO_TEXT
+        intro_body = MADAR_INTRO_TEXT.split("\n", 1)[1].lstrip("\n").replace(
+            ">مدار القروبات</a>", ">درع القروبات</a>", 1
+        )
+        heading = staff_start_welcome.dated_heading(update.effective_user)
         try:
             eligible, rights = await staff_start_permissions(context.bot, update.effective_user.id)
             if eligible:
-                intro_text = (staff_start_welcome.greeting(update.effective_user, rights)
-                              + "\n\n" + MADAR_INTRO_TEXT.split("\n", 1)[1])
+                heading = staff_start_welcome.greeting(update.effective_user, rights)
         except Exception:
             log.exception("Could not determine staff welcome for /start")
+        intro_text = heading + "\n\n" + intro_body
         await update.effective_message.reply_text(
             intro_text,
             parse_mode="HTML",
