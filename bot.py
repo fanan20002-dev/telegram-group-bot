@@ -17,6 +17,7 @@ import httpx
 import group_memory
 import staff_security
 import group_media_policy
+import moderation_register
 import backup_security
 from collections import defaultdict, deque
 from datetime import datetime, timezone, timedelta
@@ -445,6 +446,7 @@ db.execute("""CREATE TABLE IF NOT EXISTS automatic_role_suspensions(
     payload_json TEXT NOT NULL DEFAULT '{}', restore_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
     PRIMARY KEY(chat_id,user_id,source)
 )""")
+moderation_register.install(db)
 db.execute("""CREATE TABLE IF NOT EXISTS warning_weekly_reports(
     chat_id INTEGER NOT NULL, week_start TEXT NOT NULL, sent_at TEXT NOT NULL,
     PRIMARY KEY(chat_id,week_start)
@@ -1809,7 +1811,7 @@ def external_group_cap_enabled(chat_id, capability):
     return bool(cap[0]) if cap else True
 
 
-def record_member_violation(chat_id, user, reason, abusive=False, media_violation=False):
+def record_member_violation(chat_id, user, reason, abusive=False, media_violation=False, occurred_at=None):
     """Keep separate group-local strike counters for abusive language and prohibited media."""
     uid = int(getattr(user, "id", 0) or 0)
     if not uid:
@@ -1825,7 +1827,8 @@ def record_member_violation(chat_id, user, reason, abusive=False, media_violatio
         reasons = json.loads(row[3] or "[]") if row else []
     except Exception:
         reasons = []
-    reasons.append({"reason": reason[:120], "at": now(), "type": "abusive" if abusive else ("media" if media_violation else "other")})
+    violation_at = occurred_at or now()
+    reasons.append({"reason": reason[:120], "at": violation_at, "type": "abusive" if abusive else ("media" if media_violation else "other")})
     reasons = reasons[-50:]
     db.execute("""INSERT INTO member_violations(chat_id,user_id,display_name,username,warning_count,abuse_count,media_violation_count,last_reason,reasons_json,last_at)
         VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(chat_id,user_id) DO UPDATE SET
@@ -1833,7 +1836,7 @@ def record_member_violation(chat_id, user, reason, abusive=False, media_violatio
         abuse_count=excluded.abuse_count, media_violation_count=excluded.media_violation_count,
         last_reason=excluded.last_reason, reasons_json=excluded.reasons_json, last_at=excluded.last_at""",
         (chat_id, uid, getattr(user, "full_name", "") or "عضو", getattr(user, "username", "") or "",
-         count, abuse_count, media_count, reason[:120], json.dumps(reasons, ensure_ascii=False), now()))
+         count, abuse_count, media_count, reason[:120], json.dumps(reasons, ensure_ascii=False), violation_at))
     db.commit()
     return count, abuse_count, media_count
 
@@ -1920,10 +1923,10 @@ async def notify_media_policy_creator(context, chat, user, message):
 
 _media_penalties_in_flight = set()
 
-async def register_warning_and_enforce(context, chat, user, reason, abusive=False, media_violation=False, delivery=None):
+async def register_warning_and_enforce(context, chat, user, reason, abusive=False, media_violation=False, delivery=None, occurred_at=None):
     """Keep separate group-local counts; restrict on the second media/link strike."""
     warning_count, abuse_count, media_count = record_member_violation(
-        chat.id, user, reason, abusive=abusive, media_violation=media_violation
+        chat.id, user, reason, abusive=abusive, media_violation=media_violation, occurred_at=occurred_at
     )
     muted_until = None
     already_active = db.execute("SELECT muted_until,status FROM automatic_mutes WHERE chat_id=? AND user_id=?", (chat.id, user.id)).fetchone()
@@ -1971,18 +1974,18 @@ async def register_warning_and_enforce(context, chat, user, reason, abusive=Fals
             db.execute("""INSERT INTO automatic_mutes(chat_id,user_id,muted_until,reason,warning_count,status,created_at,updated_at,original_permissions_json)
                 VALUES(?,?,?,?,?,'active',?,?,?) ON CONFLICT(chat_id,user_id) DO UPDATE SET
                 muted_until=excluded.muted_until,reason=excluded.reason,warning_count=excluded.warning_count,
-                status='active',updated_at=excluded.updated_at,original_permissions_json=excluded.original_permissions_json""",
-                (chat.id,user.id,muted_until,reason[:200],warning_count,now(),now(),original_permissions_json))
+                status='active',created_at=excluded.created_at,updated_at=excluded.updated_at,original_permissions_json=excluded.original_permissions_json""",
+                (chat.id,user.id,muted_until,reason[:200],warning_count,occurred_at or now(),now(),original_permissions_json))
             db.commit()
             penalty_applied = True
             log_action(chat.id, user.id, 'automatic_restriction_14_days', f'warning_count={warning_count}; until={muted_until}; reason={reason[:150]}')
         except Exception as exc:
             log.warning("Automatic 14-day restriction failed chat=%s user=%s (%s)", chat.id, user.id, type(exc).__name__)
             muted_until = None
-            if media_violation:
+            if media_violation or abusive:
                 await notify_media_policy_creator(
                     context, chat, user,
-                    "بلغ العضو حد الإنذارين، لكن تعذّر تقييده. تحقق من صلاحية «تقييد الأعضاء» للبوت.",
+                    f"بلغ العضو {'حد الإنذارات الثلاثة للألفاظ' if abusive else 'حد الإنذارين'}, لكن تعذّر تقييده. تحقق من صلاحية «تقييد الأعضاء» للبوت.",
                 )
             else:
                 try:
@@ -2021,18 +2024,15 @@ async def register_warning_and_enforce(context, chat, user, reason, abusive=Fals
     if penalty_applied and media_violation:
         await notify_media_policy_creator(
             context, chat, user,
-            f"تم تقييد العضو عن الكتابة لمدة 14 يومًا بعد بلوغ حد الإنذارين. آخر مخالفة: {reason[:150]}.",
+            f"تم تقييد العضو عن الكتابة لمدة 14 يومًا بعد بلوغ حد الإنذارين. آخر مخالفة: {reason[:150]}. "
+            f"وقت المخالفة بتوقيت السعودية: {moderation_register.saudi_date(occurred_at or now())}.",
         )
-    elif penalty_applied:
-        public_reason = "استنفاد الإنذارات الثلاثة للألفاظ المخالفة"
-        notice = (f"🔒 <b>إشعار إداري | تنفيذ العقوبة</b>\n\n"
-                  f"👤 العضو: {format_public_user(user)}\n"
-                  f"📌 السبب: {html.escape(public_reason)}\n\n"
-                  "تم إيقاف العضو عن الكتابة وقفل صلاحياته لمدة <b>14 يومًا</b> وفق قوانين القروب.")
-        try:
-            await context.bot.send_message(chat_id=chat.id, text=notice, parse_mode="HTML", disable_web_page_preview=True)
-        except Exception as exc:
-            log.warning("Public penalty notice failed chat=%s user=%s (%s)", chat.id, user.id, type(exc).__name__)
+    elif penalty_applied and abusive:
+        await notify_media_policy_creator(
+            context, chat, user,
+            f"تم تقييد العضو عن الكتابة لمدة 14 يومًا بعد ثلاثة إنذارات. السبب: {reason}. "
+            f"وقت المخالفة بتوقيت السعودية: {moderation_register.saudi_date(occurred_at or now())}.",
+        )
     return warning_count, abuse_count, bool(muted_until)
 
 
@@ -2253,23 +2253,33 @@ def normalized_arabic_text(value):
     return value.translate(str.maketrans({"أ":"ا","إ":"ا","آ":"ا","ى":"ي","ؤ":"و","ئ":"ي","ة":"ه"}))
 
 
-BAD_WORD_PATTERNS = (
-    "كلب", "حيوان", "حمار", "كل زق", "حماره", "حيوانه"
+BAD_WORD_PATTERNS = ("قليل أدب", "كلب", "حيوان", "حمار", "كل زق", "حماره", "حيوانه")
+_ABUSE_PATTERNS = tuple(
+    (phrase, re.compile(r"(?<!\w)" + r"[\W_]+".join(re.escape(word) for word in normalized_arabic_text(phrase).split()) + r"(?!\w)"))
+    for phrase in BAD_WORD_PATTERNS
 )
 
 
 def detect_abusive_language(text):
-    normalized = normalized_arabic_text(text)
-    if not normalized:
-        return ""
-    for phrase in BAD_WORD_PATTERNS:
-        needle = normalized_arabic_text(phrase)
-        if " " in needle:
-            if needle in normalized:
-                return phrase
-        elif re.search(r"(?<![\w])" + re.escape(needle) + r"(?![\w])", normalized, flags=re.UNICODE):
-            return phrase
-    return ""
+    normalized = normalized_arabic_text(text).replace("ـ", "")
+    return next((phrase for phrase, pattern in _ABUSE_PATTERNS if pattern.search(normalized)), "")
+
+
+async def enforce_abusive_language(context, chat, msg):
+    user = msg.from_user
+    if not user or user.is_bot or getattr(msg, "sender_chat", None):
+        return False
+    if not detect_abusive_language(msg.text or msg.caption or ""):
+        return False
+    try:
+        await msg.delete()
+    except Exception as exc:
+        log.info("Abusive message deletion failed chat=%s (%s)", chat.id, type(exc).__name__)
+    event_time = moderation_register.stamp(getattr(msg, "edit_date", None) or getattr(msg, "date", None))
+    await register_warning_and_enforce(
+        context, chat, user, moderation_register.ABUSE_LABEL, abusive=True, occurred_at=event_time or None,
+    )
+    return True
 
 
 async def send_member_mass_mention(bot, chat_id):
@@ -2999,6 +3009,7 @@ def external_owner_group_markup(uid, chat_id):
     if game_can_manage(uid,chat_id):
         rows.append([InlineKeyboardButton("🎮 إعدادات الألعاب",callback_data=f"ga:group:{chat_id}")])
     if owner_view:
+        rows.append([InlineKeyboardButton("📋 سجل العقوبات",callback_data=f"penaltyreg:{chat_id}:ban:0")])
         rows.append([InlineKeyboardButton("👑 معلومات المالك والنائب",callback_data=f"xowner_role_owner:{chat_id}")])
         rows.append([InlineKeyboardButton("👑 إدارة نائب القروب ومنح/سحب الصلاحيات",callback_data=f"xowner_staff:{chat_id}")])
         rows.append([InlineKeyboardButton("👮 إدارة المشرفين والمدراء",callback_data=f"xowner_staff:{chat_id}")])
@@ -4207,9 +4218,87 @@ MADAR_INTRO_TEXT = (
 )
 
 
+async def penalty_registry_title(bot, uid, chat_id):
+    """The private registry is available to the current Telegram creator only."""
+    row = db.execute(
+        "SELECT title FROM external_group_control WHERE chat_id=? AND is_member=1 AND enabled=1",
+        (chat_id,),
+    ).fetchone()
+    if not row or chat_id >= 0:
+        return None
+    try:
+        member = await bot.get_chat_member(chat_id=chat_id, user_id=uid)
+        if member.status == "creator":
+            return row[0] or str(chat_id)
+    except Exception:
+        pass
+    return None
+
+
+def penalty_registry_view(chat_id, title, tab, page):
+    page = min(max(page,0),1000)
+    size = moderation_register.PAGE_SIZE
+    items = moderation_register.page(db,chat_id,tab,page*size)
+    labels = {"ban":"⛔ المحظورون", "mute":"🔇 المقيّدون عن الكتابة"}
+    lines = [f"📋 سجل العقوبات | {title[:100]}", labels[tab], "جميع الأوقات بتوقيت السعودية."]
+    for uid, name, reason, when, until in items[:size]:
+        lines.append(f"{name[:100] or 'عضو غير مسجّل الاسم'} • ID: {uid}\n"
+                     f"السبب: {(reason or 'غير مسجّل')[:170]}\n"
+                     f"تاريخ ووقت المخالفة: {moderation_register.saudi_date(when)}" +
+                     (f"\nينتهي: {moderation_register.saudi_date(until)}" if until else ""))
+    if not items:
+        lines.append("لا توجد عقوبات نشطة مسجّلة في هذه الصفحة.")
+    rows = [[InlineKeyboardButton(label, callback_data=f"penaltyreg:{chat_id}:{key}:0") for key,label in labels.items()]]
+    navigation=[]
+    if page:
+        navigation.append(InlineKeyboardButton("⬅️ السابق",callback_data=f"penaltyreg:{chat_id}:{tab}:{page-1}"))
+    if len(items)>size and page<1000:
+        navigation.append(InlineKeyboardButton("التالي ➡️",callback_data=f"penaltyreg:{chat_id}:{tab}:{page+1}"))
+    if navigation:
+        rows.append(navigation)
+    rows.append([InlineKeyboardButton("🔄 تحديث",callback_data=f"penaltyreg:{chat_id}:{tab}:{page}"),
+                 InlineKeyboardButton("⬅️ لوحة البوت",callback_data="home")])
+    return "\n\n".join(lines), InlineKeyboardMarkup(rows)
+
+
+async def penalty_registry_private(update, context, chat_id):
+    if update.effective_chat.type != ChatType.PRIVATE:
+        return
+    title=await penalty_registry_title(context.bot,update.effective_user.id,chat_id)
+    if not title:
+        await update.effective_message.reply_text("⛔ سجل العقوبات متاح لمالك القروب فقط، بعد التحقق من ملكيته في تيليجرام.")
+        return
+    text, keyboard=penalty_registry_view(chat_id,title,"ban",0)
+    await update.effective_message.reply_text(text,reply_markup=keyboard,disable_web_page_preview=True)
+
+
+async def penalties_cmd(update, context):
+    chat=update.effective_chat
+    if chat.type == ChatType.PRIVATE:
+        try: chat_id=int(context.args[0])
+        except (IndexError, ValueError):
+            await update.effective_message.reply_text("اكتب /penalties داخل قروبك لفتح سجل العقوبات في خاص البوت.")
+            return
+        await penalty_registry_private(update,context,chat_id)
+    elif chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+        title=await penalty_registry_title(context.bot,update.effective_user.id,chat.id)
+        if not title:
+            await update.effective_message.reply_text("⛔ سجل العقوبات لمالك القروب فقط.")
+            return
+        await update.effective_message.reply_text(
+            "السجل خاص بمالك القروب، ولا تظهر بياناته هنا.",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📋 افتح سجل العقوبات في الخاص",
+                url=f"https://t.me/{context.bot.username}?start=penalties_{chat.id}")]]),
+        )
+
+
 async def start(update, context):
     remember_delegated_user(update.effective_user)
     if update.effective_chat.type == ChatType.PRIVATE:
+        if context.args and context.args[0].startswith("penalties_"):
+            try: chat_id=int(context.args[0].split("_",1)[1])
+            except ValueError: return await update.effective_message.reply_text("الرابط غير صحيح.")
+            return await penalty_registry_private(update,context,chat_id)
         if context.args and context.args[0].startswith("memory_"):
             return await group_memory.launch(update, context, DB_PATH, context.args[0])
         if context.args and context.args[0].startswith("lounge_"):
@@ -5800,27 +5889,35 @@ def message_has_link(msg):
     return False
 
 
-def local_media_exemption(uid, chat_id):
+def local_moderation_exemption(uid, chat_id):
     return bool(is_owner(uid) or is_deputy_owner(uid)
                 or is_general_manager(uid) or is_protection_manager(uid)
-                or can_use_capability(uid, "media_links", chat_id)
-                or external_owner_can(uid, chat_id, "media_links")
                 or group_role(chat_id, uid) in ("مشرف", "مشرف عام", "مدير", "مدير عام"))
 
 
+def member_can_post_media(uid, chat_id):
+    return bool(can_use_capability(uid, "media_links", chat_id)
+                or external_owner_can(uid, chat_id, "media_links"))
+
+
 async def command_media_filter(update, context):
-    """Detect links attached to commands without changing other command behavior."""
+    """Apply content rules to command arguments, without changing normal commands."""
     msg, chat = update.message, update.effective_chat
     user = msg.from_user if msg else None
-    if not chat or not user or user.is_bot or not message_has_link(msg):
+    if not chat or not user or user.is_bot:
+        return
+    if not message_has_link(msg) and not detect_abusive_language(msg.text or ""):
         return
     register_group(chat)
     external = external_group_info(chat.id)
     if external and external[0] and not external_group_active(chat.id):
         return
-    if local_media_exemption(user.id, chat.id) or await is_telegram_group_admin(context.bot, user.id, chat.id):
+    if local_moderation_exemption(user.id, chat.id) or await is_telegram_group_admin(context.bot, user.id, chat.id):
         return
-    await enforce_member_media_policy(context, chat, msg, get_settings(chat.id))
+    if not member_can_post_media(user.id, chat.id):
+        if await enforce_member_media_policy(context, chat, msg, get_settings(chat.id)):
+            return
+    await enforce_abusive_language(context, chat, msg)
 
 
 async def enforce_member_media_policy(context, chat, msg, settings, *, edited=False):
@@ -5862,7 +5959,8 @@ async def enforce_member_media_policy(context, chat, msg, settings, *, edited=Fa
             recent.pop(next(iter(recent)), None)
     reason = f"{'تعديل رسالة لإضافة' if edited else 'نشر'} {description} بدون صلاحية"
     log_action(chat.id, user.id, "media_policy_deleted", reason)
-    await register_warning_and_enforce(context, chat, user, reason, media_violation=True)
+    await register_warning_and_enforce(context, chat, user, reason, media_violation=True,
+        occurred_at=moderation_register.stamp(getattr(msg, "edit_date", None) or getattr(msg, "date", None)) or None)
     return True
 
 
@@ -5897,6 +5995,7 @@ def group_controls_markup(chat_id):
     for field,label in features:
         active = group_feature_enabled(chat_id, field)
         rows.append([InlineKeyboardButton(("🟢 مفعّل — اضغط للإيقاف: " if active else "⚪ متوقف — اضغط للتشغيل: ") + label, callback_data=f"gctrl_toggle:{chat_id}:{field}")])
+    rows.append([InlineKeyboardButton("📋 سجل العقوبات",callback_data=f"penaltyreg:{chat_id}:ban:0")])
     rows.append([InlineKeyboardButton("🔐 الموافقة المسبقة إلزامية لهذا القروب", callback_data="noop")])
     rows.append([InlineKeyboardButton("🔗 إنشاء رابط طلب انضمام", callback_data=f"gctrl_link:{chat_id}")])
     rows.append([InlineKeyboardButton("⬅️ اختيار قروب آخر", callback_data="group_controls"), InlineKeyboardButton("🏠 الرئيسية", callback_data="home")])
@@ -6564,7 +6663,7 @@ async def message_filter(update, context):
         db.commit()
     # السماح بالنشر للمسؤولين المحليين أو لمن مُنح صلاحية نشر الروابط والوسائط صراحةً.
     # صلاحية إدارة الحماية وحدها لا تعفي من فلتر المحتوى.
-    if local_media_exemption(uid, chat.id):
+    if local_moderation_exemption(uid, chat.id):
         return
     if msg.from_user and not msg.from_user.is_bot:
         try:
@@ -6574,23 +6673,13 @@ async def message_filter(update, context):
             # Fail closed: if Telegram admin status cannot be checked, continue normal filtering.
             log.debug("تعذر التحقق من صلاحية مشرف Telegram %s في %s: %s", uid, chat.id, exc)
     s = get_settings(chat.id)
-    if await enforce_member_media_policy(context, chat, msg, s):
+    media_allowed = member_can_post_media(uid, chat.id)
+    if not media_allowed and await enforce_member_media_policy(context, chat, msg, s):
         return
-    if not external_group_cap_enabled(chat.id, "protection"):
+    if await enforce_abusive_language(context, chat, msg):
         return
-    # Abusive-language filter runs only after exempt owners, local staff and Telegram admins return above.
-    if (msg.from_user and not msg.from_user.is_bot
-            and external_group_cap_enabled(chat.id, "protection")):
-        abusive_word = detect_abusive_language(msg.text or msg.caption or "")
-        if abusive_word:
-            try:
-                await msg.delete()
-            except Exception as exc:
-                log.info("Abusive message deletion failed chat=%s user=%s: %s", chat.id, uid, exc)
-            await register_warning_and_enforce(
-                context, chat, msg.from_user, f"لفظ مسيء: {abusive_word}", abusive=True
-            )
-            return
+    if media_allowed or not external_group_cap_enabled(chat.id, "protection"):
+        return
 
     if s.get("flood", 0) and msg.from_user and not msg.from_user.is_bot:
         key = (chat.id, uid)
@@ -6674,7 +6763,7 @@ async def edited_filter(update, context):
     external_info = external_group_info(chat.id)
     if external_info and external_info[0] and not external_group_active(chat.id):
         return
-    exempt = local_media_exemption(uid, chat.id)
+    exempt = local_moderation_exemption(uid, chat.id)
     if not exempt:
         try:
             if await is_telegram_group_admin(context.bot, uid, chat.id):
@@ -6683,7 +6772,10 @@ async def edited_filter(update, context):
             log.debug("تعذر التحقق من صلاحية مشرف Telegram عند تعديل رسالة %s في %s: %s",
                       uid, chat.id, exc)
 
-    if not exempt and await enforce_member_media_policy(context, chat, msg, get_settings(chat.id), edited=True):
+    if not exempt and not member_can_post_media(uid, chat.id) and await enforce_member_media_policy(context, chat, msg, get_settings(chat.id), edited=True):
+        return
+
+    if not exempt and await enforce_abusive_language(context, chat, msg):
         return
 
     # Preserve the existing edit-lock behavior for non-exempt users.
@@ -7057,6 +7149,10 @@ async def chat_member_handler(update, context):
     new = cm.new_chat_member.status
     member = cm.new_chat_member.user
     membership_actor = getattr(cm, "from_user", None)
+    try:
+        moderation_register.observe(db, cm)
+    except sqlite3.Error:
+        log.exception("Could not record a Telegram moderation event")
     # Keep the directory count and timestamps synchronized with Telegram membership events.
     try:
         await sync_group_link_record(context.bot, chat_id, member_event=True)
@@ -16480,6 +16576,31 @@ async def _callback_impl(update, context):
         rows=[[InlineKeyboardButton(f"📍 {title or chat_id}",callback_data=f"warnings_grant_group:{chat_id}")] for chat_id,title in groups[:60]]
         rows.append([InlineKeyboardButton("⬅️ مركز الإنذارات",callback_data="warnings_center")])
         await q.edit_message_text("اختر القروب الذي تريد منح الإنذار فيه:",reply_markup=InlineKeyboardMarkup(rows)); return
+    if data.startswith("penaltyreg:"):
+        try:
+            _,raw_chat,tab,raw_page=data.split(":")
+            target_chat, page = int(raw_chat), int(raw_page)
+            if tab not in ("ban","mute") or not 0<=page<=1000:
+                raise ValueError
+        except (ValueError, TypeError):
+            await safe_callback_answer(q,"بيانات السجل غير صحيحة.",show_alert=True)
+            return
+        if update.effective_chat.type != ChatType.PRIVATE:
+            await safe_callback_answer(q,"افتح سجل العقوبات في خاص البوت.",show_alert=True)
+            return
+        title=await penalty_registry_title(context.bot,uid,target_chat)
+        if not title:
+            await safe_callback_answer(q,"السجل متاح لمالك هذا القروب فقط.",show_alert=True)
+            return
+        text, keyboard=penalty_registry_view(target_chat,title,tab,page)
+        await safe_callback_answer(q)
+        try:
+            await q.edit_message_text(text,reply_markup=keyboard,disable_web_page_preview=True)
+        except BadRequest as exc:
+            if "message is not modified" not in str(exc).lower():
+                raise
+        return
+
     if data.startswith("warnings_grant_group:"):
         try: target_chat=int(data.split(":",1)[1])
         except ValueError: await safe_callback_answer(q,"معرّف القروب غير صحيح.",show_alert=True); return
@@ -21358,7 +21479,7 @@ def main():
         "addmanager": addmanager, "delmanager": delmanager, "managers": managers,
         "id": id_cmd, "idgroup": idgroup, "monitor": monitor_cmd, "badges": badges_cmd, "badge_remove": badge_remove_cmd,
         "memberpoints": member_points_cmd, "membertop": member_top_cmd, "givepoints": give_member_points_cmd, "setmembertitle": set_member_title_cmd,
-        "ban": ban, "unban": unban, "kick": kick, "mute": mute, "unmute": unmute, "warn": warn_cmd,
+        "ban": ban, "unban": unban, "kick": kick, "mute": mute, "unmute": unmute, "warn": warn_cmd, "penalties": penalties_cmd,
         "muted": muted_cmd, "unmuteall": unmuteall_cmd, "del": del_cmd, "pin": pin,
         "alerts": alerts, "logs": logs_cmd, "settings": settings_cmd, "locks": locks,
         "archive": archive_cmd, "archive_on": archive_on, "archive_off": archive_off,

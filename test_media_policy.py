@@ -1,5 +1,6 @@
 """Exercise the Telegram handlers with synthetic updates and isolated storage."""
 import asyncio
+from datetime import datetime,timezone,timedelta
 import os
 from pathlib import Path
 import subprocess
@@ -30,7 +31,8 @@ class FakeTelegram:
         self.no_restrict = False
 
     async def get_chat_member(self, chat_id, user_id):
-        return NS(status="administrator" if user_id in self.admin_ids else "member")
+        return NS(status=("creator" if self.creators.get(chat_id)==user_id else
+                          "administrator" if user_id in self.admin_ids else "member"))
 
     async def get_chat(self, chat_id):
         from telegram import ChatPermissions
@@ -100,10 +102,13 @@ class MediaPolicyTests(unittest.TestCase):
 
         contexts = {g.id:NS(bot=tg,chat_data={}) for g in groups}
         serial = 0
-        async def send(g, uid=501, edited=False, command=False, **new):
+        async def send(g, uid=501, edited=False, command=False, display=None, **new):
             nonlocal serial
             serial += 1
-            msg = Message(from_user=actor(uid), message_id=serial, delete_fails=False, deletions=0)
+            user = actor(uid)
+            if display:
+                user.full_name=display
+            msg = Message(from_user=user, message_id=serial, delete_fails=False, deletions=0)
             for key,val in new.items():
                 setattr(msg,key,val)
             update = NS(message=msg, effective_message=msg, effective_chat=g, edited_message=msg)
@@ -150,6 +155,47 @@ class MediaPolicyTests(unittest.TestCase):
         await send(external,uid=508,photo=[1])
         await send(external,uid=508,video=1)
         self.assertTrue(any(cid==external.id and "تعذّر تقييده" in text for cid,text in tg.sent))
+
+        # Abuse is a distinct counter, including when media and ordinary protection are independent.
+        await send(external,uid=509,text="أهلًا",display="الاسم الأول")
+        await send(external,uid=509,text="أهلًا",display="الاسم الجديد")
+        await send(external,uid=509,text="أهلًا",display="الاسم الجديد")
+        updates = [t for cid,t in tg.sent if cid==external.id and "تم تحديث بيانات عضو" in t]
+        self.assertEqual(len(updates),1)
+        self.assertIn("الاسم الأول",updates[0])
+        self.assertIn("الاسم الجديد",updates[0])
+        tg.no_restrict = tg.no_dm = False
+        prior = len(tg.restricted)
+        for phrase in ("قليل أدب","كل زق","كلب","حمار","حيوان"):
+            self.assertTrue(b.detect_abusive_language(phrase))
+        self.assertFalse(b.detect_abusive_language("كلابك وحقولها"))
+        event = datetime.now(timezone.utc) - timedelta(minutes=1)
+        await send(external,uid=510,text="يا قليل   أدب")
+        await send(external,uid=510,edited=True,text="يا حمار")
+        self.assertEqual(len(tg.restricted),prior)
+        await send(external,uid=510,text="كُــلْ زق",date=event)
+        self.assertEqual(len(tg.restricted),prior+1)
+        self.assertEqual(count(external,510),0)
+        self.assertTrue(any(cid==901 and "ثلاثة إنذارات" in t and "وقت المخالفة" in t for cid,t in tg.sent))
+        self.assertTrue(any(cid==external.id and "ألفاظ بذيئة وعدم احترام القروب" in t for cid,t in tg.sent))
+        observed = b.moderation_register
+        change = NS(chat=external,date=event,old_chat_member=NS(status="member"),
+                    new_chat_member=NS(status="kicked",user=actor(520)))
+        observed.observe(db,change)
+        self.assertTrue(any(row[0]==520 and row[1]=="Member 520" for row in observed.page(db,external.id,"ban")))
+        self.assertFalse(any(row[0]==520 for row in observed.page(db,internal.id,"ban")))
+        mute_view,_=b.penalty_registry_view(external.id,"External","mute",0)
+        self.assertIn("ألفاظ بذيئة وعدم احترام القروب",mute_view)
+        self.assertIn(observed.saudi_date(event.isoformat()),mute_view)
+        self.assertIn("ID: 510",mute_view)
+        self.assertIsNone(await b.penalty_registry_title(tg,987,external.id))  # installer isn't owner
+        self.assertIsNone(await b.penalty_registry_title(tg,900,external.id))
+        self.assertEqual(await b.penalty_registry_title(tg,901,external.id),"External")
+        change.old_chat_member=change.new_chat_member
+        change.new_chat_member=NS(status="left",user=actor(520))
+        change.date=event+timedelta(seconds=1)
+        observed.observe(db,change)
+        self.assertFalse(any(row[0]==520 for row in observed.page(db,external.id,"ban")))
 
 
 if __name__=="__main__":
