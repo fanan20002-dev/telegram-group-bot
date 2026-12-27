@@ -34,3 +34,5 @@ dialog::backdrop{background:#061722c5}dialog h2{margin:0}dialog ol{padding-inlin
 .frame.danger::after,.frame.boost::after{content:"";position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 34px #e8595c68}
 .frame.boost::after{box-shadow:inset 0 0 37px #ffd06e80}
 .controls .danger-label{color:#ffafa5;font-weight:800}.controls .boost-label{color:#ffe5a1;font-weight:800}
+
+.render-options{display:flex;align-items:center;gap:7px;margin-bottom:8px;color:var(--dim)}.render-options button{white-space:nowrap}

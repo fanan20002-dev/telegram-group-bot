@@ -51,7 +51,7 @@ def test_group_lounge_invite_is_posted_once_roles_and_verified_links():
 
 
 def test_delivered_mini_app_assets_and_entry_buttons():
-    for route in ("/seal/","/seal/main.js","/seal/style.css","/seal/scene.js","/seal/engine.js","/seal/water.webp"):
+    for route in ("/seal/","/seal/main.js","/seal/style.css","/seal/scene.js","/seal/engine.js","/seal/water.webp","/seal/ice.webp"):
         file,ctype=student_web.ASSETS[route]
         assert (student_web.BASE/file).stat().st_size>100
     home=(student_web.BASE/"arcade_lobby.html").read_text()

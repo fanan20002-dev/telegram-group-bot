@@ -30,6 +30,7 @@ test("all thirty deterministic distinct stages are fully connected and ramp diff
     }
     assert.equal(s.collectibles.size,9+stage);
     assert.ok(s.collectibles.has(s.gold));
+    assert.equal(s.grid[1][2],0);assert.equal(s.grid[2][1],0);
     const special=[s.start,s.exit,...s.spawns];
     assert.equal(new Set(special.map(p=>p.y*s.width+p.x)).size,4);
     for(const p of special)assert.equal(s.collectibles.has(p.y*s.width+p.x),false);

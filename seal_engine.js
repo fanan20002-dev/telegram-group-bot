@@ -62,6 +62,8 @@
       const at=rng(walls.length),{x,y}=walls.splice(at,1)[0];
       grid[y][x]=0;
     }
+    // The first intersection always gives two escape routes.
+    grid[1][2]=0;grid[2][1]=0;
     const {d,queue}=distances(s,start);
     const exit=position(s,queue[queue.length-1]);
     const far=Math.max(10,Math.floor(d[key(s,exit)]*.55));

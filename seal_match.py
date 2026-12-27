@@ -74,6 +74,7 @@ def layout(stage=1):
     for _ in range(min(len(walls), max(4, math.floor(len(walls) * .42 + .5)))):
         x, y = walls.pop(rng(len(walls)))
         grid[y][x] = 0
+    grid[1][2] = grid[2][1] = 0  # Two initial escape routes, matching the browser.
     dist, order = _distances(s,start)
     exit_id = order[-1]
     far = max(10, math.floor(dist[exit_id] * .55))
