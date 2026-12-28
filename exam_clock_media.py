@@ -26,7 +26,7 @@ def assets():
     return bg, glyphs
 
 
-def card_jpeg(minute):
+def card_image(minute):
     """Creates a small JPEG; callers reuse the Telegram file ID within each tick."""
     bg, glyphs = assets()
     out = bg.copy()
@@ -44,6 +44,22 @@ def card_jpeg(minute):
     x = (1280-mask.width)//2
     y = 474-mask.height//2
     out.paste(COLOR, (x, y, x+mask.width, y+mask.height), mask)
+    return out
+
+def card_jpeg(minute):
     buf = BytesIO()
-    out.save(buf, "JPEG", quality=86, optimize=True)
+    card_image(minute).save(buf, "JPEG", quality=86, optimize=True)
+    return buf.getvalue()
+
+def card_gif(minute):
+    """Two same-media animation frames: the measured number stays red and steady."""
+    still = card_image(minute)
+    alternate = still.copy()
+    # Subtle status-accent pulse, without simulating elapsed seconds in a loop.
+    from PIL import ImageDraw
+    for canvas, shade in ((still, "#a2f3d2"), (alternate, "#3d786a")):
+        ImageDraw.Draw(canvas).ellipse((634, 657, 646, 669), fill=shade)
+    buf = BytesIO()
+    still.save(buf, "GIF", save_all=True, append_images=[alternate],
+               duration=[1250, 750], loop=0, optimize=True)
     return buf.getvalue()
