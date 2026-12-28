@@ -24,6 +24,8 @@ RESET_FROM = datetime(2026, 12, 28, 9, 43, 40, tzinfo=timezone.utc).timestamp()
 RESET_UNTIL = datetime(2026, 12, 28, 11, 0, tzinfo=timezone.utc).timestamp()
 REBUILD_FROM = datetime(2026, 12, 28, 9, 54, tzinfo=timezone.utc).timestamp()
 REBUILD_UNTIL = datetime(2026, 12, 28, 10, 45, tzinfo=timezone.utc).timestamp()
+RETIRE_FROM = datetime(2026, 12, 28, 10, 10, tzinfo=timezone.utc).timestamp()
+RETIRE_UNTIL = datetime(2026, 12, 28, 11, 30, tzinfo=timezone.utc).timestamp()
 TITLE = "نتائج الاختبارات\nترقّبوا الإعلان قريبًا"
 CONGRATS = "✅ مبروك النجاح، وفالكم التوفيق"
 MEMBER = {"member", "administrator", "creator"}
@@ -31,7 +33,8 @@ CODE = re.compile(r"^[A-Za-z0-9_-]{24}$")
 
 
 class ExamCard:
-    def __init__(self, db, owner_id, base, groups):
+    def __init__(self, db, owner_id, base, groups, *, retired=True):
+        self.retired = retired
         self.db, self.owner_id, self.base, self.groups = db, owner_id, base, groups
         self.bot = self.loop = None
         self.cache = OrderedDict()
@@ -52,6 +55,9 @@ class ExamCard:
         db.execute("""CREATE TABLE IF NOT EXISTS exam_results_2026_rebuild_posts(
             chat_id INTEGER PRIMARY KEY, old_mid INTEGER NOT NULL, new_mid INTEGER NOT NULL DEFAULT 0,
             phase TEXT NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS exam_results_2026_removals(
+            chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL, result TEXT NOT NULL,
+            PRIMARY KEY(chat_id,message_id))""")
         db.commit()
 
     def authorized(self, update):
@@ -67,7 +73,7 @@ class ExamCard:
             (chat_id,)).fetchone())
 
     def audience(self, code):
-        if not isinstance(code, str) or not CODE.fullmatch(code):
+        if self.retired or not isinstance(code, str) or not CODE.fullmatch(code):
             return None
         row = self.db.execute("""SELECT chat_id FROM exam_results_2026_deliveries
             WHERE code=? AND phase='sent'""", (code,)).fetchone()
@@ -98,6 +104,8 @@ class ExamCard:
         return ok
 
     async def launch(self, update, context, code):
+        if self.retired:
+            return await update.effective_message.reply_text("بطاقة نتائج الاختبارات غير متاحة.")
         from telegram import WebAppInfo
         chat_id = self.audience(code)
         if not chat_id or not await self.member(context.bot, chat_id, update.effective_user.id, fresh=True):
@@ -118,6 +126,9 @@ class ExamCard:
     def serve(self, handler, path):
         if path != "/exam-results/":
             return False
+        if self.retired:
+            handler._json(410, {"error": "بطاقة نتائج الاختبارات غير متاحة."})
+            return True
         data = VIEW.read_bytes()
         handler.send_response(200)
         handler.send_header("Content-Type", "text/html; charset=utf-8")
@@ -130,6 +141,8 @@ class ExamCard:
         return True
 
     def api(self, handler, verify, token):
+        if self.retired:
+            return handler._json(410, {"error": "بطاقة نتائج الاختبارات غير متاحة."})
         uid = verify(handler.headers.get("X-Telegram-Init-Data", ""), token)
         if not uid:
             return handler._json(401, {"error": "افتح البطاقة من زر البوت في تيليجرام."})
@@ -148,7 +161,7 @@ class ExamCard:
         return handler._json(200, data) if data else handler._json(403, {"error": "هذه البطاقة لأعضاء القروب الداخلي فقط."})
 
     async def send_once(self, bot, stamp):
-        if not self.owner_id or not START <= stamp < END:
+        if self.retired or not self.owner_id or not START <= stamp < END:
             return
         claim = self.db.execute("INSERT OR IGNORE INTO exam_results_2026_state(id,started) VALUES(1,?)", (stamp,))
         self.db.commit()
@@ -194,31 +207,75 @@ class ExamCard:
             LOG.info("Exam results card owner receipt unavailable")
 
     async def worker(self, app):
-        self.bot = app.bot
-        self.loop = asyncio.get_running_loop()
+        if not self.retired:
+            return
         try:
-            await self.rebuild_once(app.bot, time.time())
+            await self.remove_old_cards(app.bot, time.time())
         except asyncio.CancelledError:
             raise
         except Exception:
-            LOG.exception("Exam fresh-card replacement did not complete; regular clock will continue")
-        while True:
-            row = self.state()
-            if not row or row[1]:
-                return
-            try:
-                pause = await self.refresh_clock_media(app.bot, time.time())
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                LOG.exception("Exam results caption update did not complete")
-                pause = 30
-            delay = 60 - max(0, time.time() - row[0]) % 60
-            await asyncio.sleep(max(2, delay+.3, pause))
+            LOG.exception("Exam card retirement cleanup did not complete; exam functions remain disabled")
+
+    async def remove_old_cards(self, bot, stamp):
+        # A one-time, time-bounded cleanup of exact message IDs, never a history scan.
+        if not self.retired or not self.owner_id or not RETIRE_FROM <= stamp < RETIRE_UNTIL:
+            return
+        rows = self.db.execute("""SELECT chat_id,message_id FROM exam_results_2026_deliveries
+            WHERE phase='sent' AND message_id>0
+            UNION SELECT chat_id,old_mid FROM exam_results_2026_rebuild_posts
+            WHERE phase IN ('sent','cleanup_pending_for_owner') AND new_mid>0 AND old_mid>0""").fetchall()
+        deleted = absent = failed = skipped = 0
+        for chat_id, msg_id in rows:
+            if not self.active(chat_id):
+                skipped += 1
+                continue
+            if self.db.execute("SELECT 1 FROM exam_results_2026_removals WHERE chat_id=? AND message_id=?",
+                               (chat_id,msg_id)).fetchone():
+                continue
+            result = None
+            for attempt in range(2):
+                if not self.active(chat_id):
+                    break
+                try:
+                    ok = await bot.delete_message(chat_id=chat_id,message_id=msg_id,read_timeout=7,
+                                                  connect_timeout=4,pool_timeout=3)
+                    result = "deleted" if ok else None
+                    break
+                except BadRequest as err:
+                    if "message to delete not found" in str(err).lower():
+                        result = "already_absent"
+                    break
+                except Forbidden:
+                    break
+                except RetryAfter as err:
+                    delay = err.retry_after
+                    delay = delay.total_seconds() if hasattr(delay,"total_seconds") else float(delay)
+                    if attempt or delay>20:
+                        break
+                    await asyncio.sleep(delay+1)
+                except Exception as err:
+                    LOG.info("Exam card removal not confirmed (%s)",type(err).__name__)
+                    if not attempt:
+                        await asyncio.sleep(.75)
+            if result:
+                self.db.execute("INSERT OR IGNORE INTO exam_results_2026_removals VALUES(?,?,?)",
+                                (chat_id,msg_id,result))
+                self.db.execute("""UPDATE exam_results_2026_deliveries SET phase='withdrawn'
+                    WHERE chat_id=? AND message_id=?""",(chat_id,msg_id))
+                self.db.commit()
+                if result=="deleted":
+                    deleted += 1
+                else:
+                    absent += 1
+            else:
+                failed += 1
+            await asyncio.sleep(.28)
+        LOG.info("Exam card retirement: deleted=%s already_absent=%s failed=%s skipped=%s; timer disabled",
+                 deleted,absent,failed,skipped)
 
     async def rebuild_once(self, bot, stamp):
         """Send a fresh zero card only to original internal recipients, then remove the old post."""
-        if not self.owner_id or not REBUILD_FROM <= stamp < REBUILD_UNTIL:
+        if self.retired or not self.owner_id or not REBUILD_FROM <= stamp < REBUILD_UNTIL:
             return
         async with self.caption_lock:
             row = self.state()
@@ -308,7 +365,7 @@ class ExamCard:
             tally.get("cleanup_pending_for_owner",0)+tally.get("sent",0),tally.get("attempted",0),skipped)
 
     def reset_once(self, stamp):
-        if not self.owner_id or not RESET_FROM <= stamp < RESET_UNTIL:
+        if self.retired or not self.owner_id or not RESET_FROM <= stamp < RESET_UNTIL:
             return False
         row = self.state()
         if not row or row[1] or not any(self.active(c) for (c,) in self.db.execute(
@@ -337,6 +394,8 @@ class ExamCard:
         self.db.commit()
 
     async def refresh_clock_media(self, bot, stamp):
+        if self.retired:
+            return 0
         row = self.state()
         if not row or row[1]:
             return 0
@@ -419,7 +478,7 @@ class ExamCard:
         return 0
 
     async def control(self, update, context):
-        if not self.authorized(update):
+        if self.retired or not self.authorized(update):
             return
         row = self.state()
         count = self.db.execute("SELECT COUNT(*) FROM exam_results_2026_deliveries WHERE phase='sent'").fetchone()[0]
@@ -433,6 +492,8 @@ class ExamCard:
 
     async def release(self, update, context):
         q = update.callback_query
+        if self.retired:
+            return await q.answer("بطاقة نتائج الاختبارات غير متاحة.", show_alert=True)
         if not self.authorized(update):
             return await q.answer("هذا الإجراء لمالك البوت فقط.", show_alert=True)
         await q.answer()
