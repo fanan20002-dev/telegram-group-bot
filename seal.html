@@ -9,9 +9,9 @@
 <link rel="stylesheet" href="/seal/style.css?v=4">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script defer src="/apps/navigation.js?v=1"></script>
-<script defer src="/seal/engine.js?v=3"></script>
-<script defer src="/seal/scene.js?v=3"></script>
-<script defer src="/seal/main.js?v=3"></script>
+<script defer src="/seal/engine.js?v=4"></script>
+<script defer src="/seal/scene.js?v=4"></script>
+<script defer src="/seal/main.js?v=4"></script>
 </head>
 <body class="seal-game">
 <main>
@@ -23,14 +23,14 @@
 <section class="stats" aria-label="حالة الجولة">
 <div><span>المرحلة</span><strong id="stage">١ من ٣٠</strong></div>
 <div><span>النقاط</span><strong id="score">٠</strong></div>
-<div><span>باقي السمك</span><strong id="food">—</strong></div>
+<div><span id="foodLabel">باقي الجواهر</span><strong id="food">—</strong></div>
 </section>
 <p id="roles" hidden></p>
 <div class="frame">
   <canvas id="board" role="img" aria-label="متاهة الفقمة الجليدية"></canvas><canvas id="flat" width="560" height="560" role="img" aria-label="متاهة الفقمة الجليدية" hidden></canvas>
   <div class="overlay" id="overlay"><div class="frost">
     <p class="eyebrow" id="tag">الملجأ الجليدي</p><h2 id="title">ابدأ المطاردة</h2>
-    <p id="notice" role="status">٣٠ مرحلة تزداد صعوبة. كل سمكة بـ١٠ نقاط.</p>
+    <p id="notice" role="status">اجمع الجواهر، خذ المفتاح، واهرب من باب الخروج.</p>
     <button type="button" id="primary">ابدأ اللعب</button>
     <button type="button" id="share" hidden>مشاركة رابط الجولة</button>
   </div></div>
@@ -51,13 +51,13 @@
 </section>
 <dialog id="chat" aria-label="دردشة اللاعبين"><div class="chat-head"><h2>💬 دردشة الجولة</h2><button id="closeChat" type="button">إغلاق</button></div><ol id="messages" aria-live="polite"></ol><form id="chatForm"><input id="chatText" aria-label="الرسالة" placeholder="اكتب رسالة…" maxlength="160" autocomplete="off"><button type="submit">إرسال</button></form></dialog>
 <dialog id="rules" aria-labelledby="rulesTitle">
-<h2 id="rulesTitle">طريقة اللعب</h2>
+<h2 id="rulesTitle">قصة هروب الفقمة وطريقة اللعب</h2><p class="eyebrow">في متاهة الجليد، شبح يلاحق الفقمة وحارس يدور قرب باب الخروج. مفتاح النجاة ما يظهر إلا بعد جمع كل الجواهر.</p>
 <ol><li>حرّك الفقمة بالعصا أو الأسهم. ارفع إصبعك لإيقاف الحركة.</li>
-<li>السمكة العادية تعطيك ١٠ نقاط. الذهبية تعطيك ٣٠ نقطة ودفعة سرعة قصيرة. اجمعها كلها عشان تتحول بوابة الخروج من البرتقالي للأخضر.</li>
-<li>في اللعب الفردي يطاردك الكمبيوتر من جهتين. اهرب عبر ٣٠ متاهة تزداد صعوبة، وتُحفظ مرحلتك على الجهاز.</li>
-<li>للعب الثنائي افتح «الألعاب» من قروبك. المضيف هو الفقمة، والثاني مطارد بجانب الكمبيوتر. لك دقيقتان لدعوة اللاعب، وتبدأ الجولة تلقائيًا عند دخوله.</li>
-<li>المطارد يفوز إذا أمسك بالفقمة أو انتهى وقت الجولة. الفقمة تفوز إذا خرجت. الفائز يقدر يكمل في المرحلة التالية ضد الكمبيوتر بنفس دوره.</li>
-<li>من نقطة البداية تقدر تلف يمين أو تحت. الأحمر للفقمة، السماوي للمطارد، والبنفسجي للمطارد الآلي. الممرات البيضاء صالحة للحركة. زر الدردشة يظهر للاعبين أثناء الجولة. نقاط السمك لا تدخل في ترتيب القروب.</li></ol>
+<li>كل جوهرة تعطيك ١٠ نقاط. الجوهرة الذهبية تعطيك ٣٠ نقطة ودفعة سرعة قصيرة. آخر جوهرة تُظهر مفتاحًا كبيرًا في مكان آخر من المتاهة.</li>
+<li>الشبح يبحث عن الفقمة ويطاردها، والحارس يدور على مسافة قريبة من باب الهروب. الحارس يبقى قريبًا حتى بعد ظهور المفتاح.</li>
+<li>في الفردي تتحكّم بالفقمة، والكمبيوتر يتحكّم بالمطارد والحارس. التقط المفتاح، ثم دور على اللوحة الحمراء المكتوب عليها «خروج». الباب يبقى مقفّل بدون المفتاح، ويفتح فور وصولك به لتنتقل للمرحلة التالية. إذا مسكوك قبل ما توصل، تعيد المحاولة من نفس المرحلة. تقدمك في المراحل الـ٣٠ محفوظ على جهازك.</li>
+<li>في اللعب الثنائي من القروب: أول لاعب هو الفقمة، والثاني هو الشبح، والكمبيوتر يحرس الباب. الدعوة مفتوحة دقيقتين. إذا هربت الفقمة ينتقل معها نفس الشبح للمرحلة التالية ويواصل مطاردتها. وإذا انتهت الجولة، يقدر الفائز يكمل ضد الكمبيوتر.</li>
+<li>من نقطة البداية تقدر تلف يمين أو تحت. الأحمر للفقمة، السماوي للشبح، والبنفسجي لحارس الباب. الممرات البيضاء صالحة للحركة. الدردشة الكتابية اختيارية وخاصة باللاعبين، وتبقى معهما عبر مراحل الجولة. نقاط الجواهر لا تدخل في ترتيب القروب.</li></ol>
 <div class="render-options"><button type="button" id="renderMode" aria-pressed="false">عرض خفيف</button><small>بدّل العرض إذا ظهرت الأرضية سوداء بدل الممرات البيضاء.</small></div><button type="button" id="rulesClose">رجوع للعبة</button>
 </dialog></main>
 </body>

@@ -27,7 +27,7 @@ def _neighbors(s, p):
     return [q for dx, dy in DIRS.values() if _open(s, q := (x + dx, y + dy))]
 
 
-def _distances(s, start):
+def _distances(s, start, blocked=-1):
     queue = deque([_key(s, start)])
     order = []
     dist = {queue[0]: 0}
@@ -36,7 +36,7 @@ def _distances(s, start):
         order.append(i)
         for p in _neighbors(s, _point(s, i)):
             j = _key(s, p)
-            if j not in dist:
+            if j != blocked and j not in dist:
                 dist[j] = dist[i] + 1
                 queue.append(j)
     return dist, order
@@ -76,16 +76,19 @@ def layout(stage=1):
         grid[y][x] = 0
     grid[1][2] = grid[2][1] = 0  # Two initial escape routes, matching the browser.
     dist, order = _distances(s,start)
-    exit_id = order[-1]
+    exit_id = next(i for i in reversed(order) if i!=_key(s,start) and len(_distances(s,start,i)[1])==len(order)-1)
+    gate_dist, gate_order = _distances(s,_point(s,exit_id))
+    route = []
+    cell = next(i for i in gate_order if gate_dist[i] == 4)
+    for depth in range(4,1,-1):
+        p = _point(s,cell)
+        route.insert(0,p)
+        cell = next(_key(s,q) for q in _neighbors(s,p) if gate_dist[_key(s,q)] == depth-1)
+    second = _key(s,route[0])
     far = max(10, math.floor(dist[exit_id] * .55))
-    spawns = [i for i in order if dist[i] >= far and i != exit_id]
+    spawns = [i for i in order if dist[i] >= far and i != exit_id and gate_dist[i] > 4]
     selection = rng(len(spawns))
-    first = spawns[selection] if spawns else order[-2]
-    first_dist, _ = _distances(s,_point(s, first))
-    second_options = [i for i in spawns if first_dist[i] >= min(10, far)]
-    selection = rng(len(second_options))
-    second = second_options[selection] if second_options else max(
-        (i for i in order if i != exit_id), key=first_dist.__getitem__)
+    first = spawns[selection] if spawns else next(i for i in reversed(order) if gate_dist[i] > 4)
     excluded = {_key(s, start), exit_id, first, second}
     candidates = [i for i in order if i not in excluded]
     count = min(len(candidates),9 + stage)
@@ -94,7 +97,7 @@ def layout(stage=1):
         begin, end = i * len(candidates) // count, (i+1) * len(candidates) // count
         collectibles.append(candidates[begin + rng(end-begin)])
     s.update(start=start, exit=_point(s,exit_id), spawns=(_point(s,first),_point(s,second)),
-             collectibles=set(collectibles), gold=collectibles[count*7//10], playerMs=max(78,107-stage), enemyMs=790-14*stage,
+             guard_route=tuple(route), keyCell=None, hasKey=False, collectibles=set(collectibles), gold=collectibles[count*7//10], playerMs=max(78,107-stage), enemyMs=790-14*stage,
              hunterMs=max(125,153-stage))
     return s
 
@@ -110,23 +113,36 @@ def create(stage=1, score=0, now=None):
     return s
 
 
+def _reveal_key(s):
+    blocked=_key(s,s["exit"])
+    forbidden={blocked,*(_key(s,p) for role,p in s["positions"].items() if role!="runner"),
+               *(_key(s,p) for p in s["guard_route"])}
+    dist,order=_distances(s,s["positions"]["runner"],blocked)
+    choices=[i for i in order if dist[i]>0 and i not in forbidden]
+    limit=min(9,5+s["stage"]//8)
+    s["keyCell"]=next((i for i in choices if dist[i]>=limit),choices[-1])
+
+
 def _step(s,actor,when):
     p=s["positions"]
     if actor=="ai":
-        choices = [q for q in _neighbors(s,p["ai"]) if q!=p["hunter"]]
-        if not choices:return []
+        route=s["guard_route"]
+        if p["ai"] not in route:return []
+        index=route.index(p["ai"])
         s["ai_step"]+=1
-        offset=s["ai_step"] % len(choices)
-        choices=choices[offset:]+choices[:offset]
-        dist,_ = _distances(s,p["runner"])
-        q=min(choices,key=lambda v:dist[_key(s,v)])
+        wave=s["ai_step"]%4
+        target=wave if wave<=2 else 4-wave
+        q=route[index+(target>index)-(target<index)]
+        if q in (p["hunter"],p["ai"]):return []
     else:
         direction=s["buffered"][actor] or s["direction"][actor]
         s["buffered"][actor]=None
         if direction is None:return []
         x,y=p[actor];dx,dy=DIRS[direction];q=(x+dx,y+dy)
         if not _open(s,q):return []
-        if actor=="hunter" and q==p["ai"]:return []
+        if actor=="hunter" and (q==p["ai"] or sum(abs(a-b) for a,b in zip(q,s["exit"]))<=1):return []
+        if actor=="runner" and not s["hasKey"] and q==s["exit"]:
+            return []
     p[actor]=q
     events=[dict(type="move",role=actor)]
     if p["runner"] in (p["hunter"],p["ai"]):
@@ -143,7 +159,13 @@ def _step(s,actor,when):
             s["score"]+=points
             if gold:s["boost_until"]=when+2.4
             events.append(dict(type="collect",points=points,gold=gold))
-        if q==s["exit"] and not s["remaining"]:
+            if not s["remaining"]:
+                _reveal_key(s)
+                events.append(dict(type="key_reveal",keyCell=s["keyCell"]))
+        if i==s["keyCell"]:
+            s.update(keyCell=None,hasKey=True)
+            events.append(dict(type="key_pickup"))
+        if q==s["exit"] and s["hasKey"]:
             s.update(status="won" if s["stage"]==STAGES else "cleared",winner="runner")
             events.append(dict(type="win" if s["stage"]==STAGES else "clear"))
     return events
@@ -187,7 +209,7 @@ def input_direction(s,role,direction,now=None):
 def view(s):
     as_xy=lambda p:dict(x=p[0],y=p[1])
     result={key:s[key] for key in ("stage","score","width","height","grid","remaining","status","winner",
-                                  "playerMs","hunterMs","enemyMs","revision","gold")}
+                                  "playerMs","hunterMs","enemyMs","revision","gold","keyCell","hasKey")}
     result.update(player=as_xy(s["positions"]["runner"]),
                   pursuers=[as_xy(s["positions"][role]) for role in ("hunter","ai")],
                   exit=as_xy(s["exit"]),collectibles=sorted(s["collectibles"]),boost=s["boost_until"]>s["last_tick"])

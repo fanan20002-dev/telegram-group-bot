@@ -54,10 +54,20 @@ test("a player can reach the exit early, but only a complete collection unlocks 
   const early=route(s,s.player,s.exit).flatMap(direction=>Engine.step(s,direction));
   assert.ok(early.some(event=>event.type==="locked"));
   assert.equal(s.status,"playing");
+  assert.notDeepEqual(s.player,s.exit);
+  const {x,y}=s.exit;s.grid[y][x]=1;
   for(const id of [...s.collectibles]){
     for(const direction of route(s,s.player,point(s,id)))Engine.step(s,direction);
   }
   assert.equal(s.remaining,0);
+  assert.equal(s.status,"playing");
+  assert.equal(s.hasKey,false);
+  assert.notEqual(s.keyCell,null);
+  assert.notDeepEqual(s.player,point(s,s.keyCell));
+  for(const direction of route(s,s.player,point(s,s.keyCell)))Engine.step(s,direction);
+  assert.equal(s.keyCell,null);
+  assert.equal(s.hasKey,true);
+  s.grid[y][x]=0;
   assert.equal(s.score,140);
   for(const direction of route(s,s.player,s.exit))Engine.step(s,direction);
   assert.equal(s.status,"cleared");
@@ -105,9 +115,63 @@ test("both pursuers traverse floor tiles, do not overlap and can catch the seal"
 test("last stage terminates at 30 and has no phantom stage 31",()=>{
   const s=Engine.create(30);
   s.pursuers=[];
-  s.collectibles.clear();s.remaining=0;
+  s.collectibles.clear();s.remaining=0;s.hasKey=true;
   const events=route(s,s.player,s.exit).flatMap(dir=>Engine.step(s,dir));
   assert.ok(events.some(e=>e.type==="win"));
   assert.equal(s.status,"won");
   assert.equal(Engine.next(s),s);
+});
+
+test("guard patrols a bounded route for all stages, leaving gate and its neighbors open",()=>{
+  for(let stage=1;stage<=30;stage++){
+    const s=Engine.create(stage);
+    assert.deepEqual(s.guardRoute.map(p=>route(s,s.exit,p).length),[2,3,4]);
+    const gate=s.exit, closed=s.grid.map(row=>row.slice());
+    closed[gate.y][gate.x]=1;
+    for(const id of s.collectibles)assert.ok(route({...s,grid:closed},s.start,point(s,id)));
+    const moveOut=route(s,s.guardRoute[0],gate);
+    const seen=new Set();
+    for(let n=0;n<60;n++){
+      // Freeze the chaser by replacing its position far from the action for this check.
+      s.pursuers[0]={...s.spawns[0]};s.player={...s.start};
+      const before=s.pursuers[1];
+      Engine.enemyStep(s,true);
+      assert.deepEqual(s.pursuers[0],s.spawns[0]);
+      const after=s.pursuers[1];
+      seen.add(route(s,gate,after).length);
+      assert.ok(Math.abs(before.x-after.x)+Math.abs(before.y-after.y)<=1);
+    }
+    assert.deepEqual([...seen].sort(),[2,3,4]);
+    assert.deepEqual(s.guardRoute.map(p=>route(s,s.exit,p).length),[2,3,4]);
+    s.pursuers[0]={...s.spawns[0]};s.player={...s.start};
+    while(route(s,gate,s.pursuers[1]).length<4)Engine.enemyStep(s,true);
+    s.player={...s.guardRoute[0]};s.remaining=0;s.hasKey=true;s.collectibles.clear();
+    moveOut.forEach(dir=>Engine.step(s,dir));
+    assert.equal(s.status,stage===30?'won':'cleared');
+  }
+});
+
+
+test("last gem reveals a distant key on reachable floor, never awards the stage yet",()=>{
+  for(let stage=1;stage<=30;stage++){
+    const s=Engine.create(stage);
+    const jewel=[...s.collectibles][0];
+    s.collectibles=new Set([jewel]);s.remaining=1;
+    const {x,y}=s.exit;s.grid[y][x]=1;
+    const occupied=s.pursuers;
+    s.pursuers=[];
+    const events=route(s,s.player,point(s,jewel)).flatMap(dir=>Engine.step(s,dir));
+    assert.ok(events.some(e=>e.type==='key_reveal'&&e.keyCell===s.keyCell));
+    assert.equal(s.status,"playing");assert.equal(s.hasKey,false);
+    const keyPoint=point(s,s.keyCell);
+    assert.notDeepEqual(keyPoint,s.player);
+    assert.notDeepEqual(keyPoint,s.exit);
+    assert.ok(s.guardRoute.every(p=>p.x!==keyPoint.x||p.y!==keyPoint.y));
+    const toKey=route(s,s.player,keyPoint);
+    assert.ok(toKey.length>=5);
+    const pickup=toKey.flatMap(dir=>Engine.step(s,dir));
+    assert.ok(pickup.some(e=>e.type==='key_pickup'));
+    assert.equal(s.hasKey,true);assert.equal(s.keyCell,null);
+    s.pursuers=occupied;
+  }
 });
