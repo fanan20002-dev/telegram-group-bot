@@ -28,7 +28,10 @@ test("all thirty deterministic distinct stages are fully connected and ramp diff
       if(boundary)assert.equal(s.grid[y][x],1);
       if(s.grid[y][x]===0)assert.notEqual(route(s,s.start,{x,y}),null);
     }
-    assert.equal(s.collectibles.size,9+stage);
+    assert.equal(s.collectibles.size,12+stage+Math.floor((stage-1)/4));
+    assert.deepEqual(new Set(Object.values(s.gemTypes)),new Set(["blue","purple","red"]));
+    const expected=["blue","purple","red"];
+    [...s.collectibles].forEach((id,i)=>assert.equal(s.gemTypes[id],id===s.gold?undefined:expected[(i+stage)%3]));
     assert.ok(s.collectibles.has(s.gold));
     assert.equal(s.grid[1][2],0);assert.equal(s.grid[2][1],0);
     const special=[s.start,s.exit,...s.spawns];
@@ -49,6 +52,8 @@ test("all thirty deterministic distinct stages are fully connected and ramp diff
 
 test("a player can reach the exit early, but only a complete collection unlocks it",()=>{
   const s=Engine.create(1,20);
+  const points={blue:10,purple:15,red:20};
+  const expectedScore=20+30+Object.values(s.gemTypes).reduce((sum,gem)=>sum+points[gem],0);
   // Isolate maze rules from pursuer logic.
   s.pursuers=[];
   const early=route(s,s.player,s.exit).flatMap(direction=>Engine.step(s,direction));
@@ -57,6 +62,7 @@ test("a player can reach the exit early, but only a complete collection unlocks 
   assert.notDeepEqual(s.player,s.exit);
   const {x,y}=s.exit;s.grid[y][x]=1;
   for(const id of [...s.collectibles]){
+    if(!s.collectibles.has(id))continue;
     for(const direction of route(s,s.player,point(s,id)))Engine.step(s,direction);
   }
   assert.equal(s.remaining,0);
@@ -68,14 +74,14 @@ test("a player can reach the exit early, but only a complete collection unlocks 
   assert.equal(s.keyCell,null);
   assert.equal(s.hasKey,true);
   s.grid[y][x]=0;
-  assert.equal(s.score,140);
+  assert.equal(s.score,expectedScore);
   for(const direction of route(s,s.player,s.exit))Engine.step(s,direction);
   assert.equal(s.status,"cleared");
   const next=Engine.next(s);
   assert.equal(next.stage,2);
   assert.equal(next.status,"playing");
-  assert.equal(next.score,140);
-  assert.equal(next.remaining,11);
+  assert.equal(next.score,expectedScore);
+  assert.equal(next.remaining,14);
 });
 
 test("walls, invalid directions and terminal states never mutate the player",()=>{
@@ -174,4 +180,17 @@ test("last gem reveals a distant key on reachable floor, never awards the stage 
     assert.equal(s.hasKey,true);assert.equal(s.keyCell,null);
     s.pursuers=occupied;
   }
+});
+
+
+test("each ordinary color awards its value and an injected unknown gem defaults to blue",()=>{
+  for(const [type,points] of Object.entries({blue:10,purple:15,red:20})){
+    const s=Engine.create(2);s.pursuers=[];
+    const id=Object.keys(s.gemTypes).find(i=>s.gemTypes[i]===type);
+    const end=point(s,Number(id));
+    const events=route(s,s.player,end).flatMap(dir=>Engine.step(s,dir));
+    assert.ok(events.some(e=>e.type==='collect'&&e.gem===type&&e.points===points));
+  }
+  const fallback=Engine.create(1);fallback.pursuers=[];fallback.collectibles=new Set([13]);fallback.gemTypes={};fallback.gold=-1;
+  assert.ok(Engine.step(fallback,'right').some(e=>e.type==='collect'&&e.gem==='blue'&&e.points===10));
 });

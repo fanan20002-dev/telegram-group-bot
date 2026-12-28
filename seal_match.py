@@ -4,6 +4,8 @@ import math
 import time
 
 STAGES = 30
+GEM_VARIANTS = ("blue","purple","red")
+GEM_POINTS = {"blue":10,"purple":15,"red":20,"gold":30}
 DIRS = {"up": (0, -1), "right": (1, 0), "down": (0, 1), "left": (-1, 0)}
 ACTORS = ("runner", "hunter", "ai")
 MAX_CATCHUP = 1.2
@@ -91,13 +93,15 @@ def layout(stage=1):
     first = spawns[selection] if spawns else next(i for i in reversed(order) if gate_dist[i] > 4)
     excluded = {_key(s, start), exit_id, first, second}
     candidates = [i for i in order if i not in excluded]
-    count = min(len(candidates),9 + stage)
+    count = min(len(candidates),12 + stage + (stage-1)//4)
     collectibles = []
     for i in range(count):
         begin, end = i * len(candidates) // count, (i+1) * len(candidates) // count
         collectibles.append(candidates[begin + rng(end-begin)])
+    gold=collectibles[count*7//10]
+    gem_types={str(i):GEM_VARIANTS[(index+stage)%3] for index,i in enumerate(collectibles) if i!=gold}
     s.update(start=start, exit=_point(s,exit_id), spawns=(_point(s,first),_point(s,second)),
-             guard_route=tuple(route), keyCell=None, hasKey=False, collectibles=set(collectibles), gold=collectibles[count*7//10], playerMs=max(78,107-stage), enemyMs=790-14*stage,
+             guard_route=tuple(route), keyCell=None, hasKey=False, collectibles=set(collectibles), gold=gold, gemTypes=gem_types, playerMs=max(78,107-stage), enemyMs=790-14*stage,
              hunterMs=max(125,153-stage))
     return s
 
@@ -155,10 +159,11 @@ def _step(s,actor,when):
             s["collectibles"].remove(i)
             s["remaining"]=len(s["collectibles"])
             gold=i==s["gold"]
-            points=30 if gold else 10
+            gem="gold" if gold else s.get("gemTypes",{}).get(str(i),"blue")
+            points=GEM_POINTS[gem]
             s["score"]+=points
             if gold:s["boost_until"]=when+2.4
-            events.append(dict(type="collect",points=points,gold=gold))
+            events.append(dict(type="collect",points=points,gold=gold,gem=gem))
             if not s["remaining"]:
                 _reveal_key(s)
                 events.append(dict(type="key_reveal",keyCell=s["keyCell"]))
@@ -209,7 +214,7 @@ def input_direction(s,role,direction,now=None):
 def view(s):
     as_xy=lambda p:dict(x=p[0],y=p[1])
     result={key:s[key] for key in ("stage","score","width","height","grid","remaining","status","winner",
-                                  "playerMs","hunterMs","enemyMs","revision","gold","keyCell","hasKey")}
+                                  "playerMs","hunterMs","enemyMs","revision","gold","gemTypes","keyCell","hasKey")}
     result.update(player=as_xy(s["positions"]["runner"]),
                   pursuers=[as_xy(s["positions"][role]) for role in ("hunter","ai")],
                   exit=as_xy(s["exit"]),collectibles=sorted(s["collectibles"]),boost=s["boost_until"]>s["last_tick"])

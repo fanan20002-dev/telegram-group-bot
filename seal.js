@@ -13,7 +13,7 @@ let stageBase=0, clearedFood=false, statsSent=false, connectLost=false, pausedBy
 let checkpoints={stage:1,score:0};
 try {
  const x=JSON.parse(localStorage.getItem('seal-campaign-v1')||'null');
- if(x&&Number.isInteger(x.stage)&&x.stage>=1&&x.stage<=30&&Number.isInteger(x.score)&&x.score>=0&&x.score<=14000)checkpoints=x;
+ if(x&&Number.isInteger(x.stage)&&x.stage>=1&&x.stage<=30&&Number.isInteger(x.score)&&x.score>=0&&x.score<=25000)checkpoints=x;
  sound=localStorage.getItem('seal-sound-v1')!=='off';
 } catch {}
 function initGraphics(){
@@ -382,8 +382,13 @@ function drawFlat(){
  }
  for(const i of board.collectibles){
   const x=ox+(i%board.width+.5)*dx,y=oy+(Math.floor(i/board.width)+.5)*dy,d=dx*(i===board.gold?.22:.165);
-  ctx.beginPath();ctx.moveTo(x,y-d);ctx.lineTo(x+d,y);ctx.lineTo(x,y+d);ctx.lineTo(x-d,y);ctx.closePath();
-  ctx.fillStyle=i===board.gold?'#ffbe42':'#1caeda';ctx.fill();ctx.strokeStyle='#194052';ctx.lineWidth=1.3;ctx.stroke();
+  const type=({blue:0,purple:1,red:2})[board.gemTypes?.[i]]??0;
+  ctx.beginPath();
+  if(type===1&&i!==board.gold){ctx.moveTo(x,y-d);ctx.lineTo(x+d,y+d);ctx.lineTo(x-d,y+d)}
+  else if(type===2&&i!==board.gold){ctx.rect(x-d,y-d*.71,d*2,d*1.42)}
+  else{ctx.moveTo(x,y-d);ctx.lineTo(x+d,y);ctx.lineTo(x,y+d);ctx.lineTo(x-d,y)}
+  ctx.closePath();
+  ctx.fillStyle=i===board.gold?'#ffbe42':['#1caeda','#8741cc','#df4a69'][type]||'#1caeda';ctx.fill();ctx.strokeStyle='#194052';ctx.lineWidth=1.3;ctx.stroke();
  }
  dot(board.exit,['cleared','won'].includes(board.status)?'#49ca83':'#c77a34',.28);
  for(let i=0;i<board.pursuers.length;i++)dot(board.pursuers[i],i?'#9b5ce3':'#1c8ecc',.33);

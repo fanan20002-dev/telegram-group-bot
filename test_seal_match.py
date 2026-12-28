@@ -10,13 +10,13 @@ class SealMatchTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"),"Node required for client/server parity")
     def test_all_30_stages_match_browser_engine(self):
         js = """const e=require('./seal_engine.js');for(let i=1;i<=30;i++){
-          const {grid,player,exit,spawns,collectibles,gold,guardRoute}=e.create(i);
-          console.log(JSON.stringify({grid,player,exit,spawns,gold,guardRoute,collectibles:[...collectibles].sort((a,b)=>a-b)}));
+          const {grid,player,exit,spawns,collectibles,gold,guardRoute,gemTypes}=e.create(i);
+          console.log(JSON.stringify({grid,player,exit,spawns,gold,guardRoute,gemTypes,collectibles:[...collectibles].sort((a,b)=>a-b)}));
         }"""
         rows=subprocess.check_output(["node","-e",js],cwd=Path(__file__).resolve().parent,text=True)
         for stage,line in enumerate(rows.splitlines(),1):
             v=game.view(game.create(stage,now=0))
-            actual={k:v[k] for k in ("grid","player","exit","collectibles","gold")}
+            actual={k:v[k] for k in ("grid","player","exit","collectibles","gold","gemTypes")}
             actual["spawns"]=v["pursuers"]
             actual["guardRoute"]=[dict(x=x,y=y) for x,y in game.layout(stage)["guard_route"]]
             self.assertEqual(actual,json.loads(line),stage)
@@ -26,7 +26,7 @@ class SealMatchTests(unittest.TestCase):
         self.s=game.create(now=0)
         self.s["grid"]=[[1]*11]+[[1]+[0]*9+[1] for _ in range(9)]+[[1]*11]
         self.s["positions"].update(runner=(1,1),hunter=(8,8),ai=(9,9))
-        self.s.update(exit=(3,1),collectibles={13},gold=-1,remaining=1)
+        self.s.update(exit=(3,1),collectibles={13},gold=-1,remaining=1,gemTypes={})
 
     def test_runner_collects_and_ends_after_key_and_gate(self):
         self.assertTrue(game.input_direction(self.s,"runner","right",now=0))
@@ -57,11 +57,23 @@ class SealMatchTests(unittest.TestCase):
         self.assertIsNone(next_board["keyCell"])
         self.assertFalse(next_board["hasKey"])
 
+    def test_each_stage_has_predicted_amount_and_all_three_variants(self):
+        for stage in range(1,31):
+            s=game.layout(stage)
+            self.assertEqual(len(s["collectibles"]),12+stage+(stage-1)//4)
+            self.assertEqual(set(s["gemTypes"].values()),{"blue","purple","red"})
+            self.assertNotIn(str(s["gold"]),s["gemTypes"])
+        for gem,points in (("blue",10),("purple",15),("red",20)):
+            self.setUp()
+            self.s["gemTypes"]={"13":gem}
+            game.input_direction(self.s,"runner","right",now=0)
+            self.assertIn(dict(type="collect",points=points,gold=False,gem=gem),game.tick(self.s,.11))
+
     def test_gold_collects_bonus_and_increases_speed_temporarily(self):
         self.s.update(exit=(9,1),gold=13)
         self.assertTrue(game.input_direction(self.s,"runner","right",now=0))
         events=game.tick(self.s,.11)
-        self.assertIn({"type":"collect","points":30,"gold":True},events)
+        self.assertIn({"type":"collect","points":30,"gold":True,"gem":"gold"},events)
         self.assertTrue(game.view(self.s)["boost"])
         self.assertLess(self.s["next_at"]["runner"],.20)
         game.input_direction(self.s,"runner",None,now=.11)

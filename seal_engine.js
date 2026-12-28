@@ -5,6 +5,8 @@
 })(typeof globalThis==="object"?globalThis:this,function(){
   "use strict";
   const STAGES=30;
+  const GEM_VARIANTS=["blue","purple","red"];
+  const GEM_POINTS={blue:10,purple:15,red:20,gold:30};
   const DIRECTIONS={up:[0,-1],right:[1,0],down:[0,1],left:[-1,0]};
   const OFFSETS=Object.values(DIRECTIONS);
   const same=(a,b)=>a.x===b.x&&a.y===b.y;
@@ -83,7 +85,7 @@
       queue.findLast(i=>gate.d[i]>4));
     const excluded=new Set([key(s,start),key(s,exit),key(s,first),key(s,second)]);
     const candidates=queue.filter(i=>!excluded.has(i));
-    const count=Math.min(candidates.length,9+stage);
+    const count=Math.min(candidates.length,12+stage+Math.floor((stage-1)/4));
     // Spread snacks from the shallows to the far end of the maze.
     const collectibles=new Set();
     for(let i=0;i<count;i++){
@@ -91,7 +93,9 @@
       const end=Math.floor((i+1)*candidates.length/count);
       collectibles.add(candidates[begin+rng(end-begin)]);
     }
-    return {...s,start,exit,spawns:[first,second],guardRoute,collectibles,gold:[...collectibles][Math.floor(count*.7)],
+    const ordered=[...collectibles],gold=ordered[Math.floor(count*.7)];
+    const gemTypes=Object.fromEntries(ordered.flatMap((id,i)=>id===gold?[]:[[id,GEM_VARIANTS[(i+stage)%3]]]));
+    return {...s,start,exit,spawns:[first,second],guardRoute,collectibles,gold,gemTypes,
       keyCell:null,hasKey:false,playerMs:Math.max(78,107-stage),enemyMs:790-14*stage};
   }
   function create(stage=1,score=0){
@@ -123,9 +127,9 @@
     const id=key(s,s.player);
     if(s.collectibles.delete(id)){
       s.remaining=s.collectibles.size;
-      const gold=id===s.gold,points=gold?30:10;
+      const gold=id===s.gold,gem=gold?"gold":s.gemTypes?.[id]||"blue",points=GEM_POINTS[gem];
       s.score+=points;
-      events.push({type:"collect",points,gold});
+      events.push({type:"collect",points,gold,gem});
       if(!s.remaining){
         revealKey(s);
         events.push({type:"key_reveal",keyCell:s.keyCell});

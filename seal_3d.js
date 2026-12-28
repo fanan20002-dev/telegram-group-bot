@@ -76,6 +76,14 @@ function create(canvas){
   for(let i=0;i<corners.length;i++){const a=corners[i],b=corners[(i+1)%corners.length];tris.push([a,[0,.68,0],b],[b,[0,-.41,0],a]);}
   return mesh(tris);
  })();
+ function facetedCut(points,height){
+  const t=[];
+  const a=points.map(([x,z])=>[x,0,z]),b=points.map(([x,z])=>[x*.62,height,z*.62]);
+  for(let i=0;i<a.length;i++){const j=(i+1)%a.length;t.push([a[i],b[i],a[j]],[a[j],b[i],b[j]],[b[i],[0,height,0],b[j]],[a[j],[0,-.29,0],a[i]]);}
+  return mesh(t);
+ }
+ const purpleCut=facetedCut([[0,.52],[.49,-.27],[-.49,-.27]],.64);
+ const redCut=facetedCut([[-.38,-.48],[.38,-.48],[.54,-.29],[.54,.29],[.38,.48],[-.38,.48],[-.54,.29],[-.54,-.29]],.33);
  const orb=sphere(),water=mesh([[[-1,0,-1],[-1,0,1],[1,0,-1]],[[1,0,-1],[-1,0,1],[1,0,1]]]);
  function iceMesh(salt){
   const base=[[-.46,-.34],[-.33,-.48],[.34,-.48],[.49,-.30],[.48,.31],[.31,.47],[-.32,.48],[-.49,.30]], t=[];
@@ -132,12 +140,13 @@ function create(canvas){
    }
   });
  }
- function jewel(x,z,t,k,gold){
+ function jewel(x,z,t,k,gold,type){
   const y=.17+Math.sin(t*2.2+k)*.045,angle=t*.78+k*.52;
-  const shade=gold?[.98,.62,.10]:[.09,.53,.81];
-  part(orb,x,.024,z,gold?.28:.19,.009,.17,gold?[.51,.28,.051]:[.13,.37,.49],0);
-  part(crystal,x,y,z,gold?.45:.31,gold?.49:.36,gold?.44:.33,shade,4,angle);
-  part(orb,x-.021,y+.12,z,.019,.025,.018,gold?[1,.97,.62]:[.55,.93,1],4);
+  const color=gold?[.98,.62,.10]:[[.07,.50,.83],[.50,.18,.83],[.90,.11,.29]][type]||[.09,.53,.81];
+  const model=gold?crystal:type===1?purpleCut:type===2?redCut:crystal;
+  part(orb,x,.024,z,gold?.28:.19,.009,.17,gold?[.51,.28,.051]:[.13,.29,.39],0);
+  part(model,x,y,z,gold?.45:.31,gold?.49:.36,gold?.44:.33,color,4,angle);
+  part(orb,x-.021,y+.12,z,.019,.025,.018,gold?[1,.97,.62]:[.60,.86,1],4);
  }
  function keyModel(x,z,t){
   const y=.16+.049*Math.sin(t*3.5),gold=[1,.63,.14];
@@ -227,7 +236,7 @@ function create(canvas){
   if(wallBuffer)part(wallBuffer,0,0,0,1,1,1,[.30,.41,.50],2);
   if(board.exit)gate(board.exit.x-ox,board.exit.y-oz,t,board.status==="cleared"||board.status==="won");
   if(Number.isInteger(board.keyCell))keyModel(board.keyCell%w-ox,Math.floor(board.keyCell/w)-oz,t);
-  for(const k of board.collectibles||[])if(Number.isInteger(k))jewel(k%w-ox,Math.floor(k/w)-oz,t,k,k===board.gold);
+  for(const k of board.collectibles||[])if(Number.isInteger(k))jewel(k%w-ox,Math.floor(k/w)-oz,t,k,k===board.gold,({blue:0,purple:1,red:2})[board.gemTypes?.[k]]??0);
   for(let i=0;i<(board.pursuers||[]).length;i++)actor(board.pursuers[i],i+1,t,w,h,i===0?1:2);
   actor(board.player,0,t,w,h,0);
   // An iOS/WebGL surface can exist but return a black buffer. Probe visible
