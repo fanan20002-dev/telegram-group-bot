@@ -5,10 +5,11 @@ import hashlib
 import logging
 import os
 from pathlib import Path
-from threading import Lock, Thread
+from threading import Lock
 import time
 import unicodedata
 from urllib.request import urlopen
+from voice_process import worker as _worker
 
 
 log = logging.getLogger("groupbot.million.voice")
@@ -22,7 +23,6 @@ FILES = {
 THOUSANDS = {5:"خمسة", 10:"عشرة", 15:"خمسة عشر", 20:"عشرين", 25:"خمسة وعشرين",
              30:"ثلاثين", 35:"خمسة وثلاثين", 40:"أربعين", 50:"خمسين"}
 _INIT = Lock()
-_RENDER = Lock()
 _voice = None
 _retry = 0.0
 
@@ -50,7 +50,8 @@ def _ensure_voice():
     try:
         if time.monotonic() < _retry:
             return
-        folder = Path(os.environ.get("QUIZ_RESULT_VOICE_MODEL", "/tmp/million-result-voice-v1"))
+        default = "/var/data/million-result-voice-v1" if os.access("/var/data", os.W_OK) else "/tmp/million-result-voice-v1"
+        folder = Path(os.environ.get("QUIZ_RESULT_VOICE_MODEL", default))
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         for name, (cap, digest) in FILES.items():
             dst = folder / name
@@ -74,8 +75,8 @@ def _ensure_voice():
         _INIT.release()
 
 def warm():
-    if _voice is None and not _INIT.locked() and time.monotonic() >= _retry:
-        Thread(target=_ensure_voice, daemon=False, name="quiz-result-warm").start()
+    _worker.warm("million")
+
 
 @lru_cache(maxsize=32)
 def _render(text):
@@ -85,15 +86,4 @@ def _render(text):
     return base64.b64encode(wav).decode("ascii")
 
 def audio(text):
-    if _voice is None:
-        warm()
-        return None
-    if not _RENDER.acquire(timeout=1.3):
-        return None
-    try:
-        return _render(text)
-    except Exception as exc:
-        log.warning("Gulf result synthesis failed (%s)", type(exc).__name__)
-        return None
-    finally:
-        _RENDER.release()
+    return _worker.clip("million",text)

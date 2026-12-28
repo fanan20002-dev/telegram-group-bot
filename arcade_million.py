@@ -46,7 +46,6 @@ def install(a,g):
     global CORE,A
     A=a;CORE=g
     g["GAME_LABELS"]["million"]="💰 مسابقة المليون"
-    if g.get("__name__")=="__main__":million_result_voice.warm()
     db().executescript("""
     CREATE TABLE IF NOT EXISTS tg_million_decks(
       chat_id INTEGER NOT NULL,level INTEGER NOT NULL,remaining TEXT NOT NULL,cycle INTEGER NOT NULL DEFAULT 1,

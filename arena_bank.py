@@ -430,6 +430,7 @@ def wait_for_narrator(A,s):
                 if bank_narrator.ready():
                     await start_human(A,s)
                     return
+                bank_narrator.warm()
                 await asyncio.sleep(min(1.0,waiting.remaining(s)))
         except Exception:
             close(s,"تعذّر بدء المسابقة تلقائيًا؛ ابدأ جلسة جديدة.")

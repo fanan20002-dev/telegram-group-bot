@@ -3,7 +3,6 @@ from array import array
 import base64
 import ctypes as c
 import io
-import functools
 from pathlib import Path
 import re
 import threading
@@ -102,7 +101,6 @@ PRACTICE_PHRASES = {
 }
 
 
-@functools.lru_cache(maxsize=24)
 def _bank_result_audio(speech):
     import bank_narrator
     wav=bank_narrator.audio(speech)

@@ -92,7 +92,6 @@ def install(g):
     lounge.install(db())
     moderation.install(g)
     million.install(__import__(__name__),g)
-    if g.get("__name__")=="__main__":live.bank.bank_narrator.warm()
     arcade_usage.install(db())
     g["GAME_LABELS"][pool.GAME]=pool.LABEL
     g["GAME_LABELS"][carrom.GAME]=carrom.LABEL
@@ -361,6 +360,7 @@ async def multi_start(update,context,kind):
             raise
     rows=[]
     if kind=="xo":
+        live.bank.bank_narrator.warm()
         try:
             markup=live.invitation(m,"xo")
             sent=await context.bot.send_message(chat_id=cid,text=(

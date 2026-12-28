@@ -15,6 +15,7 @@ import unicodedata
 from urllib.request import urlopen
 import wave
 
+from voice_process import worker as _worker
 from bank_voice_vendor import arabic_frontend as frontend
 
 log=logging.getLogger("groupbot.bank_voice")
@@ -45,7 +46,6 @@ READY_SAMPLE="مَا اسْمُ النَّهْرِ الَّذِي يَمُرُّ
 STATE=None
 NEXT_RETRY=0.0
 INIT_LOCK=threading.Lock()
-VOICE_LOCK=threading.Lock()
 
 
 def _models_root():
@@ -165,15 +165,11 @@ def _initialize():
 
 
 def ready():
-    return STATE is not None
+    return _worker.ready("bank")
 
 
 def warm():
-    if ready() or time.monotonic()<NEXT_RETRY or not INIT_LOCK.acquire(blocking=False):return
-    try:
-        threading.Thread(target=_initialize,daemon=True,name="bank-narrator-warm").start()
-    except RuntimeError:
-        INIT_LOCK.release()
+    _worker.warm("bank")
 
 
 # Bound retained base64 WAV data; keep only recent/repeated prompts.
@@ -183,16 +179,7 @@ def _clip(value):
 
 
 def clip(value):
-    if not ready():
-        warm()
-        return None
-    if not isinstance(value,str) or not 1<len(value)<=330:return None
-    if not VOICE_LOCK.acquire(timeout=2.5):return None
-    try:return _clip(value)
-    except (ValueError,RuntimeError):
-        log.warning("Question Bank narration could not produce a clip")
-        return None
-    finally:VOICE_LOCK.release()
+    return _worker.clip("bank",value)
 
 
 def audio(value):
