@@ -141,7 +141,14 @@ def test_picture_contains_real_number_and_uses_one_upload_per_minute():
     asyncio.run(feature.refresh_clock_media(bot,START+60))
     edits=bot.edit_message_media.await_args_list
     assert len(edits)==2
-    assert isinstance(edits[0].kwargs["media"].media,InputFile)
+    first_media=edits[0].kwargs["media"]
+    assert isinstance(first_media.media,InputFile)
+    assert first_media.media.attach_uri.startswith("attach://")
+    # Verify the actual PTB wire parameter, not just the constructed object's type.
+    from telegram.request._requestparameter import RequestParameter
+    wire=RequestParameter.from_input("media",first_media)
+    assert wire.value["media"] == first_media.media.attach_uri
+    assert first_media.media.attach_name in wire.multipart_data
     assert edits[1].kwargs["media"].media=="same-animation"
 
 
