@@ -30,20 +30,21 @@ def card_image(minute):
     """Creates a small JPEG; callers reuse the Telegram file ID within each tick."""
     bg, glyphs = assets()
     out = bg.copy()
-    label = elapsed_label(minute)
-    width = sum(56 if c == ":" else 88 for c in label)
-    mask = Image.new("L", (width, 160))
-    x = 0
-    for c in label:
-        col = 56 if c == ":" else 88
-        left = (100-col)//2
-        mask.paste(glyphs[c].crop((left, 0, left+col, 160)), (x, 0))
-        x += col
-    scale = min(1.22, 396/width)
-    mask = mask.resize((round(width*scale), round(160*scale)), Image.Resampling.LANCZOS)
-    x = (1280-mask.width)//2
-    y = 474-mask.height//2
-    out.paste(COLOR, (x, y, x+mask.width, y+mask.height), mask)
+    hours, minutes = elapsed_label(minute).split(":")
+    for text, center in ((hours,517), (minutes,763)):
+        width = len(text)*88
+        mask = Image.new("L", (width, 160))
+        for i, c in enumerate(text):
+            mask.paste(glyphs[c].crop((6, 0, 94, 160)), (i*88,0))
+        scale = min(1.06, 180/width)
+        mask = mask.resize((round(width*scale), round(160*scale)), Image.Resampling.LANCZOS)
+        x = center-mask.width//2
+        y = 478-mask.height//2
+        out.paste(COLOR, (x, y, x+mask.width, y+mask.height), mask)
+    from PIL import ImageDraw
+    d = ImageDraw.Draw(out)
+    for y in (455, 499):
+        d.ellipse((635, y-5, 645, y+5),fill=COLOR)
     return out
 
 def card_jpeg(minute):
@@ -57,8 +58,8 @@ def card_gif(minute):
     alternate = still.copy()
     # Subtle status-accent pulse, without simulating elapsed seconds in a loop.
     from PIL import ImageDraw
-    for canvas, shade in ((still, "#a2f3d2"), (alternate, "#3d786a")):
-        ImageDraw.Draw(canvas).ellipse((634, 657, 646, 669), fill=shade)
+    for y in (455, 499):
+        ImageDraw.Draw(alternate).ellipse((635,y-5,645,y+5), fill="#7e4951")
     buf = BytesIO()
     still.save(buf, "GIF", save_all=True, append_images=[alternate],
                duration=[1250, 750], loop=0, optimize=True)
