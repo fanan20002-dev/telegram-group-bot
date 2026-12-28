@@ -14,7 +14,11 @@ h1,p{margin:0} h1{font-size:clamp(15px,11.1cqi,74px);line-height:1.34} p{color:#
 .marker{height:3px;width:14%;margin:0 auto 14%;background:#75dfb3;border-radius:3px}
 .counter{position:relative;display:grid;place-items:center;margin-top:15%;border:1px solid #4b7a70;border-radius:8%;block-size:clamp(90px,58cqi,320px);overflow:hidden;background:#153837;color:#a8f5d4;font:700 clamp(24px,40cqi,230px)/1 Arial,sans-serif;font-variant-numeric:tabular-nums}
 .counter:after{position:absolute;content:"";width:100%;top:50%;border-top:1px solid #315c55;pointer-events:none}
-.digit{position:absolute;transform-origin:center;white-space:nowrap;line-height:1;max-width:100%}
+.clock{display:flex;align-items:center;justify-content:center;line-height:1;direction:ltr;white-space:nowrap;column-gap:.045em;font-size:min(var(--clock-size,39cqi),230px)}
+.unit{display:inline-grid;place-items:center;position:relative;isolation:isolate;line-height:1.12;font-variant-numeric:tabular-nums}
+.digit{grid-area:1/1;white-space:nowrap;line-height:1.12}
+.digit.outgoing{position:absolute;inset-inline:0;inset-block-start:0;pointer-events:none}
+.separator{opacity:.75;transform:translateY(-.07em)}
 .tick{display:grid;margin:4% auto 17%;place-items:center;width:34%;aspect-ratio:1;border:1px solid #9af0c7;border-radius:50%;font:bold clamp(20px,18cqi,100px)/1 Arial;color:#f2ffe9;background:#138f67}
 .status{font:16px/1.5 system-ui,sans-serif;max-width:36ch;text-align:center;padding:16px}
 @media(prefers-reduced-motion:reduce){.text{animation:none}article{transition:none}}
@@ -33,20 +37,53 @@ h1,p{margin:0} h1{font-size:clamp(15px,11.1cqi,74px);line-height:1.34} p{color:#
 "use strict";
 const tg=window.Telegram?.WebApp, room=new URL(location.href).searchParams.get("room");
 const by=id=>document.getElementById(id), card=by("card"), status=by("status"), counter=by("counter");
-let data=null,synced=0,last=0,current=null,refreshing=false;
+let data=null,synced=0,last=0,refreshing=false,units=[];
+const clock=document.createElement("div");clock.className="clock";clock.setAttribute("aria-hidden","true");
+counter.append(clock);
+function clockParts(sec){
+ const pad=n=>String(n).padStart(2,"0");
+ if(sec<60)return [String(sec)];
+ if(sec<3600)return [pad(Math.floor(sec/60)),pad(sec%60)];
+ return [pad(Math.floor(sec/3600)),pad(Math.floor(sec/60)%60),pad(sec%60)];
+}
 function write(){
  if(!data||data.released||document.hidden)return;
- const n=Math.max(1,1+Math.floor((data.now-data.start)+(performance.now()-synced)/1000));
+ const elapsed=(data.now-data.start)+(performance.now()-synced)/1000;
+ if(!Number.isFinite(elapsed))return;
+ const n=Math.max(last,1,Math.floor(elapsed));
  if(last===n)return;
- const next=document.createElement("span");next.className="digit";next.textContent=String(n);
- next.style.fontSize=`min(${Math.min(39,92/String(n).length)}cqi,230px)`;
- counter.append(next);
- const motion=current&&counter.animate&&!matchMedia("(prefers-reduced-motion: reduce)").matches;
- if(motion){const old=current;old.animate([{transform:"translateY(0)"},{transform:"translateY(-110%)",opacity:0}],
-   {duration:310,easing:"ease-in-out",fill:"forwards"}).finished.then(()=>old.remove(),()=>old.remove());
-  next.animate([{transform:"translateY(110%)",opacity:0},{transform:"translateY(0)",opacity:1}],{duration:310,easing:"ease-in-out"});}
- else if(current)current.remove();
- last=n;current=next;
+ const parts=clockParts(n), shown=parts.join(":");
+ clock.style.setProperty("--clock-size",`min(39cqi,${108/shown.length}cqi)`);
+ counter.setAttribute("aria-label","عدّاد الانتظار: "+shown);
+ const sameUnits=units.length===parts.length;
+ if(!sameUnits){
+  clock.replaceChildren();
+  units=parts.map((_,i)=>{
+   if(i){
+    const colon=document.createElement("span");colon.textContent=":";colon.className="separator";clock.append(colon);
+   }
+   const lane=document.createElement("span");lane.className="unit";clock.append(lane);return lane;
+  });
+ }
+ const motion=!matchMedia("(prefers-reduced-motion: reduce)").matches;
+ parts.forEach((part,i)=>{
+  const lane=units[i],old=lane.querySelector(".digit:not(.outgoing)");
+  if(old?.textContent===part)return;
+  lane.querySelectorAll(".outgoing").forEach(el=>el.remove());
+  const next=document.createElement("span");next.className="digit";next.textContent=part;
+  lane.append(next);
+  if(motion&&next.animate&&last){
+   const opts={duration:310,easing:"ease-in-out",fill:"forwards"};
+   if(old){
+    old.classList.add("outgoing");
+    old.animate([{transform:"translateY(0)"},{transform:"translateY(-130%)",opacity:0}],opts)
+       .finished.then(()=>old.remove(),()=>old.remove());
+   }
+   next.animate([{transform:"translateY(130%)",opacity:0},{transform:"translateY(0)",opacity:1}],
+     {duration:310,easing:"ease-in-out"});
+  }else old?.remove();
+ });
+ last=n;
 }
 async function refresh(){
  if(refreshing||document.hidden)return;
