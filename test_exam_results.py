@@ -16,7 +16,7 @@ def setup():
         CREATE TABLE external_group_control(chat_id int,is_external int,enabled int,is_member int);
         INSERT INTO watched_groups VALUES (-10),(-20),(-30),(-40);
         INSERT INTO external_group_control VALUES (-10,0,1,1),(-20,1,1,1),(-30,0,0,1),(-40,0,1,0);""")
-    feature=ExamCard(db,1,"https://example.org",lambda:[(n,"") for n in (-10,-20,-30,-40,-50)])
+    feature=ExamCard(db,1,"https://example.org",lambda:[(n,"") for n in (-10,-20,-30,-40,-50)],retired=False)
     bot = NS(username='testbot',get_me=AsyncMock(return_value=NS(id=101)),
         get_chat_member=AsyncMock(return_value=NS(status="administrator")),
         send_animation=AsyncMock(return_value=NS(message_id=123)),
@@ -242,3 +242,53 @@ def test_no_replacement_after_results_or_without_existing_cards():
     asyncio.run(feature.release(update(),NS(bot=bot)))
     asyncio.run(feature.rebuild_once(bot,REBUILD_FROM))
     assert bot.send_animation.await_count==1 and bot.delete_message.await_count==0
+
+def test_retire_only_its_recorded_internal_cards_and_does_not_repost():
+    from exam_results import RETIRE_FROM
+    db,feature,bot=setup()
+    asyncio.run(feature.send_once(bot,START))
+    db.execute("INSERT INTO exam_results_2026_deliveries VALUES(-20,'external-untouched','sent',456)")
+    db.execute("INSERT INTO exam_results_2026_rebuild_posts VALUES(-10,99,123,'cleanup_pending_for_owner')")
+    db.execute("INSERT INTO exam_results_2026_rebuild_posts VALUES(-20,98,456,'cleanup_pending_for_owner')")
+    bot.delete_message=AsyncMock(return_value=True)
+    feature.retired=True
+    asyncio.run(feature.remove_old_cards(bot,RETIRE_FROM+5))
+    asyncio.run(feature.remove_old_cards(bot,RETIRE_FROM+10))
+    assert [(x.kwargs["chat_id"],x.kwargs["message_id"]) for x in bot.delete_message.await_args_list]==[(-10,99),(-10,123)]
+    assert bot.send_animation.await_count==1
+    assert db.execute("SELECT phase FROM exam_results_2026_deliveries WHERE chat_id=-20").fetchone()==("sent",)
+    assert db.execute("SELECT phase FROM exam_results_2026_deliveries WHERE chat_id=-10").fetchone()==("withdrawn",)
+
+def test_retire_disables_old_launch_view_state_and_owner_confirmation():
+    from unittest.mock import Mock
+    db,feature,bot=setup()
+    asyncio.run(feature.send_once(bot,START))
+    code=db.execute("SELECT code FROM exam_results_2026_deliveries WHERE chat_id=-10").fetchone()[0]
+    feature.retired=True
+    h=NS(_json=Mock())
+    assert feature.serve(h,"/exam-results/")
+    h._json.assert_called_once()
+    assert h._json.call_args.args[0]==410
+    verify=Mock()
+    feature.api(h,verify,"unused"); verify.assert_not_called()
+    assert feature.audience(code) is None
+    assert asyncio.run(feature.read(1,code)) is None
+    owner=update()
+    asyncio.run(feature.release(owner,NS(bot=bot)))
+    assert feature.state()[1]==0 and bot.edit_message_media.await_count==0
+    asyncio.run(feature.refresh_clock_media(bot,START+60))
+    assert bot.edit_message_media.await_count==0
+
+def test_retire_handles_already_deleted_card_once():
+    from telegram.error import BadRequest
+    from exam_results import RETIRE_FROM, RETIRE_UNTIL
+    db,feature,bot=setup()
+    asyncio.run(feature.send_once(bot,START))
+    feature.retired=True
+    bot.delete_message=AsyncMock(side_effect=BadRequest("Message to delete not found"))
+    asyncio.run(feature.remove_old_cards(bot,RETIRE_UNTIL))
+    assert bot.delete_message.await_count==0
+    asyncio.run(feature.remove_old_cards(bot,RETIRE_FROM))
+    asyncio.run(feature.remove_old_cards(bot,RETIRE_FROM+20))
+    assert bot.delete_message.await_count==1
+    assert db.execute("SELECT result FROM exam_results_2026_removals").fetchone()==("already_absent",)
