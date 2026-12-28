@@ -3,7 +3,14 @@
 body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:radial-gradient(ellipse at 22% 0%,#235064,#102c3b 35%,#0a202d 100%);height:100dvh;overflow:hidden}
 [hidden]{display:none!important}
 main{width:100%;height:100%;margin:auto;padding:0 max(0px,env(safe-area-inset-right)) max(0px,env(safe-area-inset-bottom)) max(0px,env(safe-area-inset-left));display:grid;grid-template-rows:auto auto auto minmax(0,1fr) auto;grid-template-areas:"top" "stats" "roles" "frame" "dock";overflow:hidden}
-.tg-fullscreen main{padding-top:max(62px,calc(var(--apps-inset-top,0px) + 4px));padding-bottom:max(env(safe-area-inset-bottom),var(--apps-inset-bottom,0px))}
+/* Shared navigation already reserves Telegram's header and iOS device
+   insets on body. Applying those again to this grid shrinks the board. */
+html.tg-fullscreen body.seal-game{
+  padding-left:max(env(safe-area-inset-left),var(--apps-inset-left,0px));
+  padding-right:max(env(safe-area-inset-right),var(--apps-inset-right,0px));
+}
+.tg-fullscreen .seal-game main{padding:0}
+.tg-fullscreen .seal-game .controls{padding-bottom:4px}
 .top{grid-area:top;display:flex;gap:7px;align-items:center;padding:4px 8px;margin:0}.brand{flex:1;min-width:0} .tools{display:flex;gap:4px}.top a,.tools button{padding:5px 9px}
 button,.top a{font:inherit;border:1px solid #467284;color:var(--ink);background:#173c4c;border-radius:12px;padding:8px 13px;text-decoration:none;min-height:40px;cursor:pointer}
 button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
