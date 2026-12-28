@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
+from telegram.error import BadRequest, Forbidden, RetryAfter
 
 LOG = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent
@@ -28,11 +29,15 @@ class ExamCard:
         self.db, self.owner_id, self.base, self.groups = db, owner_id, base, groups
         self.bot = self.loop = None
         self.cache = OrderedDict()
+        self.caption_lock = asyncio.Lock()
+        self.caption_results_logged = False
         db.execute("""CREATE TABLE IF NOT EXISTS exam_results_2026_state(
             id INTEGER PRIMARY KEY CHECK(id=1), started REAL NOT NULL, released REAL NOT NULL DEFAULT 0)""")
         db.execute("""CREATE TABLE IF NOT EXISTS exam_results_2026_deliveries(
             chat_id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, phase TEXT NOT NULL,
             message_id INTEGER NOT NULL DEFAULT 0)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS exam_results_2026_caption(
+            chat_id INTEGER PRIMARY KEY, minute INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0)""")
         db.commit()
 
     def authorized(self, update):
@@ -181,6 +186,81 @@ class ExamCard:
             await self.send_once(app.bot, time.time())
         except Exception:
             LOG.exception("Exam results startup workflow did not complete")
+        while True:
+            row = self.state()
+            if not row or row[1]:
+                return
+            try:
+                pause = await self.refresh_captions(app.bot, time.time())
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOG.exception("Exam results caption update did not complete")
+                pause = 30
+            delay = 60 - max(0, time.time() - row[0]) % 60
+            await asyncio.sleep(max(2, delay+.3, pause))
+
+    @staticmethod
+    def waiting_caption(minute):
+        h, m = divmod(minute, 60)
+        # Keep Latin digits and colon ordered in the Arabic caption.
+        return f"<b>{TITLE}</b>\n\n⏱ الوقت المنقضي: <code>{h:02d}:{m:02d}</code> (ساعات:دقائق)"
+
+    def record_caption(self, chat_id, minute, *, disabled=False):
+        self.db.execute("""INSERT INTO exam_results_2026_caption(chat_id,minute,disabled) VALUES(?,?,?)
+            ON CONFLICT(chat_id) DO UPDATE SET minute=excluded.minute, disabled=excluded.disabled""",
+            (chat_id, minute, int(disabled)))
+        self.db.commit()
+
+    async def refresh_captions(self, bot, stamp):
+        row = self.state()
+        if not row or row[1]:
+            return 0
+        minute = max(0, int((stamp-row[0]) // 60))
+        rows = self.db.execute("""SELECT d.chat_id,d.code,d.message_id
+            FROM exam_results_2026_deliveries d
+            LEFT JOIN exam_results_2026_caption c ON c.chat_id=d.chat_id
+            WHERE d.phase='sent' AND d.message_id>0 AND COALESCE(c.disabled,0)=0
+              AND COALESCE(c.minute,-1) < ? ORDER BY d.chat_id""", (minute,)).fetchall()
+        changed = unavailable = 0
+        for chat_id, code, msg_id in rows:
+            async with self.caption_lock:
+                current = self.state()
+                if not current or current[1]:
+                    break
+                if not self.active(chat_id):
+                    continue
+                try:
+                    await bot.edit_message_caption(chat_id=chat_id, message_id=msg_id,
+                        caption=self.waiting_caption(minute), parse_mode="HTML",
+                        reply_markup=self.markup(bot, code), read_timeout=6, connect_timeout=4, pool_timeout=3)
+                except RetryAfter as err:
+                    wait = err.retry_after
+                    return float(wait.total_seconds() if hasattr(wait,"total_seconds") else wait) + 1
+                except Forbidden:
+                    unavailable += 1
+                    self.record_caption(chat_id, minute, disabled=True)
+                except BadRequest as err:
+                    reason = str(err).lower()
+                    if "message is not modified" in reason:
+                        self.record_caption(chat_id, minute)
+                        changed += 1
+                    elif any(x in reason for x in ("message to edit not found","message can't be edited",
+                                                   "message cannot be edited","chat not found")):
+                        self.record_caption(chat_id, minute, disabled=True)
+                        unavailable += 1
+                    else:
+                        unavailable += 1
+                except Exception:
+                    unavailable += 1
+                else:
+                    self.record_caption(chat_id, minute)
+                    changed += 1
+            await asyncio.sleep(.32)
+        if not self.caption_results_logged and (changed or unavailable):
+            LOG.info("Exam room clock captions: verified=%s unavailable=%s minute=%s", changed, unavailable, minute)
+            self.caption_results_logged = bool(changed)
+        return 0
 
     async def control(self, update, context):
         if not self.authorized(update):
@@ -204,9 +284,11 @@ class ExamCard:
             WHERE phase='sent' ORDER BY chat_id""").fetchall()
         if not any(self.active(cid) for cid, _, _ in sent):
             return await q.edit_message_text("لا توجد بطاقات نتائج فعالة.")
-        claim = self.db.execute("UPDATE exam_results_2026_state SET released=? WHERE id=1 AND released=0",
-            (time.time(),))
-        self.db.commit()
+        # Wait for any in-flight caption edit before switching to congratulatory media.
+        async with self.caption_lock:
+            claim = self.db.execute("UPDATE exam_results_2026_state SET released=? WHERE id=1 AND released=0",
+                (time.time(),))
+            self.db.commit()
         if claim.rowcount != 1:
             return await q.edit_message_text("تم تفعيل شاشة التهنئة سابقًا.")
         confirmed = missed = 0
