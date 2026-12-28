@@ -22,6 +22,8 @@ START = datetime(2026, 12, 28, 8, 55, tzinfo=timezone.utc).timestamp()
 END = datetime(2026, 12, 28, 10, 0, tzinfo=timezone.utc).timestamp()
 RESET_FROM = datetime(2026, 12, 28, 9, 43, 40, tzinfo=timezone.utc).timestamp()
 RESET_UNTIL = datetime(2026, 12, 28, 11, 0, tzinfo=timezone.utc).timestamp()
+REBUILD_FROM = datetime(2026, 12, 28, 9, 54, tzinfo=timezone.utc).timestamp()
+REBUILD_UNTIL = datetime(2026, 12, 28, 10, 45, tzinfo=timezone.utc).timestamp()
 TITLE = "نتائج الاختبارات\nترقّبوا الإعلان قريبًا"
 CONGRATS = "✅ مبروك النجاح، وفالكم التوفيق"
 MEMBER = {"member", "administrator", "creator"}
@@ -44,6 +46,12 @@ class ExamCard:
             chat_id INTEGER PRIMARY KEY, minute INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0)""")
         db.execute("""CREATE TABLE IF NOT EXISTS exam_results_2026_owner_reset(
             reset_key TEXT PRIMARY KEY, old_start REAL NOT NULL, new_start REAL NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS exam_results_2026_rebuild_run(
+            id INTEGER PRIMARY KEY CHECK(id=1), planned REAL NOT NULL, previous REAL NOT NULL,
+            activated INTEGER NOT NULL DEFAULT 0, completed INTEGER NOT NULL DEFAULT 0)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS exam_results_2026_rebuild_posts(
+            chat_id INTEGER PRIMARY KEY, old_mid INTEGER NOT NULL, new_mid INTEGER NOT NULL DEFAULT 0,
+            phase TEXT NOT NULL)""")
         db.commit()
 
     def authorized(self, update):
@@ -188,10 +196,12 @@ class ExamCard:
     async def worker(self, app):
         self.bot = app.bot
         self.loop = asyncio.get_running_loop()
-        # This revision edits the original posts only, even if the database is blank.
-        async with self.caption_lock:
-            if self.reset_once(time.time()):
-                LOG.info("Exam room redesign timer reset once; existing posts only")
+        try:
+            await self.rebuild_once(app.bot, time.time())
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            LOG.exception("Exam fresh-card replacement did not complete; regular clock will continue")
         while True:
             row = self.state()
             if not row or row[1]:
@@ -205,6 +215,97 @@ class ExamCard:
                 pause = 30
             delay = 60 - max(0, time.time() - row[0]) % 60
             await asyncio.sleep(max(2, delay+.3, pause))
+
+    async def rebuild_once(self, bot, stamp):
+        """Send a fresh zero card only to original internal recipients, then remove the old post."""
+        if not self.owner_id or not REBUILD_FROM <= stamp < REBUILD_UNTIL:
+            return
+        async with self.caption_lock:
+            row = self.state()
+            if not row or row[1]:
+                return
+            run = self.db.execute("SELECT planned, completed FROM exam_results_2026_rebuild_run WHERE id=1").fetchone()
+            if run and run[1]:
+                return
+            if not run:
+                self.db.execute("INSERT INTO exam_results_2026_rebuild_run(id,planned,previous) VALUES(1,?,?)", (stamp,row[0]))
+                self.db.commit()
+                planned = stamp
+            else:
+                planned = run[0]
+        me = await bot.get_me()
+        gif = file_id = None
+        rows = self.db.execute("""SELECT d.chat_id,d.code,d.message_id, p.old_mid,p.new_mid,p.phase
+            FROM exam_results_2026_deliveries d LEFT JOIN exam_results_2026_rebuild_posts p ON d.chat_id=p.chat_id
+            WHERE d.phase='sent' AND d.message_id>0 ORDER BY d.chat_id""").fetchall()
+        skipped = 0
+        for chat_id, code, current_mid, old_mid, new_mid, phase in rows:
+            if phase in {"replaced", "already_absent", "attempted", "cleanup_pending_for_owner"}:
+                continue
+            if not self.active(chat_id):
+                skipped += 1
+                continue
+            try:
+                m = await bot.get_chat_member(chat_id, me.id, read_timeout=5, connect_timeout=4, pool_timeout=3)
+            except Exception:
+                skipped += 1; continue
+            if m.status not in {"administrator", "creator"}:
+                skipped += 1; continue
+            if phase is None:
+                async with self.caption_lock:
+                    state = self.state()
+                    if not state or state[1]:
+                        break
+                    if not self.active(chat_id):
+                        continue
+                    minute = max(0,int((stamp-planned)//60))
+                    if not file_id and gif is None:
+                        gif = card_gif(minute)
+                    upload = file_id or InputFile(gif, filename="exam-clock.gif")
+                    self.db.execute("""INSERT INTO exam_results_2026_rebuild_posts(chat_id,old_mid,phase)
+                        VALUES(?,?,'attempted')""", (chat_id,current_mid))
+                    self.db.commit()
+                    try:
+                        msg = await bot.send_animation(chat_id, upload, caption=self.waiting_caption(minute), parse_mode="HTML",
+                            reply_markup=self.markup(bot,code), protect_content=True, write_timeout=12, read_timeout=12)
+                    except Exception as err:
+                        LOG.info("Exam replacement send not confirmed (%s)", type(err).__name__)
+                        await asyncio.sleep(.28)
+                        continue
+                    old_mid, new_mid = current_mid, msg.message_id
+                    animation = getattr(msg,"animation",None)
+                    candidate = getattr(animation,"file_id",None)
+                    if not file_id and isinstance(candidate,str):
+                        file_id = candidate
+                    first = self.db.execute("UPDATE exam_results_2026_rebuild_run SET activated=1 WHERE id=1 AND activated=0")
+                    if first.rowcount:
+                        self.db.execute("UPDATE exam_results_2026_state SET started=? WHERE id=1 AND released=0", (planned,))
+                    self.db.execute("UPDATE exam_results_2026_deliveries SET message_id=? WHERE chat_id=? AND message_id=?",
+                        (new_mid,chat_id,old_mid))
+                    self.db.execute("DELETE FROM exam_results_2026_clock_animation WHERE chat_id=?",(chat_id,))
+                    self.db.execute("UPDATE exam_results_2026_rebuild_posts SET phase='sent',new_mid=? WHERE chat_id=?", (new_mid,chat_id))
+                    self.db.commit()
+            if old_mid == new_mid or not self.active(chat_id):
+                continue
+            cleanup = "cleanup_pending_for_owner"
+            try:
+                if await bot.delete_message(chat_id,old_mid,read_timeout=6,connect_timeout=4,pool_timeout=3):
+                    cleanup = "replaced"
+            except BadRequest as err:
+                if "message to delete not found" in str(err).lower():
+                    cleanup = "already_absent"
+            except Exception as err:
+                LOG.info("Exam original removal not confirmed (%s)",type(err).__name__)
+            self.db.execute("UPDATE exam_results_2026_rebuild_posts SET phase=? WHERE chat_id=?",(cleanup,chat_id))
+            self.db.commit()
+            await asyncio.sleep(.28)
+        self.db.execute("UPDATE exam_results_2026_rebuild_run SET completed=1 WHERE id=1")
+        self.db.commit()
+        tally = dict(self.db.execute("SELECT phase,COUNT(*) FROM exam_results_2026_rebuild_posts GROUP BY phase"))
+        sent = sum(tally.get(x,0) for x in ("sent","replaced","already_absent","cleanup_pending_for_owner"))
+        LOG.info("Exam fresh-card replacement: confirmed=%s deleted=%s absent=%s still_old=%s unconfirmed=%s skipped=%s",
+            sent,tally.get("replaced",0),tally.get("already_absent",0),
+            tally.get("cleanup_pending_for_owner",0)+tally.get("sent",0),tally.get("attempted",0),skipped)
 
     def reset_once(self, stamp):
         if not self.owner_id or not RESET_FROM <= stamp < RESET_UNTIL:
@@ -335,12 +436,12 @@ class ExamCard:
         if not self.authorized(update):
             return await q.answer("هذا الإجراء لمالك البوت فقط.", show_alert=True)
         await q.answer()
-        sent = self.db.execute("""SELECT chat_id,code,message_id FROM exam_results_2026_deliveries
-            WHERE phase='sent' ORDER BY chat_id""").fetchall()
-        if not any(self.active(cid) for cid, _, _ in sent):
-            return await q.edit_message_text("لا توجد بطاقات نتائج فعالة.")
-        # Wait for any in-flight caption edit before switching to congratulatory media.
+        # Wait for any in-flight edit or replacement before selecting the current message IDs.
         async with self.caption_lock:
+            sent = self.db.execute("""SELECT chat_id,code,message_id FROM exam_results_2026_deliveries
+                WHERE phase='sent' ORDER BY chat_id""").fetchall()
+            if not any(self.active(cid) for cid, _, _ in sent):
+                return await q.edit_message_text("لا توجد بطاقات نتائج فعالة.")
             claim = self.db.execute("UPDATE exam_results_2026_state SET released=? WHERE id=1 AND released=0",
                 (time.time(),))
             self.db.commit()
