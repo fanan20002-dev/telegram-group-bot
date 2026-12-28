@@ -237,7 +237,7 @@ class ExamCard:
                 try:
                     if not file_id and image_bytes is None:
                         image_bytes = card_gif(minute)
-                    media = InputMediaAnimation(file_id or InputFile(image_bytes, filename="exam-clock.gif"),
+                    media = InputMediaAnimation(file_id or InputFile(image_bytes, filename="exam-clock.gif", attach=True),
                         caption=self.waiting_caption(minute), parse_mode="HTML")
                     try:
                         edited = await bot.edit_message_media(chat_id=chat_id, message_id=msg_id,
