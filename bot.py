@@ -4339,6 +4339,8 @@ async def staff_start_permissions(bot, uid):
 async def start(update, context):
     remember_delegated_user(update.effective_user)
     if update.effective_chat.type == ChatType.PRIVATE:
+        if context.args and context.args[0].startswith("exam_"):
+            return await exam_card.launch(update, context, context.args[0][5:])
         if context.args and context.args[0].startswith("penalties_"):
             try: chat_id=int(context.args[0].split("_",1)[1])
             except ValueError: return await update.effective_message.reply_text("الرابط غير صحيح.")
@@ -19933,6 +19935,7 @@ class HealthHandler(BaseHTTPRequestHandler):
                 return
             member_services.student_services.student_web.response(self,200,result)
             return
+        if exam_card.serve(self,path):return
         if card_studio.handle_get(self,path):return
         if group_memory.handle_get(self,path):return
         if member_services.student_services.notes_web.handle_get(self,path):return
@@ -19955,6 +19958,8 @@ class HealthHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         from urllib.parse import urlparse
         path=urlparse(self.path).path
+        if path == "/api/exam-results":
+            return exam_card.api(self,member_services.student_services.student_web.verify_init_data,TOKEN)
         if path == "/api/lounge":
             return arcade_v3.live.handle(self,TOKEN,member_services.student_services.student_web,lounge=True)
         if path == "/api/arena":
@@ -20201,6 +20206,8 @@ async def callback(update, context):
     started = time.perf_counter()
     q = update.callback_query
     callback_data = (q.data or "") if q else ""
+    if callback_data == "exam:release":
+        return await exam_card.release(update,context)
     if callback_data.startswith(bot_rating.PREFIX):
         return await bot_rating.callback(db, update, private_type=ChatType.PRIVATE, is_owner=is_owner,
                                          keyboard=InlineKeyboardMarkup, button=InlineKeyboardButton,
@@ -20893,6 +20900,7 @@ async def post_init(app):
         (monthly_warning_report_worker, "monthly-warning-report-worker"),
         (owner_activity_audit_worker, "owner-activity-audit-worker"),
         (friday_prayer_reminder_worker, "friday-prayer-reminder-worker"),
+        (exam_card.worker, "exam-results-worker"),
         (weekly_group_ad_worker, "weekly-group-ad-worker"),
         (global_ban_enforcement_worker, "global-ban-enforcement-worker"),
         (enable_member_invites_existing_groups_worker, "enable-member-invites-existing-groups-worker"),
@@ -21581,6 +21589,10 @@ import member_services
 import card_studio
 import academic_calendar
 academic_calendar.install(db)
+from exam_results import ExamCard
+exam_card = ExamCard(db, OWNER_ID,
+    os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/") or "https://telegram-group-bot-kfba.onrender.com",
+    owner_managed_group_rows)
 import usage_stats
 member_services.install(globals())
 
@@ -21597,6 +21609,7 @@ def main():
 
     command_handlers = {
         "stats_on": owner_group_feature_command, "stats_off": owner_group_feature_command, "joinalerts_on": owner_group_feature_command, "joinalerts_off": owner_group_feature_command, "leavealerts_on": owner_group_feature_command, "leavealerts_off": owner_group_feature_command, "lockall": lock_all_messages_command, "unlockall": lock_all_messages_command,
+        "exam_results": exam_card.control,
         "start": start, "cards": card_studio.launch, "help": help_cmd, "panel": panel, "motivation": motivation_cmd, "ai": ai_cmd, "report": report_cmd, "groupstats": group_stats_cmd,
         "addowner": addowner, "delowner": delowner, "owners": owners_cmd,
         "adddeputy": adddeputy, "deldeputy": deldeputy,
