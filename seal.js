@@ -4,7 +4,7 @@ const $=id=>document.getElementById(id), E=window.SealEngine, tg=window.Telegram
 const q=new URLSearchParams(location.search), group=q.get('group'), room=q.get('room');
 const online=Boolean(group && room), n=x=>String(x).replace(/\d/g,c=>'٠١٢٣٤٥٦٧٨٩'[+c]);
 const dirs={up:[0,-1],right:[1,0],down:[0,1],left:[-1,0]};
-const sealRole={runner:'الفقمة',hunter:'المطارد'};
+const sealRole={runner:'الفقمة',hunter:'الشبح'};
 const graphic=$('board'), flat=$('flat'), ctx=flat.getContext('2d');
 let renderer, lite=false, failed3d=false;try {lite=localStorage.getItem('seal-lite')==='yes'}catch{}
 let board=E.create(), local=!online, mode='idle', role='runner', round=null, notice='', sound=true, audio, noise, ambient, lastWet=false, nearAt=0, boostUntil=0, threat=false;
@@ -13,7 +13,7 @@ let stageBase=0, clearedFood=false, statsSent=false, connectLost=false, pausedBy
 let checkpoints={stage:1,score:0};
 try {
  const x=JSON.parse(localStorage.getItem('seal-campaign-v1')||'null');
- if(x&&Number.isInteger(x.stage)&&x.stage>=1&&x.stage<=30&&Number.isInteger(x.score)&&x.score>=0&&x.score<=14000)checkpoints=x;
+ if(x&&Number.isInteger(x.stage)&&x.stage>=1&&x.stage<=30&&Number.isInteger(x.score)&&x.score>=0&&x.score<=25000)checkpoints=x;
  sound=localStorage.getItem('seal-sound-v1')!=='off';
 } catch {}
 function initGraphics(){
@@ -72,25 +72,30 @@ function cue(type){
  if(!sound||document.hidden||audio?.state!=='running')return;
  const at=audio.currentTime;
  const gain=audio.createGain(), src=type==='eat'?audio.createBufferSource():audio.createOscillator();
- const duration={eat:.07,gate:.34,near:.11,hit:.29,win:.42}[type]||.11;
+ const duration={eat:.07,key:.22,gate:.34,near:.11,hit:.29,win:.42}[type]||.11;
  gain.gain.setValueAtTime(.0001,at);gain.gain.exponentialRampToValueAtTime(type==='near'?.035:.13,at+.012);
  gain.gain.exponentialRampToValueAtTime(.0001,at+duration);
  if(type==='eat'){
   src.buffer=noise;const f=audio.createBiquadFilter();f.type='bandpass';f.frequency.value=970;f.Q.value=.8;src.connect(f);f.connect(gain);
  }else{
-  const shape={gate:[310,700],near:[115,79],hit:[190,43],win:[460,970]}[type]||[200,120];
+  const shape={gate:[310,700],key:[625,955],near:[115,79],hit:[190,43],win:[460,970]}[type]||[200,120];
   src.type='sine';src.frequency.setValueAtTime(shape[0],at);src.frequency.exponentialRampToValueAtTime(shape[1],at+duration);src.connect(gain);
  }
  gain.connect(audio.destination);src.start(at);src.stop(at+duration+.01);
 }
+const keyText='ظهر المفتاح! ابحث عنه، الباب ما يفتح بدونه.';
+const carryText='المفتاح معك! ابحث عن لوحة «خروج».';
+function runnerGoal(){return board.remaining?'اجمع الجواهر وابتعد عن الشبح والحارس.':board.hasKey?carryText:keyText}
 function events(list){
  for(const e of list){
   if(e.type==='collect'){cue(e.gold?'gate':'eat');if(e.gold)boostUntil=performance.now()+2400;postUse()}
   else if(e.type==='caught')cue('hit');
   else if(e.type==='clear'||e.type==='win')cue('win');
-  else if(e.type==='locked')$('hint').textContent='البوابة مغلقة: بقي '+n(board.remaining)+' سمكة.';
+  else if(e.type==='key_reveal'){cue('key');$('hint').textContent=keyText}
+  else if(e.type==='key_pickup'){cue('key');$('hint').textContent=carryText}
+  else if(e.type==='locked')$('hint').textContent=board.remaining?'الباب مقفّل: بقي '+n(board.remaining)+' جوهرة.':'الباب مقفّل: خذ المفتاح أول.';
  }
- if(!clearedFood&&board.remaining===0){clearedFood=true;cue('gate')}
+ if(!clearedFood&&board.remaining===0){clearedFood=true;if(!list.some(e=>e.type==='key_reveal'))$('hint').textContent=runnerGoal()}
 }
 async function api(action, data={}){
  const response=await fetch('/api/lounge',{method:'POST',credentials:'omit',cache:'no-store',
@@ -106,14 +111,16 @@ function say(title,text,label,handler,tag='ممرّات الجليد'){
  const p=$('primary');p.hidden=!handler;p.textContent=label||'';p.onclick=handler||null;
 }
 function hud(){
- const vals={stage:n(board.stage)+' من ٣٠',score:n(board.score),food:n(board.remaining)};
+ const label=board.remaining?'باقي الجواهر':'المفتاح';
+ if($('foodLabel').textContent!==label)$('foodLabel').textContent=label;
+ const vals={stage:n(board.stage)+' من ٣٠',score:n(board.score),food:board.remaining?n(board.remaining):board.hasKey?'معك':'ابحث عنه'};
  for(const [key,val] of Object.entries(vals))if($(key).textContent!==val)$(key).textContent=val;
 }
 function start(stage,score,who='runner'){
  local=true; role=who; board=E.create(stage,score); stageBase=score;
  clearedFood=false;boostUntil=0;threat=false; mode='playing';$('overlay').hidden=true;$('share').hidden=true;$('openChat').hidden=true;if($('chat').open)$('chat').close();
  $('pause').hidden=false;$('pause').textContent='إيقاف مؤقت';
- $('roles').hidden=who==='runner';$('roles').textContent='دورك: المطارد · الفقمة يتحكم بها الكمبيوتر';
+ $('roles').hidden=who==='runner';$('roles').textContent='دورك: الشبح · الفقمة يتحكم بها الكمبيوتر';
  $('hint').textContent='اسحب المقبض بإبهامك أو اضغط أحد الأسهم.';
  direction=null;pending=null;dropStick();audioStart();hud();
  movedAt=performance.now()-board.playerMs; enemyAt=performance.now()+350;
@@ -141,22 +148,22 @@ function turnHunter(){
  const h=board.pursuers[0], path=dirs[direction];
  if(!path)return;
  const x=h.x+path[0],y=h.y+path[1];
- if(board.grid[y]?.[x]!==0)return;
+ if(board.grid[y]?.[x]!==0||Math.abs(x-board.exit.x)+Math.abs(y-board.exit.y)<=1)return;
  const other=board.pursuers[1];if(other.x===x&&other.y===y)return;
  board.pursuers[0]={x,y};
  if(x===board.player.x&&y===board.player.y){board.status='caught';cue('win')}
 }
 function smartEscape(){
- const {width,grid,player,pursuers,exit,collectibles,remaining}=board;
+ const {width,grid,player,pursuers,exit,collectibles,remaining,keyCell,hasKey}=board;
  const key=(x,y)=>y*width+x;
  const startKey=key(player.x,player.y), wall=new Set(pursuers.map(p=>key(p.x,p.y)));
  const visited=new Set([startKey]), queue=[[player.x,player.y,null]];
  for(let i=0;i<queue.length;i++){
   const [x,y,move]=queue[i], id=key(x,y);
-  if(move&&(remaining?collectibles.has(id):id===key(exit.x,exit.y)))return E.step(board,move);
+  if(move&&(remaining?collectibles.has(id):hasKey?id===key(exit.x,exit.y):id===keyCell))return E.step(board,move);
   for(const [d,[dx,dy]] of Object.entries(dirs)){
    const nx=x+dx,ny=y+dy,j=key(nx,ny);
-   if(grid[ny]?.[nx]===0&&!visited.has(j)&&!wall.has(j)){
+   if(grid[ny]?.[nx]===0&&(hasKey||j!==key(exit.x,exit.y))&&!visited.has(j)&&!wall.has(j)){
     visited.add(j);queue.push([nx,ny,move||d]);
    }
   }
@@ -180,18 +187,9 @@ function localTick(now){
   if(role==='runner')events(E.enemyStep(board));
   else{
     events(smartEscape());
-    // A second, slower computer pursuer chases the CPU runner as in the human round.
-    if(board.status==='playing'&&(board.autoMoves=(board.autoMoves||0)+1)%2===0){
-      const p=board.pursuers[0]; const k=board.enemyTick;
-      const old=board.pursuers[1];
-      // Run the shipped AI with a protected first seat; only keep the second seat's move.
-      const shadow={...board,pursuers:[{...p},{...old}],enemyTick:k};
-      E.enemyStep(shadow);
-      const other=shadow.pursuers[1];
-      if(other.x!==p.x||other.y!==p.y)board.pursuers[1]=other;
-      board.enemyTick=shadow.enemyTick;
-      if(other.x===board.player.x&&other.y===board.player.y){board.status='caught';cue('win')}
-    }
+    // The computer continues guarding the door when the human is the hunter.
+    if(board.status==='playing'&&(board.autoMoves=(board.autoMoves||0)+1)%2===0)
+      events(E.enemyStep(board,true));
   }
  }
  advAlert(now,false);
@@ -206,9 +204,9 @@ function advAlert(now,network){
  frame.classList.toggle('danger',danger);frame.classList.toggle('boost',boosted);
  h.classList.toggle('danger-label',danger&&!boosted);h.classList.toggle('boost-label',boosted);
  if(danger&&now-nearAt>1250){nearAt=now;cue('near')}
- if(boosted)h.textContent='⚡ دفعة السمكة الذهبية';
- else if(danger)h.textContent='المطارد قريب! غيّر مسارك.';
- else if(threat&&!network)h.textContent=board.remaining===0?'البوابة مفتوحة! توجّه للمخرج.':'اسحب المقبض بإبهامك أو اضغط أحد الأسهم.';
+ if(boosted)h.textContent='⚡ دفعة الجوهرة الذهبية';
+ else if(danger)h.textContent='انتبه! الشبح أو الحارس قريب.';
+ else if(threat&&!network)h.textContent=board.remaining===0?runnerGoal():'اسحب المقبض بإبهامك أو اضغط أحد الأسهم.';
  threat=danger||boosted;
 }
 function setDirection(d){
@@ -259,7 +257,7 @@ $('rulesClose').onclick=()=>$('rules').close();
 $('rules').addEventListener('close',()=>{if(pausedByHelp&&mode==='paused')resume();pausedByHelp=false});
 async function goBack(e){
  e?.preventDefault?.();
- if(mode==='playing'||mode==='paused'||mode==='lobby'){
+ if(mode==='playing'||mode==='intermission'||mode==='paused'||mode==='lobby'){
   const ok=await (window.AppsNavigation?.confirm?.('تبغى ترجع لقائمة الألعاب؟')??Promise.resolve(window.confirm('تبغى ترجع لقائمة الألعاب؟')));
   if(!ok)return;
   if(!local&&round){dropStick();try{await api('seal_leave')}catch{}}
@@ -281,15 +279,16 @@ function groupRender(x){
  $('roles').hidden=false;$('roles').textContent=x.players.map(p=>sealRole[p.role]+': '+(p.mine?'أنت':p.name)).join(' · ');
  if(x.board){
   if(prior==='playing'&&x.board.score>board.score)cue(x.board.boost&&!board.boost?'gate':'eat');
-  if(prior==='playing'&&board.remaining>0&&x.board.remaining===0)cue('gate');
+  if(prior==='playing'&&((board.remaining>0&&x.board.remaining===0)||(!board.hasKey&&x.board.hasKey)))cue('key');
   board=x.board;hud();
  }
- $('openChat').hidden=x.phase!=='playing';
- if(x.phase!=='playing'&&$('chat').open)$('chat').close();
- if(x.phase==='playing')showMessages(x.chat||[]);
+ const canChat=x.phase==='playing'||x.phase==='intermission';
+ $('openChat').hidden=!canChat;
+ if(!canChat&&$('chat').open)$('chat').close();
+ if(canChat)showMessages(x.chat||[]);
  if(x.phase==='lobby'){
   if(board.stage!==x.stage&&Number.isInteger(x.stage)){board=E.create(x.stage);hud()}
-  mode='lobby';say('بانتظار المطارد','تنطلق الجولة تلقائيًا عند دخوله. باقي '+n(x.left)+' ث.','',null);
+  mode='lobby';say('بانتظار الشبح','تنطلق الجولة تلقائيًا عند دخوله. باقي '+n(x.left)+' ث.','',null);
   const url=x.invite?.url;
   $('share').hidden=!url;
   $('share').onclick=()=>{audioStart();if(!url)return;try{
@@ -298,8 +297,13 @@ function groupRender(x){
   }catch{}};
  }else if(x.phase==='playing'){
   mode='playing';$('overlay').hidden=true;$('share').hidden=true;
-  $('hint').textContent=(role==='hunter'?'الحق الفقمة قبل وصولها للبوابة.':'اجمع السمك واهرب من المطاردَين.')+' · '+n(Math.floor(x.left/60))+':'+n(String(x.left%60).padStart(2,'0'));
+  $('hint').textContent=(role==='hunter'?'ابحث عن الفقمة؛ الكمبيوتر يحرس الباب.':runnerGoal())+' · '+n(Math.floor(x.left/60))+':'+n(String(x.left%60).padStart(2,'0'));
   advAlert(performance.now(),true);
+ }else if(x.phase==='intermission'){
+  mode='intermission';sendDirection=false;dropStick();advAlert(performance.now(),true);
+  $('share').hidden=true;
+  if(prior!=='intermission')cue('win');
+  say('هربت الفقمة!', 'تستمر المطاردة مع نفس اللاعبين في المرحلة '+n(Math.min(30,x.stage+1))+' بعد '+n(x.left)+' ث.','',null);
  }else{
   mode='finished';dropStick();advAlert(performance.now(),true);const wins=x.winner===role;
   if(prior==='playing')cue(wins?'win':'hit');
@@ -334,10 +338,10 @@ async function netTick(now){
 $('openChat').onclick=()=>{dropStick();$('chat').showModal()};
 $('closeChat').onclick=()=>$('chat').close();
 $('chatForm').onsubmit=async e=>{
- e.preventDefault();if(local||mode!=='playing')return;
+ e.preventDefault();if(local||(mode!=='playing'&&mode!=='intermission'))return;
  const entry=$('chatText'),value=entry.value.trim();if(!value)return;
  const button=e.currentTarget.querySelector('button');button.disabled=true;
- try {const r=await api('seal_chat',{text:value});if(!local&&lastPhase==='playing')showMessages(r.sealState?.chat||[]);if(entry.value.trim()===value)entry.value=''}
+ try {const r=await api('seal_chat',{text:value});if(!local&&(lastPhase==='playing'||lastPhase==='intermission'))showMessages(r.sealState?.chat||[]);if(entry.value.trim()===value)entry.value=''}
  catch(err){$('hint').textContent=err.message||'تعذّر إرسال الرسالة.'}finally{button.disabled=false}
 };
 document.addEventListener('visibilitychange',()=>{
@@ -348,11 +352,11 @@ document.addEventListener('visibilitychange',()=>{
 });
 window.addEventListener('blur',()=>dropStick());
 if(online){
- $('subtitle').textContent='لاعب يهرب، ولاعب يطارد بجانب الكمبيوتر.';
+ $('subtitle').textContent='فقمة وشبح في مطاردة واحدة، والكمبيوتر يحرس الباب.';
  say('جولة ثنائية','نتصل بقروبك ونجهّز الجولة…','',null);
 }else{
  board=E.create(checkpoints.stage,checkpoints.score);hud();
- say(checkpoints.stage>1?'أكمل المغامرة':'ابدأ المطاردة',checkpoints.stage>1?'متوقّف عند المرحلة '+n(checkpoints.stage)+' على هذا الجهاز.':'٣٠ مرحلة تزداد صعوبة. الذهبية بـ٣٠ نقطة ودفعة سرعة.',checkpoints.stage>1?'أكمل المرحلة':'ابدأ اللعب',()=>start(checkpoints.stage,checkpoints.score));
+ say(checkpoints.stage>1?'أكمل المغامرة':'ابدأ المطاردة',checkpoints.stage>1?'متوقّف عند المرحلة '+n(checkpoints.stage)+' على هذا الجهاز.':'٣٠ مرحلة. اجمع الجواهر، خذ المفتاح، واهرب من الباب.',checkpoints.stage>1?'أكمل المرحلة':'ابدأ اللعب',()=>start(checkpoints.stage,checkpoints.score));
  if(checkpoints.stage>1){$('share').hidden=false;$('share').textContent='ابدأ من المرحلة الأولى';$('share').onclick=()=>start(1,0)}
 }
 const water=new Image();water.src='/seal/water.webp';
@@ -376,10 +380,30 @@ function drawFlat(){
   ctx.beginPath();ctx.ellipse(ox+(p.x+.5)*dx,oy+(p.y+.5)*dy,rad*dx,rad*dy,0,0,6.3);
   ctx.fillStyle=color;ctx.fill();ctx.strokeStyle='#102337';ctx.lineWidth=1.6;ctx.stroke();
  }
- for(const i of board.collectibles)dot({x:i%board.width,y:Math.floor(i/board.width)},i===board.gold?'#ffbe42':'#8de9ff',i===board.gold?.21:.12);
- dot(board.exit,board.remaining?'#6f8b98':'#7fffcb',.28);
+ for(const i of board.collectibles){
+  const x=ox+(i%board.width+.5)*dx,y=oy+(Math.floor(i/board.width)+.5)*dy,d=dx*(i===board.gold?.22:.165);
+  const type=({blue:0,purple:1,red:2})[board.gemTypes?.[i]]??0;
+  ctx.beginPath();
+  if(type===1&&i!==board.gold){ctx.moveTo(x,y-d);ctx.lineTo(x+d,y+d);ctx.lineTo(x-d,y+d)}
+  else if(type===2&&i!==board.gold){ctx.rect(x-d,y-d*.71,d*2,d*1.42)}
+  else{ctx.moveTo(x,y-d);ctx.lineTo(x+d,y);ctx.lineTo(x,y+d);ctx.lineTo(x-d,y)}
+  ctx.closePath();
+  ctx.fillStyle=i===board.gold?'#ffbe42':['#1caeda','#8741cc','#df4a69'][type]||'#1caeda';ctx.fill();ctx.strokeStyle='#194052';ctx.lineWidth=1.3;ctx.stroke();
+ }
+ dot(board.exit,['cleared','won'].includes(board.status)?'#49ca83':'#c77a34',.28);
  for(let i=0;i<board.pursuers.length;i++)dot(board.pursuers[i],i?'#9b5ce3':'#1c8ecc',.33);
+ if(Number.isInteger(board.keyCell)){
+  const k=board.keyCell,x=ox+(k%board.width+.5)*dx,y=oy+(Math.floor(k/board.width)+.5)*dy;
+  ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='bold '+Math.max(12,dy*.74)+'px system-ui';ctx.fillText('🔑',x,y);
+ }
  dot(board.player,'#ed393e',.34);
+ const tx=ox+(board.exit.x+.5)*dx,ty=oy+(board.exit.y+.13)*dy,fs=Math.max(6,dy*.34);
+ const bw=Math.max(dx*.79,fs*2.26),bh=fs*1.18;
+ ctx.fillStyle='#ae232c';ctx.fillRect(tx-bw/2,ty-bh/2,bw,bh);
+ ctx.strokeStyle='#fff';ctx.lineWidth=.9;ctx.strokeRect(tx-bw/2,ty-bh/2,bw,bh);
+ ctx.font='bold '+fs+'px Tahoma, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+ ctx.fillStyle='#fff';ctx.fillText('خروج',tx,ty+.25);
+
 }
 let lastDraw=0;
 function frame(now){

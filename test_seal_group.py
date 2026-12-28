@@ -84,5 +84,55 @@ class SealGroupTest(unittest.TestCase):
         self.assertFalse(seal_group.ROOMS)
 
 
+    def test_campaign_keeps_roles_score_and_chat_until_final_win(self):
+        room=self.run_action(1,"create")["sealRoom"]
+        self.run_action(2,"state",room=room)
+        self.run_action(1,"chat",room=room,text="بالتوفيق")
+        obj=seal_group.ROOMS[room]
+        for stage in range(1,31):
+            board=obj["board"]
+            self.assertEqual(board["stage"],stage)
+            board.update(status="cleared" if stage<30 else "won",winner="runner",score=stage*10)
+            out=self.run_action(1,"state",room=room)["sealState"]
+            self.assertEqual(out["stage"],stage)
+            if stage==30:
+                self.assertEqual((out["phase"],out["winner"]),("finished","runner"))
+                break
+            self.assertEqual((out["phase"],out["winner"],out["left"]),("intermission",None,3))
+            self.assertEqual(out["board"]["status"],"cleared")
+            self.assertEqual(self.run_action(2,"create")["sealRoom"],room)
+            self.assertTrue(seal_group.can_open(obj,2,self.now))
+            self.assertFalse(seal_group.can_open(obj,3,self.now))
+            with self.assertRaises(Denied):
+                self.run_action(3,"state",room=room)
+            self.assertEqual(arcade_season.total(self.db,-5,1,"seal"),5)
+            self.now+=2.5
+            out=self.run_action(2,"state",room=room)["sealState"]
+            self.assertEqual((out["phase"],out["role"],out["stage"],out["left"]),("playing","hunter",stage+1,600))
+            self.assertEqual(out["board"]["score"],stage*10)
+            self.assertEqual(out["chat"][0]["text"],"بالتوفيق")
+            self.assertEqual([p["role"] for p in out["players"]],["runner","hunter"])
+        self.run_action(1,"state",room=room)
+        self.assertEqual(arcade_season.total(self.db,-5,1,"seal"),8)
+        self.assertEqual(arcade_season.total(self.db,-5,2,"seal"),4)
+
+    def test_transition_leave_scores_and_abandonment_has_no_phantom_winner(self):
+        room=self.run_action(1,"create")["sealRoom"]
+        self.run_action(2,"state",room=room)
+        seal_group.ROOMS[room]["board"].update(status="cleared",winner="runner")
+        self.run_action(1,"state",room=room)
+        end=self.run_action(1,"leave",room=room)["sealState"]
+        self.assertEqual((end["winner"],end["reason"]),("hunter","withdrawal"))
+        self.assertEqual(arcade_season.total(self.db,-5,2,"seal"),8)
+        room=self.run_action(1,"create")["sealRoom"]
+        self.run_action(2,"state",room=room)
+        seal_group.ROOMS[room]["board"].update(status="cleared",winner="runner")
+        self.run_action(2,"state",room=room)
+        self.now+=303
+        seal_group.sweep(self.now)
+        self.assertNotIn(room,seal_group.ROOMS)
+        self.assertEqual(arcade_season.total(self.db,-5,2,"seal"),8)
+
+
 if __name__=="__main__":
     unittest.main()

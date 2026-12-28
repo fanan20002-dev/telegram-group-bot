@@ -12,6 +12,9 @@ ROOMS = {}
 CAP = 400
 RETAIN_SECONDS = 300
 MAX_PLAY_SECONDS = 600
+INTERMISSION_SECONDS = 2.5
+MATCH_PHASES = ("playing", "intermission")
+RESUMABLE_PHASES = ("lobby", *MATCH_PHASES)
 ID = re.compile(r"[a-f0-9]{24}")
 DIRECTIONS = ("up", "down", "left", "right")
 
@@ -31,20 +34,30 @@ def close(room, now, *, winner=None, reason=None, phase="closed"):
 def tick(room, now):
     if room["phase"] == "lobby" and now >= room["deadline"]:
         close(room, now, reason="expired")
+    elif room["phase"] == "intermission":
+        if now >= room["deadline"]:
+            import seal_match
+            board = seal_match.next_stage(room["board"], now=now)
+            room.update(phase="playing", board=board, stage=board["stage"],
+                        deadline=now+MAX_PLAY_SECONDS)
     elif room["phase"] == "playing":
         import seal_match
         deadline = room["deadline"]
         seal_match.tick(room["board"], min(now,deadline))
-        winner = room["board"].get("winner")
-        if winner in ("runner","hunter"):
-            close(room, now, phase="finished", winner=winner, reason=room["board"]["status"])
+        board = room["board"]
+        winner, status = board.get("winner"), board["status"]
+        if status == "cleared" and board["stage"] < seal_match.STAGES:
+            room.update(phase="intermission", deadline=now+INTERMISSION_SECONDS)
+        elif winner in ("runner","hunter"):
+            close(room, now, phase="finished", winner=winner, reason=status)
         elif now >= deadline:
             close(room, now, phase="finished", winner="hunter", reason="time")
 
 
 def sweep(now):
     for key, room in tuple(ROOMS.items()):
-        if room["phase"]=="lobby" and now >= room["deadline"]+RETAIN_SECONDS:
+        if room["phase"] in ("lobby", "intermission") and now >= room["deadline"]+RETAIN_SECONDS:
+            # An abandoned invitation or transition has no match result.
             ROOMS.pop(key,None)
         elif room["phase"]=="playing" and now >= room["deadline"]+RETAIN_SECONDS:
             # Save genuine completed outcomes before removing abandoned state.
@@ -70,7 +83,9 @@ def invite_url(bot, room):
 
 def can_open(room, uid, now=None):
     now=time.monotonic() if now is None else now
-    return room["phase"]=="lobby" and now < room["deadline"] or uid in room["players"] and room["phase"]=="playing"
+    return (room["phase"]=="lobby" and now < room["deadline"]
+            or uid in room["players"] and room["phase"] in MATCH_PHASES
+               and now < room["deadline"]+RETAIN_SECONDS)
 
 
 def record(A, room):
@@ -89,7 +104,7 @@ def player(A,user,role):
 def view(bot, room, uid, now):
     import seal_match
     phase=room["phase"]
-    left=math.ceil(max(0,room["deadline"]-now)) if phase in ("lobby","playing") else 0
+    left=math.ceil(max(0,room["deadline"]-now)) if phase in RESUMABLE_PHASES else 0
     url=invite_url(bot,room) if phase=="lobby" and room["host"]==uid else None
     invite={"url":url,"left":left,"remaining":1,"waiting":True} if url else None
     return dict(room=room["id"], phase=phase, role=room["players"][uid]["role"],host=room["host"]==uid,
@@ -103,10 +118,10 @@ def dispatch(A,bot,cid,user,action,body,denied):
     if action=="seal_create":
         sweep(now)
         for room in ROOMS.values():
-            if room["cid"]==cid and uid in room["players"] and room["phase"] in ("lobby","playing"):
+            if room["cid"]==cid and uid in room["players"] and room["phase"] in RESUMABLE_PHASES:
                 tick(room,now)
                 record(A,room)
-                if room["phase"] in ("lobby","playing"):
+                if room["phase"] in RESUMABLE_PHASES:
                     return {"sealRoom":room["id"]}
         if len(ROOMS)>=CAP:
             raise denied("المتاهة مشغولة الآن. جرّب مجددًا بعد قليل.")
@@ -117,7 +132,8 @@ def dispatch(A,bot,cid,user,action,body,denied):
                        owner_api=A,stage=stage,phase="lobby",deadline=now+GROUP_WAIT_SECONDS,chat=deque(maxlen=40),sent={},seq=0)
         return {"sealRoom":key}
     room=get(body.get("room"))
-    if not room or room["cid"]!=cid:
+    if (not room or room["cid"]!=cid or
+            (room["phase"]=="intermission" and now >= room["deadline"]+RETAIN_SECONDS)):
         raise denied("جلسة المتاهة غير متاحة لهذا القروب.")
     # Only a verified group member with the invitation can fill the second seat.
     if uid not in room["players"]:
@@ -131,7 +147,7 @@ def dispatch(A,bot,cid,user,action,body,denied):
     if action=="seal_leave":
         if room["phase"]=="lobby":
             close(room,now,reason="cancelled")
-        elif room["phase"]=="playing":
+        elif room["phase"] in MATCH_PHASES:
             winner="hunter" if room["players"][uid]["role"]=="runner" else "runner"
             close(room,now,phase="finished",winner=winner,reason="withdrawal")
     elif action=="seal_move" and room["phase"]=="playing":
@@ -142,7 +158,7 @@ def dispatch(A,bot,cid,user,action,body,denied):
         seal_match.input_direction(room["board"],room["players"][uid]["role"],direction,now)
         tick(room,now)
     elif action=="seal_chat":
-        if room["phase"]!="playing":
+        if room["phase"] not in MATCH_PHASES:
             raise denied("المحادثة متاحة للاعبين أثناء الجولة فقط.")
         raw=body.get("text")
         if not isinstance(raw,str) or not 1<=len(raw)<=300 or not (message:=clean(raw,300)):

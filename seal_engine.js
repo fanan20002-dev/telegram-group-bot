@@ -5,6 +5,8 @@
 })(typeof globalThis==="object"?globalThis:this,function(){
   "use strict";
   const STAGES=30;
+  const GEM_VARIANTS=["blue","purple","red"];
+  const GEM_POINTS={blue:10,purple:15,red:20,gold:30};
   const DIRECTIONS={up:[0,-1],right:[1,0],down:[0,1],left:[-1,0]};
   const OFFSETS=Object.values(DIRECTIONS);
   const same=(a,b)=>a.x===b.x&&a.y===b.y;
@@ -20,7 +22,7 @@
       return Math.floor(state/4294967296*n);
     };
   }
-  function distances(s,origin){
+  function distances(s,origin,blocked=-1){
     const d=new Int16Array(s.width*s.height).fill(-1);
     const queue=[key(s,origin)];
     d[queue[0]]=0;
@@ -28,7 +30,7 @@
       const id=queue[at];
       for(const p of neighbors(s,position(s,id))){
         const ni=key(s,p);
-        if(d[ni]!==-1)continue;
+        if(ni===blocked||d[ni]!==-1)continue;
         d[ni]=d[id]+1;
         queue.push(ni);
       }
@@ -65,16 +67,25 @@
     // The first intersection always gives two escape routes.
     grid[1][2]=0;grid[2][1]=0;
     const {d,queue}=distances(s,start);
-    const exit=position(s,queue[queue.length-1]);
+    const exit=position(s,queue.findLast(i=>i!==key(s,start)&&distances(s,start,i).queue.length===queue.length-1));
+    // Reserve a short patrol 2–4 actual steps from the gate, never in its throat.
+    const gate=distances(s,exit);
+    const route=[];
+    let cell=gate.queue.find(i=>gate.d[i]===4);
+    for(let depth=4;depth>=2;depth--){
+      const p=position(s,cell);
+      route.unshift(p);
+      cell=key(s,neighbors(s,p).find(q=>gate.d[key(s,q)]===depth-1));
+    }
+    const guardRoute=Object.freeze(route.map(Object.freeze));
+    const second=guardRoute[0];
     const far=Math.max(10,Math.floor(d[key(s,exit)]*.55));
-    const spawnOptions=queue.filter(i=>d[i]>=far&&i!==key(s,exit));
-    const first=position(s,spawnOptions[rng(spawnOptions.length)]??queue[queue.length-2]);
-    const firstDist=distances(s,first).d;
-    const secondOptions=spawnOptions.filter(i=>firstDist[i]>=Math.min(10,far));
-    const second=position(s,secondOptions[rng(secondOptions.length)]??queue.filter(i=>i!==key(s,exit)).sort((a,b)=>firstDist[b]-firstDist[a])[0]);
+    const spawnOptions=queue.filter(i=>d[i]>=far&&i!==key(s,exit)&&gate.d[i]>4);
+    const first=position(s,spawnOptions[rng(spawnOptions.length)]??
+      queue.findLast(i=>gate.d[i]>4));
     const excluded=new Set([key(s,start),key(s,exit),key(s,first),key(s,second)]);
     const candidates=queue.filter(i=>!excluded.has(i));
-    const count=Math.min(candidates.length,9+stage);
+    const count=Math.min(candidates.length,12+stage+Math.floor((stage-1)/4));
     // Spread snacks from the shallows to the far end of the maze.
     const collectibles=new Set();
     for(let i=0;i<count;i++){
@@ -82,13 +93,22 @@
       const end=Math.floor((i+1)*candidates.length/count);
       collectibles.add(candidates[begin+rng(end-begin)]);
     }
-    return {...s,start,exit,spawns:[first,second],collectibles,gold:[...collectibles][Math.floor(count*.7)],
-      playerMs:Math.max(78,107-stage),enemyMs:790-14*stage};
+    const ordered=[...collectibles],gold=ordered[Math.floor(count*.7)];
+    const gemTypes=Object.fromEntries(ordered.flatMap((id,i)=>id===gold?[]:[[id,GEM_VARIANTS[(i+stage)%3]]]));
+    return {...s,start,exit,spawns:[first,second],guardRoute,collectibles,gold,gemTypes,
+      keyCell:null,hasKey:false,playerMs:Math.max(78,107-stage),enemyMs:790-14*stage};
   }
   function create(stage=1,score=0){
     const l=layout(stage);
     return {...l,score,player:{...l.start},pursuers:l.spawns.map(p=>({...p})),
       remaining:l.collectibles.size,status:"playing",enemyTick:0};
+  }
+  function revealKey(s){
+    const blocked=key(s,s.exit);
+    const forbidden=new Set([blocked,...s.pursuers.map(p=>key(s,p)),...s.guardRoute.map(p=>key(s,p))]);
+    const {d,queue}=distances(s,s.player,blocked);
+    const choices=queue.filter(i=>d[i]>0&&!forbidden.has(i));
+    s.keyCell=choices.find(i=>d[i]>=Math.min(9,5+Math.floor(s.stage/8)))??choices.at(-1);
   }
   function caught(s){
     return s.pursuers.some(p=>same(p,s.player));
@@ -97,6 +117,7 @@
     if(s.status!=="playing"||!Object.hasOwn(DIRECTIONS,direction))return [];
     const [dx,dy]=DIRECTIONS[direction],x=s.player.x+dx,y=s.player.y+dy;
     if(!open(s,x,y))return [];
+    if(!s.hasKey&&same({x,y},s.exit))return [{type:"locked",remaining:s.remaining}];
     s.player={x,y};
     const events=[{type:"move"}];
     if(caught(s)){
@@ -106,32 +127,52 @@
     const id=key(s,s.player);
     if(s.collectibles.delete(id)){
       s.remaining=s.collectibles.size;
-      const gold=id===s.gold,points=gold?30:10;
+      const gold=id===s.gold,gem=gold?"gold":s.gemTypes?.[id]||"blue",points=GEM_POINTS[gem];
       s.score+=points;
-      events.push({type:"collect",points,gold});
+      events.push({type:"collect",points,gold,gem});
+      if(!s.remaining){
+        revealKey(s);
+        events.push({type:"key_reveal",keyCell:s.keyCell});
+      }
     }
-    if(same(s.player,s.exit)){
-      if(s.remaining===0){
-        s.status=s.stage===STAGES?"won":"cleared";
-        events.push({type:s.status==="won"?"win":"clear"});
-      }else events.push({type:"locked",remaining:s.remaining});
+    if(s.keyCell===id){
+      s.keyCell=null;
+      s.hasKey=true;
+      events.push({type:"key_pickup"});
+    }
+    if(s.hasKey&&same(s.player,s.exit)){
+      s.status=s.stage===STAGES?"won":"cleared";
+      events.push({type:s.status==="won"?"win":"clear"});
     }
     return events;
   }
-  function enemyStep(s){
+  function guardStep(s){
+    const p=s.pursuers[1], route=s.guardRoute;
+    const index=route.findIndex(q=>same(q,p));
+    if(index<0)return p;
+    const wave=(s.enemyTick-3)%4;
+    const target=wave<=2?wave:4-wave;
+    const q=route[index+Math.sign(target-index)];
+    return same(q,s.pursuers[0])?p:{...q};
+  }
+  function enemyStep(s,guardOnly=false){
     if(s.status!=="playing")return [];
     s.enemyTick+=1;
     if(s.enemyTick<=3)return [];
-    const {d}=distances(s,s.player);
-    for(let index=0;index<s.pursuers.length;index++){
-      const p=s.pursuers[index],other=s.pursuers[1-index];
-      const rotated=neighbors(s,p);
-      const shift=(s.enemyTick+index)%rotated.length;
-      const options=rotated.slice(shift).concat(rotated.slice(0,shift)).filter(q=>!same(q,other));
-      if(options.length){
-        const chase=(s.enemyTick+index)%5!==0;
-        options.sort((a,b)=>chase?d[key(s,a)]-d[key(s,b)]:d[key(s,b)]-d[key(s,a)]);
-        s.pursuers[index]=options[0];
+    const d=guardOnly?null:distances(s,s.player).d;
+    for(let index=guardOnly?1:0;index<s.pursuers.length;index++){
+      if(index===1){
+        s.pursuers[1]=guardStep(s);
+      }else{
+        const p=s.pursuers[0],other=s.pursuers[1];
+        const rotated=neighbors(s,p);
+        const shift=s.enemyTick%rotated.length;
+        const options=rotated.slice(shift).concat(rotated.slice(0,shift)).filter(q=>(!other||!same(q,other))&&Math.abs(q.x-s.exit.x)+Math.abs(q.y-s.exit.y)>1);
+        if(options.length){
+          const chase=s.enemyTick%5!==0;
+          options.sort((a,b)=>chase?d[key(s,a)]-d[key(s,b)]:d[key(s,b)]-d[key(s,a)]);
+          s.pursuers[0]=options[0];
+        }
       }
       if(caught(s)){
         s.status="caught";
