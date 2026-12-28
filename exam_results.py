@@ -8,8 +8,10 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputFile, InputMediaPhoto
 from telegram.error import BadRequest, Forbidden, RetryAfter
+
+from exam_clock_media import card_jpeg, elapsed_label
 
 LOG = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent
@@ -30,13 +32,13 @@ class ExamCard:
         self.bot = self.loop = None
         self.cache = OrderedDict()
         self.caption_lock = asyncio.Lock()
-        self.caption_results_logged = False
+        self.clock_media_logged = False
         db.execute("""CREATE TABLE IF NOT EXISTS exam_results_2026_state(
             id INTEGER PRIMARY KEY CHECK(id=1), started REAL NOT NULL, released REAL NOT NULL DEFAULT 0)""")
         db.execute("""CREATE TABLE IF NOT EXISTS exam_results_2026_deliveries(
             chat_id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, phase TEXT NOT NULL,
             message_id INTEGER NOT NULL DEFAULT 0)""")
-        db.execute("""CREATE TABLE IF NOT EXISTS exam_results_2026_caption(
+        db.execute("""CREATE TABLE IF NOT EXISTS exam_results_2026_clock_media(
             chat_id INTEGER PRIMARY KEY, minute INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0)""")
         db.commit()
 
@@ -191,7 +193,7 @@ class ExamCard:
             if not row or row[1]:
                 return
             try:
-                pause = await self.refresh_captions(app.bot, time.time())
+                pause = await self.refresh_clock_media(app.bot, time.time())
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -202,27 +204,28 @@ class ExamCard:
 
     @staticmethod
     def waiting_caption(minute):
-        h, m = divmod(minute, 60)
+        elapsed = elapsed_label(minute)
         # Keep Latin digits and colon ordered in the Arabic caption.
-        return f"<b>{TITLE}</b>\n\n⏱ الوقت المنقضي: <code>{h:02d}:{m:02d}</code> (ساعات:دقائق)"
+        return f"<b>{TITLE}</b>\n\n⏱ الوقت المنقضي: <code>{elapsed}</code> (ساعات:دقائق)"
 
     def record_caption(self, chat_id, minute, *, disabled=False):
-        self.db.execute("""INSERT INTO exam_results_2026_caption(chat_id,minute,disabled) VALUES(?,?,?)
+        self.db.execute("""INSERT INTO exam_results_2026_clock_media(chat_id,minute,disabled) VALUES(?,?,?)
             ON CONFLICT(chat_id) DO UPDATE SET minute=excluded.minute, disabled=excluded.disabled""",
             (chat_id, minute, int(disabled)))
         self.db.commit()
 
-    async def refresh_captions(self, bot, stamp):
+    async def refresh_clock_media(self, bot, stamp):
         row = self.state()
         if not row or row[1]:
             return 0
         minute = max(0, int((stamp-row[0]) // 60))
         rows = self.db.execute("""SELECT d.chat_id,d.code,d.message_id
             FROM exam_results_2026_deliveries d
-            LEFT JOIN exam_results_2026_caption c ON c.chat_id=d.chat_id
+            LEFT JOIN exam_results_2026_clock_media c ON c.chat_id=d.chat_id
             WHERE d.phase='sent' AND d.message_id>0 AND COALESCE(c.disabled,0)=0
               AND COALESCE(c.minute,-1) < ? ORDER BY d.chat_id""", (minute,)).fetchall()
         changed = unavailable = 0
+        image_bytes = file_id = None
         for chat_id, code, msg_id in rows:
             async with self.caption_lock:
                 current = self.state()
@@ -231,9 +234,16 @@ class ExamCard:
                 if not self.active(chat_id):
                     continue
                 try:
-                    await bot.edit_message_caption(chat_id=chat_id, message_id=msg_id,
-                        caption=self.waiting_caption(minute), parse_mode="HTML",
-                        reply_markup=self.markup(bot, code), read_timeout=6, connect_timeout=4, pool_timeout=3)
+                    if not file_id and image_bytes is None:
+                        image_bytes = card_jpeg(minute)
+                    media = InputMediaPhoto(file_id or InputFile(image_bytes, filename="exam-clock.jpg"),
+                        caption=self.waiting_caption(minute), parse_mode="HTML")
+                    edited = await bot.edit_message_media(chat_id=chat_id, message_id=msg_id,
+                        media=media, reply_markup=self.markup(bot, code),
+                        read_timeout=7, write_timeout=8, connect_timeout=4, pool_timeout=3)
+                    photos = getattr(edited, "photo", ())
+                    if not file_id and photos:
+                        file_id = photos[-1].file_id
                 except RetryAfter as err:
                     wait = err.retry_after
                     return float(wait.total_seconds() if hasattr(wait,"total_seconds") else wait) + 1
@@ -257,9 +267,9 @@ class ExamCard:
                     self.record_caption(chat_id, minute)
                     changed += 1
             await asyncio.sleep(.32)
-        if not self.caption_results_logged and (changed or unavailable):
-            LOG.info("Exam room clock captions: verified=%s unavailable=%s minute=%s", changed, unavailable, minute)
-            self.caption_results_logged = bool(changed)
+        if not self.clock_media_logged and (changed or unavailable):
+            LOG.info("Exam room visual clock: verified=%s unavailable=%s minute=%s", changed, unavailable, minute)
+            self.clock_media_logged = bool(changed)
         return 0
 
     async def control(self, update, context):

@@ -76,48 +76,70 @@ def test_uncertain_delivery_never_retried():
 
 def test_existing_caption_updates_as_minutes_and_hours_without_reposting():
     db,feature,bot=setup()
-    bot.edit_message_caption = AsyncMock()
+    bot.edit_message_media = AsyncMock()
     asyncio.run(feature.send_once(bot,START))
     for offset in (59,59,60,120,3599,3600,3601):
-        assert asyncio.run(feature.refresh_captions(bot,START+offset))==0
-    edits=bot.edit_message_caption.await_args_list
+        assert asyncio.run(feature.refresh_clock_media(bot,START+offset))==0
+    edits=bot.edit_message_media.await_args_list
     assert [x.kwargs["message_id"] for x in edits] == [123]*5
     assert [x.kwargs["chat_id"] for x in edits] == [-10]*5
-    assert [x.kwargs["caption"].split("<code>")[1].split("</code>")[0] for x in edits] == [
+    assert [x.kwargs["media"].caption.split("<code>")[1].split("</code>")[0] for x in edits] == [
         "00:00","00:01","00:02","00:59","01:00"]
     assert bot.send_animation.await_count==1
     assert edits[-1].kwargs["reply_markup"].inline_keyboard[0][0].url.startswith("https://t.me/testbot?start=exam_")
 
 def test_caption_stops_after_release_or_if_group_becomes_external():
     db,feature,bot=setup()
-    bot.edit_message_caption = AsyncMock()
+    bot.edit_message_media = AsyncMock()
     asyncio.run(feature.send_once(bot,START))
-    asyncio.run(feature.refresh_captions(bot,START+60))
+    asyncio.run(feature.refresh_clock_media(bot,START+60))
     db.execute("UPDATE external_group_control SET is_external=1 WHERE chat_id=-10")
-    asyncio.run(feature.refresh_captions(bot,START+120))
-    assert bot.edit_message_caption.await_count==1
+    asyncio.run(feature.refresh_clock_media(bot,START+120))
+    assert bot.edit_message_media.await_count==1
     db.execute("UPDATE external_group_control SET is_external=0 WHERE chat_id=-10")
     asyncio.run(feature.release(update(),NS(bot=bot)))
-    asyncio.run(feature.refresh_captions(bot,START+180))
-    assert bot.edit_message_caption.await_count==1
-    assert bot.edit_message_media.await_count==1
+    asyncio.run(feature.refresh_clock_media(bot,START+180))
+    assert bot.edit_message_media.await_count==2
 
 def test_caption_resumes_after_rate_limit_without_resend():
     from telegram.error import RetryAfter
     db,feature,bot=setup()
-    bot.edit_message_caption=AsyncMock(side_effect=[RetryAfter(2),None])
+    bot.edit_message_media=AsyncMock(side_effect=[RetryAfter(2),None])
     asyncio.run(feature.send_once(bot,START))
-    assert asyncio.run(feature.refresh_captions(bot,START+60))==3
-    assert asyncio.run(feature.refresh_captions(bot,START+120))==0
-    assert bot.edit_message_caption.await_count==2
+    assert asyncio.run(feature.refresh_clock_media(bot,START+60))==3
+    assert asyncio.run(feature.refresh_clock_media(bot,START+120))==0
+    assert bot.edit_message_media.await_count==2
     assert bot.send_animation.await_count==1
 
 def test_deleted_card_is_not_revived():
     from telegram.error import BadRequest
     db,feature,bot=setup()
-    bot.edit_message_caption=AsyncMock(side_effect=BadRequest("Message to edit not found"))
+    bot.edit_message_media=AsyncMock(side_effect=BadRequest("Message to edit not found"))
     asyncio.run(feature.send_once(bot,START))
-    asyncio.run(feature.refresh_captions(bot,START+60))
-    asyncio.run(feature.refresh_captions(bot,START+120))
-    assert bot.edit_message_caption.await_count==1
+    asyncio.run(feature.refresh_clock_media(bot,START+60))
+    asyncio.run(feature.refresh_clock_media(bot,START+120))
+    assert bot.edit_message_media.await_count==1
     assert bot.send_animation.await_count==1
+
+def test_picture_contains_real_number_and_uses_one_upload_per_minute():
+    from io import BytesIO
+    from PIL import Image, ImageChops
+    from telegram import InputFile
+    from exam_clock_media import card_jpeg, elapsed_label
+    assert elapsed_label(60) == "01:00"
+    first=Image.open(BytesIO(card_jpeg(29))).convert("RGB")
+    second=Image.open(BytesIO(card_jpeg(30))).convert("RGB")
+    assert first.size == (1280,720)
+    box=ImageChops.difference(first,second).getbbox()
+    assert box and 413 <= box[0] < box[2] <= 868 and 330 <= box[1] < box[3] <= 618
+    assert any(r>220 and g<140 and b<145 for r,g,b in second.crop((415,332,865,616)).getdata())
+    second.save("/tmp/exam-visual/qa-30.png")
+    db,feature,bot=setup()
+    db.execute("UPDATE external_group_control SET is_external=0 WHERE chat_id=-20")
+    bot.edit_message_media=AsyncMock(return_value=NS(photo=[NS(file_id="same-photo")]))
+    asyncio.run(feature.send_once(bot,START))
+    asyncio.run(feature.refresh_clock_media(bot,START+60))
+    edits=bot.edit_message_media.await_args_list
+    assert len(edits)==2
+    assert isinstance(edits[0].kwargs["media"].media,InputFile)
+    assert edits[1].kwargs["media"].media=="same-photo"
