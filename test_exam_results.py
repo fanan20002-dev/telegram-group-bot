@@ -136,10 +136,27 @@ def test_picture_contains_real_number_and_uses_one_upload_per_minute():
     second.save("/tmp/exam-visual/qa-30.png")
     db,feature,bot=setup()
     db.execute("UPDATE external_group_control SET is_external=0 WHERE chat_id=-20")
-    bot.edit_message_media=AsyncMock(return_value=NS(photo=[NS(file_id="same-photo")]))
+    bot.edit_message_media=AsyncMock(return_value=NS(animation=NS(file_id="same-animation")))
     asyncio.run(feature.send_once(bot,START))
     asyncio.run(feature.refresh_clock_media(bot,START+60))
     edits=bot.edit_message_media.await_args_list
     assert len(edits)==2
     assert isinstance(edits[0].kwargs["media"].media,InputFile)
-    assert edits[1].kwargs["media"].media=="same-photo"
+    assert edits[1].kwargs["media"].media=="same-animation"
+
+
+def test_animation_caption_fallback_preserves_message_without_repost():
+    from telegram.error import BadRequest
+    from exam_clock_media import card_gif
+    from PIL import Image
+    from io import BytesIO
+    image=Image.open(BytesIO(card_gif(30)))
+    assert image.format=="GIF" and image.n_frames==2
+    db,feature,bot=setup()
+    bot.edit_message_media=AsyncMock(side_effect=BadRequest("Media invalid"))
+    bot.edit_message_caption=AsyncMock()
+    asyncio.run(feature.send_once(bot,START))
+    asyncio.run(feature.refresh_clock_media(bot,START+60))
+    assert bot.send_animation.await_count==1
+    assert bot.edit_message_caption.await_args.kwargs["message_id"]==123
+    assert "00:01" in bot.edit_message_caption.await_args.kwargs["caption"]

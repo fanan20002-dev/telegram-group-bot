@@ -8,10 +8,10 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputFile, InputMediaPhoto
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputFile, InputMediaAnimation, InputMediaPhoto
 from telegram.error import BadRequest, Forbidden, RetryAfter
 
-from exam_clock_media import card_jpeg, elapsed_label
+from exam_clock_media import card_gif, elapsed_label
 
 LOG = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent
@@ -38,7 +38,7 @@ class ExamCard:
         db.execute("""CREATE TABLE IF NOT EXISTS exam_results_2026_deliveries(
             chat_id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, phase TEXT NOT NULL,
             message_id INTEGER NOT NULL DEFAULT 0)""")
-        db.execute("""CREATE TABLE IF NOT EXISTS exam_results_2026_clock_media(
+        db.execute("""CREATE TABLE IF NOT EXISTS exam_results_2026_clock_animation(
             chat_id INTEGER PRIMARY KEY, minute INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0)""")
         db.commit()
 
@@ -209,7 +209,7 @@ class ExamCard:
         return f"<b>{TITLE}</b>\n\n⏱ الوقت المنقضي: <code>{elapsed}</code> (ساعات:دقائق)"
 
     def record_caption(self, chat_id, minute, *, disabled=False):
-        self.db.execute("""INSERT INTO exam_results_2026_clock_media(chat_id,minute,disabled) VALUES(?,?,?)
+        self.db.execute("""INSERT INTO exam_results_2026_clock_animation(chat_id,minute,disabled) VALUES(?,?,?)
             ON CONFLICT(chat_id) DO UPDATE SET minute=excluded.minute, disabled=excluded.disabled""",
             (chat_id, minute, int(disabled)))
         self.db.commit()
@@ -221,10 +221,11 @@ class ExamCard:
         minute = max(0, int((stamp-row[0]) // 60))
         rows = self.db.execute("""SELECT d.chat_id,d.code,d.message_id
             FROM exam_results_2026_deliveries d
-            LEFT JOIN exam_results_2026_clock_media c ON c.chat_id=d.chat_id
+            LEFT JOIN exam_results_2026_clock_animation c ON c.chat_id=d.chat_id
             WHERE d.phase='sent' AND d.message_id>0 AND COALESCE(c.disabled,0)=0
               AND COALESCE(c.minute,-1) < ? ORDER BY d.chat_id""", (minute,)).fetchall()
-        changed = unavailable = 0
+        changed = fallback = unavailable = 0
+        problems = set()
         image_bytes = file_id = None
         for chat_id, code, msg_id in rows:
             async with self.caption_lock:
@@ -235,15 +236,37 @@ class ExamCard:
                     continue
                 try:
                     if not file_id and image_bytes is None:
-                        image_bytes = card_jpeg(minute)
-                    media = InputMediaPhoto(file_id or InputFile(image_bytes, filename="exam-clock.jpg"),
+                        image_bytes = card_gif(minute)
+                    media = InputMediaAnimation(file_id or InputFile(image_bytes, filename="exam-clock.gif"),
                         caption=self.waiting_caption(minute), parse_mode="HTML")
-                    edited = await bot.edit_message_media(chat_id=chat_id, message_id=msg_id,
-                        media=media, reply_markup=self.markup(bot, code),
-                        read_timeout=7, write_timeout=8, connect_timeout=4, pool_timeout=3)
-                    photos = getattr(edited, "photo", ())
-                    if not file_id and photos:
-                        file_id = photos[-1].file_id
+                    try:
+                        edited = await bot.edit_message_media(chat_id=chat_id, message_id=msg_id,
+                            media=media, reply_markup=self.markup(bot, code),
+                            read_timeout=9, write_timeout=9, connect_timeout=4, pool_timeout=3)
+                    except BadRequest as err:
+                        reason = str(err).lower()
+                        if any(x in reason for x in ("message is not modified", "message to edit not found",
+                                                       "message can't be edited", "message cannot be edited", "chat not found")):
+                            raise
+                        problem = next((tag for tag in ("media", "file", "document", "animation",
+                            "caption", "url", "photo", "authorization", "entity") if tag in reason), "other")
+                        problems.add(problem)
+                        try:
+                            await bot.edit_message_caption(chat_id=chat_id, message_id=msg_id,
+                                caption=self.waiting_caption(minute), parse_mode="HTML",
+                                reply_markup=self.markup(bot, code), read_timeout=7)
+                        except BadRequest as caption_error:
+                            if "message is not modified" not in str(caption_error).lower():
+                                raise
+                        self.record_caption(chat_id, minute)
+                        fallback += 1
+                        await asyncio.sleep(.32)
+                        continue
+                    animation = getattr(edited, "animation", None)
+                    if not file_id and animation:
+                        fid = getattr(animation, "file_id", None)
+                        if isinstance(fid, str):
+                            file_id = fid
                 except RetryAfter as err:
                     wait = err.retry_after
                     return float(wait.total_seconds() if hasattr(wait,"total_seconds") else wait) + 1
@@ -267,8 +290,9 @@ class ExamCard:
                     self.record_caption(chat_id, minute)
                     changed += 1
             await asyncio.sleep(.32)
-        if not self.clock_media_logged and (changed or unavailable):
-            LOG.info("Exam room visual clock: verified=%s unavailable=%s minute=%s", changed, unavailable, minute)
+        if not self.clock_media_logged and (changed or fallback or unavailable):
+            LOG.info("Exam room animation clock: verified=%s fallback=%s unavailable=%s minute=%s issues=%s",
+                     changed, fallback, unavailable, minute, ",".join(sorted(problems)) or "none")
             self.clock_media_logged = bool(changed)
         return 0
 
