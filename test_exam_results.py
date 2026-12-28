@@ -133,7 +133,6 @@ def test_picture_contains_real_number_and_uses_one_upload_per_minute():
     box=ImageChops.difference(first,second).getbbox()
     assert box and 413 <= box[0] < box[2] <= 868 and 330 <= box[1] < box[3] <= 618
     assert any(r>220 and g<140 and b<145 for r,g,b in second.crop((415,332,865,616)).getdata())
-    second.save("/tmp/exam-visual/qa-30.png")
     db,feature,bot=setup()
     db.execute("UPDATE external_group_control SET is_external=0 WHERE chat_id=-20")
     bot.edit_message_media=AsyncMock(return_value=NS(animation=NS(file_id="same-animation")))
@@ -167,3 +166,29 @@ def test_animation_caption_fallback_preserves_message_without_repost():
     assert bot.send_animation.await_count==1
     assert bot.edit_message_caption.await_args.kwargs["message_id"]==123
     assert "00:01" in bot.edit_message_caption.await_args.kwargs["caption"]
+
+def test_redesign_resets_existing_timer_once_without_sending_any_new_post():
+    from exam_results import RESET_FROM, RESET_UNTIL
+    db,feature,bot=setup()
+    asyncio.run(feature.send_once(bot,START))
+    first_reset=RESET_FROM+60
+    asyncio.run(feature.refresh_clock_media(bot,first_reset-1))
+    assert not feature.reset_once(RESET_FROM-1)
+    assert not feature.reset_once(RESET_UNTIL)
+    assert feature.reset_once(first_reset)
+    assert not feature.reset_once(first_reset+5)
+    assert feature.state()==(first_reset,0)
+    assert db.execute("SELECT old_start FROM exam_results_2026_owner_reset").fetchone()==(START,)
+    asyncio.run(feature.refresh_clock_media(bot,first_reset))
+    assert "00:00" in bot.edit_message_media.await_args.kwargs["media"].caption
+    asyncio.run(feature.refresh_clock_media(bot,first_reset+120))
+    assert "00:02" in bot.edit_message_media.await_args.kwargs["media"].caption
+    assert bot.send_animation.await_count==1
+
+def test_redesign_does_not_reset_after_owner_announced():
+    from exam_results import RESET_FROM
+    db,feature,bot=setup()
+    asyncio.run(feature.send_once(bot,START))
+    asyncio.run(feature.release(update(),NS(bot=bot)))
+    assert not feature.reset_once(RESET_FROM+10)
+    assert feature.state()[0]==START

@@ -20,6 +20,8 @@ SUCCESS = ROOT / "exam_congrats.png"
 VIEW = ROOT / "exam_results.html"
 START = datetime(2026, 12, 28, 8, 55, tzinfo=timezone.utc).timestamp()
 END = datetime(2026, 12, 28, 10, 0, tzinfo=timezone.utc).timestamp()
+RESET_FROM = datetime(2026, 12, 28, 9, 43, 40, tzinfo=timezone.utc).timestamp()
+RESET_UNTIL = datetime(2026, 12, 28, 11, 0, tzinfo=timezone.utc).timestamp()
 TITLE = "نتائج الاختبارات\nترقّبوا الإعلان قريبًا"
 CONGRATS = "✅ مبروك النجاح، وفالكم التوفيق"
 MEMBER = {"member", "administrator", "creator"}
@@ -40,6 +42,8 @@ class ExamCard:
             message_id INTEGER NOT NULL DEFAULT 0)""")
         db.execute("""CREATE TABLE IF NOT EXISTS exam_results_2026_clock_animation(
             chat_id INTEGER PRIMARY KEY, minute INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS exam_results_2026_owner_reset(
+            reset_key TEXT PRIMARY KEY, old_start REAL NOT NULL, new_start REAL NOT NULL)""")
         db.commit()
 
     def authorized(self, update):
@@ -184,10 +188,10 @@ class ExamCard:
     async def worker(self, app):
         self.bot = app.bot
         self.loop = asyncio.get_running_loop()
-        try:
-            await self.send_once(app.bot, time.time())
-        except Exception:
-            LOG.exception("Exam results startup workflow did not complete")
+        # This revision edits the original posts only, even if the database is blank.
+        async with self.caption_lock:
+            if self.reset_once(time.time()):
+                LOG.info("Exam room redesign timer reset once; existing posts only")
         while True:
             row = self.state()
             if not row or row[1]:
@@ -201,6 +205,23 @@ class ExamCard:
                 pause = 30
             delay = 60 - max(0, time.time() - row[0]) % 60
             await asyncio.sleep(max(2, delay+.3, pause))
+
+    def reset_once(self, stamp):
+        if not self.owner_id or not RESET_FROM <= stamp < RESET_UNTIL:
+            return False
+        row = self.state()
+        if not row or row[1] or not any(self.active(c) for (c,) in self.db.execute(
+            "SELECT chat_id FROM exam_results_2026_deliveries WHERE phase='sent'")):
+            return False
+        claim = self.db.execute("""INSERT OR IGNORE INTO exam_results_2026_owner_reset
+            (reset_key,old_start,new_start) VALUES('dec28-redesign',?,?)""", (row[0],stamp))
+        if claim.rowcount != 1:
+            self.db.commit()
+            return False
+        self.db.execute("UPDATE exam_results_2026_state SET started=? WHERE id=1 AND released=0", (stamp,))
+        self.db.execute("DELETE FROM exam_results_2026_clock_animation WHERE disabled=0")
+        self.db.commit()
+        return True
 
     @staticmethod
     def waiting_caption(minute):
@@ -291,7 +312,7 @@ class ExamCard:
                     changed += 1
             await asyncio.sleep(.32)
         if not self.clock_media_logged and (changed or fallback or unavailable):
-            LOG.info("Exam room animation clock: verified=%s fallback=%s unavailable=%s minute=%s issues=%s",
+            LOG.info("Exam room redesign clock: verified=%s fallback=%s unavailable=%s minute=%s issues=%s",
                      changed, fallback, unavailable, minute, ",".join(sorted(problems)) or "none")
             self.clock_media_logged = bool(changed)
         return 0
