@@ -3,6 +3,7 @@
 DIGITS = str.maketrans("0123456789.", "٠١٢٣٤٥٦٧٨٩٫")
 LABEL = "⭐ تقييمك يهمّنا لتطوير البوت"
 PREFIX = "bot_rating:"
+STAR = "⭐"
 
 
 def initialize(db):
@@ -31,19 +32,25 @@ def aggregates(db):
 def summary(db):
     count, mean, votes = aggregates(db)
     average = f"{mean:.1f} من 5".translate(DIGITS) if mean is not None else "لا يوجد تقييم بعد"
-    return f"عدد التقييمات: {str(count).translate(DIGITS)}\nالمتوسط: {average}", votes
+    return f"عدد المقيّمين: {str(count).translate(DIGITS)}\nالمتوسط: {average}", votes
 
 
 def member_card(db, uid, keyboard, button):
     vote = db.execute("SELECT score FROM bot_ratings WHERE user_id=?", (uid,)).fetchone()
     current = vote[0] if vote else None
     stats, _ = summary(db)
-    text = (f"{LABEL}\n\nكيف تقيّم تجربتك؟ اختر من نجمة إلى خمس نجوم.\n"
-            "تقدر تعدّل تقييمك في أي وقت.\n\n"
-            f"تقييمك الحالي: {str(current).translate(DIGITS) + ' من ٥' if current else 'لم تقيّم بعد'}\n{stats}")
-    rows = [[button(f"{str(n).translate(DIGITS)} {'✓' if n==current else '★'}",
-                    callback_data=f"{PREFIX}score:{n}") for n in range(1,6)],
-            [button("🔄 تحديث العدد", callback_data=PREFIX+"refresh")]]
+    current_label = (f"{str(current).translate(DIGITS)} من ٥  {STAR * current}"
+                     if current else "لم تقيّم بعد")
+    text = (f"{LABEL}\n\nكيف تقيّم تجربتك؟ ٥ نجوم أعلى تقييم، ونجمة واحدة أقل تقييم.\n"
+            "تقدر تعدّل تقييمك في أي وقت، وكل حساب يُحسب مرة واحدة.\n\n"
+            f"تقييمك الحالي: {current_label}\n{stats}")
+    rows = []
+    for n in range(5, 0, -1):
+        label = f"{STAR * n}  {str(n).translate(DIGITS)}"
+        if n == current:
+            label += "  ✓"
+        rows.append([button(label, callback_data=f"{PREFIX}score:{n}")])
+    rows.append([button("🔄 تحديث العدد", callback_data=PREFIX+"refresh")])
     return text, keyboard(rows)
 
 
@@ -84,5 +91,6 @@ async def callback(db, update, *, private_type, is_owner, keyboard, button, answ
     else:
         return await answer(q,"الخيار غير متاح.",show_alert=True)
     text,markup = member_card(db,user.id,keyboard,button)
-    if getattr(q.message,"text",None) != text:
+    if (getattr(q.message,"text",None) != text
+            or getattr(q.message,"reply_markup",None) != markup):
         await q.edit_message_text(text,reply_markup=markup)
