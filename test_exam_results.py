@@ -192,3 +192,53 @@ def test_redesign_does_not_reset_after_owner_announced():
     asyncio.run(feature.release(update(),NS(bot=bot)))
     assert not feature.reset_once(RESET_FROM+10)
     assert feature.state()[0]==START
+
+def test_fresh_replacement_sends_zero_to_existing_internal_only_then_deletes_old():
+    from exam_results import REBUILD_FROM
+    db,feature,bot=setup()
+    asyncio.run(feature.send_once(bot,START))
+    events=[]
+    async def send(chat_id, *a, **kw):
+        events.append(("send",chat_id))
+        assert kw["protect_content"] and "00:00" in kw["caption"]
+        return NS(message_id=500,animation=NS(file_id="fresh-gif"))
+    async def delete(chat_id, msg_id, **kw):
+        events.append(("delete",chat_id,msg_id))
+        return True
+    bot.send_animation=AsyncMock(side_effect=send)
+    bot.delete_message=AsyncMock(side_effect=delete)
+    asyncio.run(feature.rebuild_once(bot,REBUILD_FROM+5))
+    asyncio.run(feature.rebuild_once(bot,REBUILD_FROM+75))
+    assert events==[("send",-10),("delete",-10,123)]
+    assert feature.state()==(REBUILD_FROM+5,0)
+    assert db.execute("SELECT message_id FROM exam_results_2026_deliveries").fetchone()==(500,)
+    assert db.execute("SELECT phase FROM exam_results_2026_rebuild_posts").fetchone()==("replaced",)
+    asyncio.run(feature.refresh_clock_media(bot,REBUILD_FROM+130))
+    assert bot.edit_message_media.await_args.kwargs["message_id"]==500
+    assert "00:02" in bot.edit_message_media.await_args.kwargs["media"].caption
+
+def test_failed_replacement_preserves_original_and_never_duplicates():
+    from exam_results import REBUILD_FROM
+    db,feature,bot=setup()
+    asyncio.run(feature.send_once(bot,START))
+    bot.send_animation=AsyncMock(side_effect=TimeoutError())
+    bot.delete_message=AsyncMock()
+    asyncio.run(feature.rebuild_once(bot,REBUILD_FROM+5))
+    asyncio.run(feature.rebuild_once(bot,REBUILD_FROM+70))
+    assert bot.send_animation.await_count==1
+    assert bot.delete_message.await_count==0
+    assert feature.state()==(START,0)
+    assert db.execute("SELECT message_id FROM exam_results_2026_deliveries").fetchone()==(123,)
+
+def test_no_replacement_after_results_or_without_existing_cards():
+    from exam_results import REBUILD_FROM, REBUILD_UNTIL
+    db,feature,bot=setup()
+    bot.delete_message=AsyncMock()
+    asyncio.run(feature.rebuild_once(bot,REBUILD_FROM))
+    assert bot.send_animation.await_count==0
+    asyncio.run(feature.send_once(bot,START))
+    asyncio.run(feature.rebuild_once(bot,REBUILD_UNTIL))
+    assert bot.send_animation.await_count==1
+    asyncio.run(feature.release(update(),NS(bot=bot)))
+    asyncio.run(feature.rebuild_once(bot,REBUILD_FROM))
+    assert bot.send_animation.await_count==1 and bot.delete_message.await_count==0
