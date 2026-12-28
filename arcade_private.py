@@ -55,6 +55,8 @@ async def dispatch(A, bot, uid, body, denied):
         return A.lounge.play(A.db(),cid,uid,action,body)
     if action=="xo_practice":
         if not A.live.valid_page(body.get("page")):raise denied("أعد فتح الصالة من خاص البوت.")
+        import bank_narrator
+        bank_narrator.warm()
         return {"xoPractice":True}
     if action=="xo_practice_audio":
         import arena_finish as ending

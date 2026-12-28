@@ -58,22 +58,18 @@ class FinishTests(unittest.IsolatedAsyncioTestCase):
                 await self.act()
 
     def test_xo_uses_exact_bank_provider_and_does_not_cache_unavailable_audio(self):
-        ending._bank_result_audio.cache_clear()
-        self.addCleanup(ending._bank_result_audio.cache_clear)
-        with patch.object(bank_narrator,"audio",side_effect=[None,None,"wav"]) as synth:
+        with patch.object(bank_narrator,"audio",side_effect=[None,None,"wav","wav"]) as synth:
             event=ending.result(2,1,"⭐ نورة\u202e ⭐")
             self.assertEqual(event["speech"],"الفائز هو: نورة.")
             self.assertIsNone(ending.xo_result_wav(event,"اللاعب أو"))
             self.assertEqual(ending.xo_result_wav(event,"اللاعب أو"),"wav")
             self.assertEqual(ending.xo_result_wav(event,"اللاعب أو"),"wav")
         self.assertEqual([c.args[0] for c in synth.call_args_list],
-                         ["الفائز هو: نورة.","الفائز هو: اللاعب أو.","الفائز هو: نورة."])
+                         ["الفائز هو: نورة.","الفائز هو: اللاعب أو.","الفائز هو: نورة.","الفائز هو: نورة."])
 
     async def test_solo_xo_only_accepts_a_fixed_outcome_and_same_provider(self):
         app=NS(live=NS(valid_page=lambda page:page=="signed-page"))
         request={"action":"xo_practice_audio","page":"signed-page","outcome":"loss","speech":"do not read"}
-        ending._bank_result_audio.cache_clear()
-        self.addCleanup(ending._bank_result_audio.cache_clear)
         with patch.object(bank_narrator,"audio",return_value="same-voice") as synth:
             self.assertEqual(await private.dispatch(app,None,1,request,live.Denied),{"wav":"same-voice"})
             synth.assert_called_once_with(ending.PRACTICE_PHRASES["loss"])
