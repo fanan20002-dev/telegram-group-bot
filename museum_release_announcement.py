@@ -44,10 +44,18 @@ def _utc():
 
 
 async def publish(bot, db):
+    try:
+        await _publish(bot, db)
+    except Exception as exc:
+        LOG.error("Museum launch delivery run=%s stopped error_type=%s", RUN_KEY, type(exc).__name__)
+
+
+async def _publish(bot, db):
     if _utc() >= EXPIRES:
         return
     me = await bot.get_me()
     if (me.username or "").lower() != "khaled211_bot":
+        LOG.error("Museum launch delivery run=%s identity_mismatch", RUN_KEY)
         return
     # Match the existing recurring announcement's active group scope, excluding channels.
     candidates = {
@@ -70,11 +78,23 @@ async def publish(bot, db):
             (RUN_KEY, _utc().isoformat()),
         )
         if claim.rowcount != 1:
-            LOG.info("Museum launch delivery run=%s already_claimed", RUN_KEY)
+            prior = {}
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='museum_release_receipts'").fetchone():
+                prior = {int(cid): (status, mid) for cid, status, mid in db.execute(
+                    "SELECT chat_id,status,message_id FROM museum_release_receipts WHERE run_key=?", (RUN_KEY,)
+                ).fetchall()}
+            inside = sum(1 for cid, (status, mid) in prior.items() if cid in candidates and not candidates[cid] and status == "sent" and mid is not None)
+            outside = sum(1 for cid, (status, mid) in prior.items() if cid in candidates and candidates[cid] and status == "sent" and mid is not None)
+            LOG.info(
+                "Museum launch delivery run=%s prior_receipts intended=%d inside=%d outside=%d failed=%d unknown=%d unreconciled=%d",
+                RUN_KEY, len(candidates), inside, outside, sum(x[0]=="failed" for x in prior.values()),
+                sum(x[0]=="unknown" for x in prior.values()), len(set(candidates)-set(prior)),
+            )
             return
         db.execute("""CREATE TABLE IF NOT EXISTS museum_release_receipts(
             run_key TEXT NOT NULL, chat_id INTEGER NOT NULL, status TEXT NOT NULL, message_id INTEGER,
             PRIMARY KEY(run_key,chat_id)) WITHOUT ROWID""")
+    LOG.info("Museum launch delivery run=%s claimed intended=%d", RUN_KEY, len(candidates))
     counts = {"inside": 0, "outside": 0, "failed": 0, "unknown": 0, "skipped": 0}
     for chat_id, outside in sorted(candidates.items()):
         if _utc() >= EXPIRES:
