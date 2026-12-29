@@ -7,7 +7,9 @@ import sqlite3
 
 ROUTE = "/dir3/api/rating"
 # Stable public section IDs shared with the encyclopedia frontend; do not reorder.
-SECTION_IDS = range(11)
+SECTION_IDS = range(14)
+ORIGINAL_TABLE = "tg_dir3_section_ratings"
+EXTRA_TABLE = "tg_dir3_extended_section_ratings"
 SCORES = range(1, 6)
 MAX_BODY = 1024
 log = logging.getLogger("groupbot.dir3_ratings")
@@ -19,6 +21,19 @@ def install(db):
         CREATE TABLE IF NOT EXISTS tg_dir3_section_ratings (
             category INTEGER NOT NULL
                 CHECK(typeof(category) = 'integer' AND category BETWEEN 0 AND 10),
+            user_id INTEGER NOT NULL CHECK(typeof(user_id) = 'integer' AND user_id > 0),
+            score INTEGER NOT NULL
+                CHECK(typeof(score) = 'integer' AND score BETWEEN 1 AND 5),
+            PRIMARY KEY(category, user_id)
+        ) WITHOUT ROWID
+    """)
+
+    # New sections are in a separate table: no migration, rewrite or deletion
+    # of existing votes. Section IDs 0..10 and their table stay unchanged.
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS tg_dir3_extended_section_ratings (
+            category INTEGER NOT NULL
+                CHECK(typeof(category) = 'integer' AND category BETWEEN 11 AND 13),
             user_id INTEGER NOT NULL CHECK(typeof(user_id) = 'integer' AND user_id > 0),
             score INTEGER NOT NULL
                 CHECK(typeof(score) = 'integer' AND score BETWEEN 1 AND 5),
@@ -39,18 +54,20 @@ def _unique_object(pairs):
 def _read_or_save(db_path, uid, category, score):
     # A write and its reported snapshot are one transaction. A read obtains the
     # total and own rating from the same SELECT; no account IDs are serialized.
+    # Both table names are fixed constants; all request values are still bound.
+    table = ORIGINAL_TABLE if category <= 10 else EXTRA_TABLE
     with closing(sqlite3.connect(db_path, timeout=3)) as db, db:
         if score is not None:
-            db.execute("""
-                INSERT INTO tg_dir3_section_ratings(category, user_id, score)
+            db.execute(f"""
+                INSERT INTO {table}(category, user_id, score)
                 VALUES (?, ?, ?)
                 ON CONFLICT(category, user_id) DO UPDATE SET score = excluded.score
                 WHERE score != excluded.score
             """, (category, uid, score))
-        count, average, mine = db.execute("""
+        count, average, mine = db.execute(f"""
             SELECT COUNT(*), AVG(score),
                    MAX(CASE WHEN user_id = ? THEN score END)
-            FROM tg_dir3_section_ratings WHERE category = ?
+            FROM {table} WHERE category = ?
         """, (uid, category)).fetchone()
     return {"count": count, "average": average, "mine": mine}
 

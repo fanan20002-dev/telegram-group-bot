@@ -23,3 +23,5 @@ h2{font-size:22px;margin:18px 0 10px}.cats{display:grid;grid-template-columns:re
 .section-rating-choice .rating-score{font-size:13px}
 .section-rating-choice[aria-pressed=true]{border-color:#4d8c6e;background:#e2f0e7;color:#153d2c}
 .section-rating-retry{font-size:13px;margin-top:2px}
+
+.cat:nth-child(n+12){grid-column:auto;display:block;min-height:64px}.cat:nth-child(n+12) span{display:block;margin-bottom:2px}
