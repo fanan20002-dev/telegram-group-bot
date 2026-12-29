@@ -38,7 +38,7 @@ def test_section_rating_http_and_persistence():
         assert client.post(active, content=b"x" * (dir3_ratings.MAX_BODY + 1), headers=valid_headers).status_code == 413
 
         bad_requests = (
-            {}, [], {"category": "1"}, {"category": -1}, {"category": 14},
+            {}, [], {"category": "1"}, {"category": -1}, {"category": 17},
             {"category": 3.0}, {"category": True}, {"category": 0, "score": "5"},
             {"category": 0, "score": True}, {"category": 0, "score": 2.0},
             {"category": 0, "score": None}, {"category": 0, "score": 6},
@@ -72,6 +72,14 @@ def test_section_rating_http_and_persistence():
         assert request({"category": 12}, A).json()["mine"] == 3
         assert request({"category": 10}, A).json()["mine"] == 3
 
+
+        for category in (14, 15, 16):
+            assert request({"category": category}, A).json() == zero
+            assert request({"category": category, "score": 3}, A).json() == {"average": 3, "count": 1, "mine": 3}
+            assert request({"category": category, "score": 5}, A).json() == {"average": 5, "count": 1, "mine": 5}
+            assert request({"category": category, "score": 1}, B).json() == {"average": 3, "count": 2, "mine": 1}
+        assert request({"category": 12}, A).json()["mine"] == 3
+        assert request({"category": 0}, A).json()["mine"] == 4
 
         # Concurrent HTTP submissions by one account do not create multiple rows.
         with ThreadPoolExecutor(max_workers=4) as pool:

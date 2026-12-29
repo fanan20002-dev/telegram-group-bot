@@ -112,6 +112,7 @@ ASSETS={
  "/apps/":("hub.html","text/html; charset=utf-8"),
  "/dir3/":("dir3_reader.html","text/html; charset=utf-8"),
  "/dir3/style.css":("dir3_reader.css","text/css; charset=utf-8"),
+ "/dir3/sections-210.json":("dir3_sections_interactive.json","application/json; charset=utf-8"),
  "/dir3/main.js":("dir3_reader.js","application/javascript; charset=utf-8"),
  "/apps/navigation.css":("app_navigation.css","text/css; charset=utf-8"),
  "/apps/navigation.js":("app_navigation.js","application/javascript; charset=utf-8"),
@@ -320,7 +321,7 @@ def send_private_png(token,uid,photo):
 _PUBLIC_APP_ASSETS = frozenset({
     "/apps/theme.css", "/apps/style.css", "/apps/main.js", "/apps/navigation.css", "/apps/navigation.js",
     "/student/app.css", "/student/app.js", "/academic/style.css", "/academic/main.js",
-    "/dir3/style.css", "/dir3/main.js",
+    "/dir3/style.css", "/dir3/main.js", "/dir3/sections-210.json",
 })
 
 def _app_asset(path):

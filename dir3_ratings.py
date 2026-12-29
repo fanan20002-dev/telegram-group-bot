@@ -7,9 +7,10 @@ import sqlite3
 
 ROUTE = "/dir3/api/rating"
 # Stable public section IDs shared with the encyclopedia frontend; do not reorder.
-SECTION_IDS = range(14)
+SECTION_IDS = range(17)
 ORIGINAL_TABLE = "tg_dir3_section_ratings"
 EXTRA_TABLE = "tg_dir3_extended_section_ratings"
+INTERACTIVE_TABLE = "tg_dir3_interactive_section_ratings"
 SCORES = range(1, 6)
 MAX_BODY = 1024
 log = logging.getLogger("groupbot.dir3_ratings")
@@ -41,6 +42,17 @@ def install(db):
         ) WITHOUT ROWID
     """)
 
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS tg_dir3_interactive_section_ratings (
+            category INTEGER NOT NULL
+                CHECK(typeof(category) = 'integer' AND category BETWEEN 14 AND 16),
+            user_id INTEGER NOT NULL CHECK(typeof(user_id) = 'integer' AND user_id > 0),
+            score INTEGER NOT NULL
+                CHECK(typeof(score) = 'integer' AND score BETWEEN 1 AND 5),
+            PRIMARY KEY(category, user_id)
+        ) WITHOUT ROWID
+    """)
+
 
 def _unique_object(pairs):
     result = {}
@@ -55,7 +67,7 @@ def _read_or_save(db_path, uid, category, score):
     # A write and its reported snapshot are one transaction. A read obtains the
     # total and own rating from the same SELECT; no account IDs are serialized.
     # Both table names are fixed constants; all request values are still bound.
-    table = ORIGINAL_TABLE if category <= 10 else EXTRA_TABLE
+    table = ORIGINAL_TABLE if category <= 10 else EXTRA_TABLE if category <= 13 else INTERACTIVE_TABLE
     with closing(sqlite3.connect(db_path, timeout=3)) as db, db:
         if score is not None:
             db.execute(f"""
