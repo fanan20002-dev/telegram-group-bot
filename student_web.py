@@ -135,6 +135,11 @@ ASSETS={
  "/dir3/room.js":("dir3_room.js","application/javascript; charset=utf-8"),
  "/dir3/novels.js":("dir3_novels.js","application/javascript; charset=utf-8"),
  "/dir3/novels/catalog.json":("dir3_novel_catalog.json","application/json; charset=utf-8"),
+ "/dir3/novels/text/paddy.json":("dir3-novel-text-paddy.json","application/json; charset=utf-8"),
+ "/dir3/novels/text/reddy.json":("dir3-novel-text-reddy.json","application/json; charset=utf-8"),
+ "/dir3/novels/text/bob.json":("dir3-novel-text-bob.json","application/json; charset=utf-8"),
+ "/dir3/novels/text/porky.json":("dir3-novel-text-porky.json","application/json; charset=utf-8"),
+ "/dir3/novels/text/blacky.json":("dir3-novel-text-blacky.json","application/json; charset=utf-8"),
  "/dir3/main.js":("dir3_reader.js","application/javascript; charset=utf-8"),
  "/apps/navigation.css":("app_navigation.css","text/css; charset=utf-8"),
  "/apps/navigation.js":("app_navigation.js","application/javascript; charset=utf-8"),
@@ -344,6 +349,7 @@ _PUBLIC_APP_ASSETS = frozenset({
     "/apps/theme.css", "/apps/style.css", "/apps/main.js", "/apps/navigation.css", "/apps/navigation.js",
     "/student/app.css", "/student/app.js", "/academic/style.css", "/academic/main.js",
     "/dir3/style.css", "/dir3/main.js", "/dir3/sections-210.json", "/dir3/room-entry.js", "/dir3/room.js", "/dir3/novels.js", "/dir3/novels/catalog.json",
+    "/dir3/novels/text/paddy.json", "/dir3/novels/text/reddy.json", "/dir3/novels/text/bob.json", "/dir3/novels/text/porky.json", "/dir3/novels/text/blacky.json",
 })
 
 def _app_asset(path):
@@ -421,7 +427,8 @@ def send(handler,status,content,ctype,extra=None):
             ws = " " + arena_voice.ORIGIN.replace("https://","wss://",1)
             handler.send_header("Permissions-Policy","microphone=(self), camera=()")
         media = " media-src 'self' blob: data:;" if getattr(handler,"path","").startswith("/bank/") else ""
-        handler.send_header("Content-Security-Policy",f"default-src 'none'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'{ws};{media} base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org; object-src 'none'")
+        fonts = " font-src 'self';" if getattr(handler,"path","").split("?",1)[0] == "/dir3/" else ""
+        handler.send_header("Content-Security-Policy",f"default-src 'none'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'{ws};{media}{fonts} base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org; object-src 'none'")
     if extra:
         for name,value in extra.items():handler.send_header(name,value)
     handler.end_headers()

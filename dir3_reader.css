@@ -92,3 +92,14 @@ h2{font-size:22px;margin:18px 0 10px}.cats{display:grid;grid-template-columns:re
 #novelLibrary .novel-sheet img{width:100%;max-width:640px;height:auto;display:block;margin:auto}
 #novelLibrary .novel-sheet.novel-zoom img{width:145%;max-width:none}
 #novelLibrary .novel-status{min-height:1.25rem;font-size:.9rem}
+
+@font-face{font-family:Dir3BookTitle;src:url("/cards/NotoKufiArabic.woff") format("woff");font-display:swap;font-weight:400 900}
+@font-face{font-family:Dir3BookReading;src:url("/cards/NotoNaskhArabic.woff") format("woff");font-display:swap;font-weight:400 900}
+#novelLibrary h3{font-family:Dir3BookTitle,"Geeza Pro",Tahoma,sans-serif;font-weight:800;font-size:clamp(1.12rem,4vw,1.48rem);line-height:1.6;color:#18241c;margin:7px 0 10px}
+#novelLibrary .novel-book-title{font-size:clamp(1.3rem,5vw,1.75rem);scroll-margin-top:12px}
+#novelLibrary .novel-reading{font-family:Dir3BookReading,"Geeza Pro","Noto Naskh Arabic",serif;color:#191b19;background:#fffefa;border:1px solid #dce5d9;border-radius:14px;padding:clamp(12px,4vw,28px);line-height:1.95;font-size:var(--novel-reading-size,1.4rem);overflow-wrap:anywhere}
+#novelLibrary .novel-reading p{max-width:45ch;margin:0 auto 1em}
+#novelLibrary .novel-reading h4{max-width:30ch;margin:.25em auto 1em;font-weight:750;line-height:1.5}
+#novelLibrary .novel-controls select{max-width:min(100%,27rem);background:#fff;border:1px solid #ceddce;border-radius:8px;padding:.45rem;font:inherit}
+#novelLibrary .novel-reading p{white-space:pre-line}
+#novelLibrary .novel-reading:focus{outline-offset:2px}
