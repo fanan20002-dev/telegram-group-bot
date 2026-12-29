@@ -21,6 +21,7 @@ import httpx
 import usage_stats
 import student_art
 import arena_voice
+import dir3_ratings
 
 log=logging.getLogger("groupbot.student_web")
 BASE=Path(__file__).resolve().parent
@@ -129,6 +130,7 @@ def install(db):
     db.execute("""CREATE TABLE IF NOT EXISTS tg_student_gpa(
        uid INTEGER PRIMARY KEY, data TEXT NOT NULL, modified REAL NOT NULL
     )""")
+    dir3_ratings.install(db)
     db.commit()
 
 def verify_init_data(raw,token,now=None):
@@ -429,6 +431,9 @@ def handle_get(handler,path):
     send(handler,200,content,ctype,extra=extra);return True
 
 def handle_post(handler,path,token,db_path):
+    if path == dir3_ratings.ROUTE:
+        dir3_ratings.handle(handler, token, db_path, verify_init_data, response)
+        return True
     if path=="/api/card-gallery":
         import os
         import card_gallery
