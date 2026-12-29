@@ -130,6 +130,8 @@ ASSETS={
  "/dir3/photos/dir3-civil-venice.webp":("dir3-civil-venice.webp","image/webp"),
  "/dir3/photos/dir3-civil-machupicchu.webp":("dir3-civil-machupicchu.webp","image/webp"),
  "/dir3/photos/dir3-civil-egypt.webp":("dir3-civil-egypt.webp","image/webp"),
+ "/dir3/room-entry.js":("dir3_room_entry.js","application/javascript; charset=utf-8"),
+ "/dir3/room.js":("dir3_room.js","application/javascript; charset=utf-8"),
  "/dir3/main.js":("dir3_reader.js","application/javascript; charset=utf-8"),
  "/apps/navigation.css":("app_navigation.css","text/css; charset=utf-8"),
  "/apps/navigation.js":("app_navigation.js","application/javascript; charset=utf-8"),
@@ -338,7 +340,7 @@ def send_private_png(token,uid,photo):
 _PUBLIC_APP_ASSETS = frozenset({
     "/apps/theme.css", "/apps/style.css", "/apps/main.js", "/apps/navigation.css", "/apps/navigation.js",
     "/student/app.css", "/student/app.js", "/academic/style.css", "/academic/main.js",
-    "/dir3/style.css", "/dir3/main.js", "/dir3/sections-210.json",
+    "/dir3/style.css", "/dir3/main.js", "/dir3/sections-210.json", "/dir3/room-entry.js", "/dir3/room.js",
 })
 
 def _app_asset(path):
