@@ -63,7 +63,7 @@ const hubIcons=['🕒','📅','🌤️','🌙','🕌','📝','🎓','📚','🌦
 function home(){
  window.scrollTo(0,0)
  screen=-1;version++;tg?.BackButton?.hide();$('home').hidden=true
- display('<h2>تطبيقاتي</h2><div class="grid">'+hubOrder.map(i=>'<button><i>'+hubIcons[i]+'</i>'+(i===16?'<span><strong id="academic-new" hidden>جديد<br></strong>'+labels[i]+'</span>':i===19?'<span>'+labels[i]+' <strong class="museum-new">جديد</strong></span>':labels[i])+'</button>').join('')+'</div>')
+ display('<h2>تطبيقاتي</h2><div class="grid">'+hubOrder.map(i=>'<button><i>'+hubIcons[i]+'</i>'+(i===16?'<span><strong id="academic-new" hidden>جديد<br></strong>'+labels[i]+'</span>':i===19?'<span><strong class="museum-new">جديد</strong> '+labels[i]+'</span>':labels[i])+'</button>').join('')+'</div>')
  document.querySelectorAll('.grid button').forEach((b,i)=>b.onclick=()=>openApp(hubOrder[i]))
  paintAcademicNews();void refreshAcademicNews();
  queueMicrotask(()=>void refreshStats());
