@@ -20919,6 +20919,9 @@ async def post_init(app):
     app.bot_data["_background_worker_specs"] = worker_specs
     for worker, name in worker_specs:
         tasks.append(asyncio.create_task(worker(app), name=name))
+    if HEALTH_RUNTIME_READY:
+        from museum_release_announcement import publish as publish_museum_release
+        tasks.append(asyncio.create_task(publish_museum_release(app.bot, db), name="museum-release-one-off"))
     app.bot_data["_background_worker_tasks"] = tasks
 
 
