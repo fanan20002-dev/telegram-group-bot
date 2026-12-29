@@ -38,7 +38,7 @@ def test_section_rating_http_and_persistence():
         assert client.post(active, content=b"x" * (dir3_ratings.MAX_BODY + 1), headers=valid_headers).status_code == 413
 
         bad_requests = (
-            {}, [], {"category": "1"}, {"category": -1}, {"category": 18},
+            {}, [], {"category": "1"}, {"category": -1}, {"category": 19},
             {"category": 3.0}, {"category": True}, {"category": 0, "score": "5"},
             {"category": 0, "score": True}, {"category": 0, "score": 2.0},
             {"category": 0, "score": None}, {"category": 0, "score": 6},
@@ -73,7 +73,7 @@ def test_section_rating_http_and_persistence():
         assert request({"category": 10}, A).json()["mine"] == 3
 
 
-        for category in (14, 15, 16, 17):
+        for category in (14, 15, 16, 17, 18):
             assert request({"category": category}, A).json() == zero
             assert request({"category": category, "score": 3}, A).json() == {"average": 3, "count": 1, "mine": 3}
             assert request({"category": category, "score": 5}, A).json() == {"average": 5, "count": 1, "mine": 5}
@@ -89,6 +89,12 @@ def test_section_rating_http_and_persistence():
         assert request({"category": 7}, A).json()["count"] == 1
 
         assert client.get("/dir3/").status_code == 200
+        for path in ("/dir3/room-entry.js", "/dir3/room.js"):
+            asset = client.get(path, headers={"Accept-Encoding": "gzip"})
+            assert asset.status_code == 200
+            assert asset.headers["Content-Type"].startswith("application/javascript")
+            assert asset.headers["Content-Encoding"] == "gzip"
+            assert client.get(path, headers={"If-None-Match": asset.headers["ETag"]}).status_code == 304
         assert client.get("/apps/").status_code == 200
         other = client.post("/api/student/load", json={}, headers={"X-Telegram-Init-Data": init_data(A)})
         assert other.status_code == 200 and other.json()["pages"][0]["title"] == "جدول محفوظ"

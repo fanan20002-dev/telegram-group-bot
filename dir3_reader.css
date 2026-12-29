@@ -54,3 +54,28 @@ h2{font-size:22px;margin:18px 0 10px}.cats{display:grid;grid-template-columns:re
 .story-map-stops .chip[aria-pressed="true"]{color:#fff;background:#185950;border-color:#185950}
 
 .civil-photo{margin:1rem auto .25rem;max-width:440px}.civil-photo img{display:block;width:auto;max-width:100%;height:auto;border-radius:12px;background:#eef2ef}.civil-photo figcaption{margin-top:.45rem;font-size:.85rem;color:#365148}.civil-photo details{margin-top:.45rem}.civil-photo summary{cursor:pointer}.civil-photo a{color:#145a45;margin-inline-end:.4em}
+
+/* Room studio, scoped to its dedicated encyclopedia section. */
+#roomStudio:not([hidden]){display:block;background:#fffefa;border:1px solid #d8dfd3;border-radius:24px;padding:clamp(13px,3vw,25px);margin:0 0 18px;color:#24352d;line-height:1.55;overflow:hidden}
+#roomStudio h3{font-size:clamp(24px,6vw,38px);margin:5px 0}
+#roomStudio p{margin:.4rem 0 .75rem}
+#roomStudio .room-stamp{display:inline-block;padding:.3rem .65rem;border-radius:30px;background:#eaf2e8;color:#315e4b;font-weight:750}
+#roomStudio .room-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:.55rem 0}
+#roomStudio .room-field{display:grid;gap:4px;font-size:.82rem;font-weight:700;min-width:0;max-width:100%}
+#roomStudio .room-btn,#roomStudio input,#roomStudio select{box-sizing:border-box;border:1px solid #cad8cc;background:#f5f8f2;color:#203e31;border-radius:9px;padding:7px 9px;min-height:40px;max-width:100%;font:inherit}
+#roomStudio input[type=number]{width:105px}
+#roomStudio input[type=color]{width:70px}
+#roomStudio input[type=text]{width:160px}
+#roomStudio .room-btn{cursor:pointer;font-weight:650}
+#roomStudio .room-btn[aria-pressed=true]{background:#225945;border-color:#225945;color:white}
+#roomStudio .room-btn:disabled{opacity:.45;cursor:default}
+#roomStudio .room-btn:focus-visible,#roomStudio input:focus-visible,#roomStudio summary:focus-visible,#roomStudio select:focus-visible{outline:3px solid #a36c25;outline-offset:2px}
+#roomStudio .room-board{display:block;width:100%;max-height:56vh;height:auto;margin:12px auto;background:#f8f4eb;border-radius:13px;touch-action:none;user-select:none;-webkit-user-select:none}
+#roomStudio .room-piece{cursor:grab;touch-action:none}
+#roomStudio .room-panel{border:1px solid #dce5d9;border-radius:12px;background:#fbfcfa;margin:9px 0;padding:.6rem .7rem}
+#roomStudio .room-panel summary{cursor:pointer;font-weight:800}
+#roomStudio .room-status,#roomStudio .room-hint{font-size:.88rem;color:#465b4e}
+#roomStudio .room-edit{background:#f2f5ee;border-radius:12px;padding:.65rem}
+#roomStudio .room-danger{color:#7e2e25}
+#roomStudio .room-list{list-style:none;margin:8px 0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+#roomStudio .room-panel .room-list .room-btn{font-size:.86rem}
