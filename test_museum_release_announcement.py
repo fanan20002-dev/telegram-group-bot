@@ -36,8 +36,12 @@ def test_group_announcement_respects_scope_and_is_one_off(monkeypatch, caplog):
             return SimpleNamespace(message_id=123)
 
     caplog.set_level(logging.INFO,logger=module.LOG.name)
-    asyncio.run(module.publish(Bot(), db))
-    asyncio.run(module.publish(Bot(), db))
+    class ProductionLikeProxy:
+        def __getattr__(self, name):
+            return getattr(db, name)
+    proxied = ProductionLikeProxy()
+    asyncio.run(module.publish(Bot(), proxied))
+    asyncio.run(module.publish(Bot(), proxied))
     assert sent==[-4,-2,-1]
     assert "intended=4 inside=1 outside=1 failed=1 unknown=0 skipped=1" in caplog.text
     assert db.execute("SELECT chat_id,status,message_id FROM museum_release_receipts ORDER BY chat_id").fetchall()==[

@@ -1,4 +1,5 @@
 """One publication approved for the museum launch on 29 Dec 2026."""
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import asyncio
 import logging
@@ -39,6 +40,17 @@ BUTTONS = InlineKeyboardMarkup([
 ])
 
 
+@contextmanager
+def _transaction(db):
+    # The production SQLite facade forwards methods, not magic methods.
+    try:
+        yield
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+
+
 def _utc():
     return datetime.now(timezone.utc)
 
@@ -71,7 +83,7 @@ async def _publish(bot, db):
         LOG.info("Museum launch delivery run=%s empty", RUN_KEY)
         return
     # Durable campaign-level claim ensures a restart never resends a possibly received post.
-    with db:
+    with _transaction(db):
         db.execute("CREATE TABLE IF NOT EXISTS bot_ad_manual_runs(ad_date TEXT PRIMARY KEY, claimed_at TEXT NOT NULL)")
         claim = db.execute(
             "INSERT OR IGNORE INTO bot_ad_manual_runs(ad_date,claimed_at) VALUES(?,?)",
@@ -125,7 +137,7 @@ async def _publish(bot, db):
             # No retry if transport/result was ambiguous.
             status = "unknown"
             counts["unknown"] += 1
-        with db:
+        with _transaction(db):
             db.execute("INSERT INTO museum_release_receipts VALUES(?,?,?,?)",
                        (RUN_KEY, chat_id, status, result_id))
         await asyncio.sleep(.17)
