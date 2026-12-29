@@ -62,7 +62,7 @@ def test_private_start_does_not_expose_staff_text_to_ordinary_members():
                      n.value for n in ast.parse(source.read_text()).body if isinstance(n,ast.Assign)
                      and any(isinstance(target,ast.Name) and target.id=="MADAR_INTRO_TEXT" for target in n.targets))), ChatType=Obj(PRIVATE="private"),
                  member_services=Obj(public_rows=lambda *a: [["التطبيقات التفاعلية"],["الألعاب التفاعلية"]],
-                                     encyclopedia_button=lambda: "🗺️ موسوعة درع | جديد"),
+                                     encyclopedia_button=lambda: "🗺️ موسوعة درع | 🔴 جديد"),
                  InlineKeyboardMarkup=lambda x:x, InlineKeyboardButton=lambda label, **kw: Obj(text=label, **kw),
                  remember_delegated_user=lambda u:None)
     exec(compile(ast.Module(body=[nodes["staff_start_permissions"],nodes["start"]],type_ignores=[]),
@@ -76,8 +76,8 @@ def test_private_start_does_not_expose_staff_text_to_ordinary_members():
             reply.assert_awaited_once()
             text = reply.await_args.args[0]
             buttons = reply.await_args.kwargs["reply_markup"]
-            assert buttons[-4:-1] == [["التطبيقات التفاعلية"], ["الألعاب التفاعلية"], ["🗺️ موسوعة درع | جديد"]]
-            assert "🗺️ <b>موسوعة درع</b> · <b>جديد</b>" in text
+            assert buttons[-4:-1] == [["التطبيقات التفاعلية"], ["الألعاب التفاعلية"], ["🗺️ موسوعة درع | 🔴 جديد"]]
+            assert "🗺️ <b>موسوعة درع</b> · 🔴 <b>جديد</b>" in text
             assert buttons[-1][0].callback_data == "bot_rating:open"
             if expected:
                 assert buttons[0][0].callback_data == "staff_start_panel" and "فتح اللوحة" in text
@@ -119,7 +119,7 @@ def test_encyclopedia_shortcut_is_direct_and_group_buttons_stay_unchanged(monkey
     import member_services
     monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://localtest.example")
     button = member_services.encyclopedia_button()
-    assert button.text == "🗺️ موسوعة درع | جديد"
+    assert button.text == "🗺️ موسوعة درع | 🔴 جديد"
     assert button.web_app.url == "https://localtest.example/dir3/"
     assert all(b.web_app is None for row in member_services.public_rows(False, "test_bot") for b in row)
     assert all(b.text != button.text for row in member_services.public_rows(False, "test_bot") for b in row)

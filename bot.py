@@ -4393,7 +4393,7 @@ async def start(update, context):
         intro_body = intro_body.replace(
             "📱 <b>التطبيقات التفاعلية</b>\n",
             "📱 <b>التطبيقات التفاعلية</b>\n"
-            "🗺️ <b>موسوعة درع</b> · <b>جديد</b> | خرائط وقصص ومعلومات وألغاز.\n",
+            "🗺️ <b>موسوعة درع</b> · 🔴 <b>جديد</b> | خرائط وقصص ومعلومات وألغاز.\n",
             1,
         )
         show_staff_controls = False

@@ -180,7 +180,7 @@ def encyclopedia_button():
     from telegram import WebAppInfo
     from urllib.parse import urljoin
     url = urljoin(hub_button().web_app.url, "/dir3/")
-    return InlineKeyboardButton("🗺️ موسوعة درع | جديد", web_app=WebAppInfo(url=url))
+    return InlineKeyboardButton("🗺️ موسوعة درع | 🔴 جديد", web_app=WebAppInfo(url=url))
 
 def public_rows(private=False, username=None):
     if private:
