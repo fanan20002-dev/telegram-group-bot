@@ -61,8 +61,7 @@ def test_private_start_does_not_expose_staff_text_to_ordinary_members():
                  MADAR_INTRO_TEXT=ast.literal_eval(next(
                      n.value for n in ast.parse(source.read_text()).body if isinstance(n,ast.Assign)
                      and any(isinstance(target,ast.Name) and target.id=="MADAR_INTRO_TEXT" for target in n.targets))), ChatType=Obj(PRIVATE="private"),
-                 member_services=Obj(public_rows=lambda *a: [["التطبيقات التفاعلية"],["الألعاب التفاعلية"]],
-                                     encyclopedia_button=lambda: "جديد | 🗺️ موسوعة درع"),
+                 member_services=Obj(public_rows=lambda *a: [["التطبيقات التفاعلية"],["الألعاب التفاعلية"]]),
                  InlineKeyboardMarkup=lambda x:x, InlineKeyboardButton=lambda label, **kw: Obj(text=label, **kw),
                  remember_delegated_user=lambda u:None)
     exec(compile(ast.Module(body=[nodes["staff_start_permissions"],nodes["start"]],type_ignores=[]),
@@ -76,13 +75,12 @@ def test_private_start_does_not_expose_staff_text_to_ordinary_members():
             reply.assert_awaited_once()
             text = reply.await_args.args[0]
             buttons = reply.await_args.kwargs["reply_markup"]
-            assert buttons[-4:-1] == [["التطبيقات التفاعلية"], ["الألعاب التفاعلية"], ["جديد | 🗺️ موسوعة درع"]]
-            assert "<b>جديد</b> | 🗺️ <b>موسوعة درع</b>" in text
+            assert buttons[-3:-1] == [["التطبيقات التفاعلية"], ["الألعاب التفاعلية"]]
             assert buttons[-1][0].callback_data == "bot_rating:open"
             if expected:
                 assert buttons[0][0].callback_data == "staff_start_panel" and "فتح اللوحة" in text
             else:
-                assert len(buttons) == 4 and "فتح اللوحة" not in text
+                assert len(buttons) == 3 and "فتح اللوحة" not in text
             assert "يا خالد" in text and "التاريخ:" in text
             assert ("فريق الإدارة والإشراف" in text) == expected
             assert "التطبيقات التفاعلية" in text and "الألعاب التفاعلية" in text and "/games" in text
@@ -113,13 +111,3 @@ def test_staff_panel_button_delegates_to_existing_panel_only_in_private():
         await scope["callback"](private,None)
         panel.assert_awaited_once_with(private,None)
     asyncio.run(run())
-
-
-def test_encyclopedia_shortcut_is_direct_and_group_buttons_stay_unchanged(monkeypatch):
-    import member_services
-    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://localtest.example")
-    button = member_services.encyclopedia_button()
-    assert button.text == "جديد | 🗺️ موسوعة درع"
-    assert button.web_app.url == "https://localtest.example/dir3/"
-    assert all(b.web_app is None for row in member_services.public_rows(False, "test_bot") for b in row)
-    assert all(b.text != button.text for row in member_services.public_rows(False, "test_bot") for b in row)
