@@ -176,12 +176,6 @@ def hub_button():
     url=urljoin(student_services.mini_button("hub").web_app.url,"/apps/")
     return InlineKeyboardButton("التطبيقات التفاعلية",web_app=WebAppInfo(url=url))
 
-def encyclopedia_button():
-    from telegram import WebAppInfo
-    from urllib.parse import urljoin
-    url = urljoin(hub_button().web_app.url, "/dir3/")
-    return InlineKeyboardButton("جديد | 🗺️ موسوعة درع", web_app=WebAppInfo(url=url))
-
 def public_rows(private=False, username=None):
     if private:
         from arcade_private import button
