@@ -4389,6 +4389,13 @@ async def start(update, context):
         )
         heading = staff_start_welcome.dated_heading(update.effective_user)
         rows = member_services.public_rows(True, context.bot.username)
+        rows.append([member_services.encyclopedia_button()])
+        intro_body = intro_body.replace(
+            "📱 <b>التطبيقات التفاعلية</b>\n",
+            "📱 <b>التطبيقات التفاعلية</b>\n"
+            "🗺️ <b>موسوعة درع</b> · 🔴 <b>جديد</b> | خرائط وقصص ومعلومات وألغاز.\n",
+            1,
+        )
         show_staff_controls = False
         try:
             eligible, rights = await staff_start_permissions(context.bot, update.effective_user.id)

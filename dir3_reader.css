@@ -25,3 +25,30 @@ h2{font-size:22px;margin:18px 0 10px}.cats{display:grid;grid-template-columns:re
 .section-rating-retry{font-size:13px;margin-top:2px}
 
 .cat:nth-child(n+12){grid-column:auto;display:block;min-height:64px}.cat:nth-child(n+12) span{display:block;margin-bottom:2px}
+
+.cat:nth-child(n+15){grid-column:auto;display:block;min-height:64px}.cat:nth-child(n+15) span{display:block;margin-bottom:2px}
+.catalog-load-status{grid-column:1/-1;color:#425d52;margin:.45rem 0}
+.special-reader{display:grid;gap:.85rem;margin-top:1rem;min-width:0}
+.special-reader section{min-width:0}
+.special-reader h2{margin:0 0 .4rem}
+.special-reader p{margin:0;overflow-wrap:anywhere;white-space:pre-line}
+.special-reader .fact-verdict,.special-reader details,.special-reader .story-map-stop{border:1px solid #c9dacf;background:#f3f8f3;border-radius:14px;padding:.8rem}
+.special-reader details>summary{font-weight:700;cursor:pointer;min-height:40px;align-content:center}
+.special-reader details[open]>p,.special-reader details[open]>section{margin:.45rem 0 0}
+.story-map{margin:0;min-width:0;text-align:center}
+.story-map-canvas{display:block;width:100%;height:auto;max-height:24rem;background:#e5f1fa;border:1px solid #b6ccda;border-radius:14px;overflow:hidden}
+.story-map-land{fill:#d4e8ce;stroke:#739777;stroke-width:1}
+.story-map-grid{fill:none;stroke:#7eafb3;stroke-width:.75;opacity:.44}
+.story-map-route{fill:none;stroke:#074f46;stroke-width:3;stroke-dasharray:8 4;stroke-linejoin:round;stroke-linecap:round}
+.story-map-marker{cursor:pointer;outline:none}
+.story-map-hit{fill:transparent}
+.story-map-dot{fill:#fff;stroke:#174f46;stroke-width:3}
+.story-map-marker:focus-visible .story-map-dot{stroke:#642500;stroke-width:5}
+.story-map-marker[aria-pressed="true"] .story-map-dot{fill:#07534b}
+.story-map-marker[aria-pressed="true"] text{fill:#fff}
+.story-map-marker text,.story-map-compass{pointer-events:none;fill:#143e35;font:bold 20px system-ui}
+.story-map-connector{stroke:#23584d;stroke-width:1.5}
+.story-map-compass{text-anchor:middle;font-size:16px}
+.story-map figcaption{margin:.35rem 0 0;color:#425d52;font-size:.84rem}
+.story-map-stops .chip{min-height:44px;overflow-wrap:anywhere;white-space:normal}
+.story-map-stops .chip[aria-pressed="true"]{color:#fff;background:#185950;border-color:#185950}
