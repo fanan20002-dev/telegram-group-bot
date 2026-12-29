@@ -79,3 +79,16 @@ h2{font-size:22px;margin:18px 0 10px}.cats{display:grid;grid-template-columns:re
 #roomStudio .room-danger{color:#7e2e25}
 #roomStudio .room-list{list-style:none;margin:8px 0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
 #roomStudio .room-panel .room-list .room-btn{font-size:.86rem}
+
+#novelLibrary{margin-bottom:20px}
+#novelLibrary .novel-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:12px}
+#novelLibrary article,#novelLibrary details{border-radius:18px;background:#fffefa;border:1px solid #dce5d9;padding:13px 16px}
+#novelLibrary h3{color:#254a3c;font-size:1.3rem;margin:8px 0}
+#novelLibrary p{margin:.35rem 0 .6rem}
+#novelLibrary .novel-notice{color:#665029;font-size:.9rem}
+#novelLibrary .novel-controls{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin:9px 0;max-width:100%}
+#novelLibrary .novel-controls input{width:76px;padding:6px;border:1px solid #ceddce;border-radius:8px;direction:ltr;text-align:center;font:inherit}
+#novelLibrary .novel-sheet{margin:8px 0;background:#fff;border:1px solid #dce5d9;border-radius:12px;padding:9px;overflow:auto;text-align:center}
+#novelLibrary .novel-sheet img{width:100%;max-width:640px;height:auto;display:block;margin:auto}
+#novelLibrary .novel-sheet.novel-zoom img{width:145%;max-width:none}
+#novelLibrary .novel-status{min-height:1.25rem;font-size:.9rem}

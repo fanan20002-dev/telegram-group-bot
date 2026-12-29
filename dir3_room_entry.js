@@ -6,7 +6,7 @@
   const oldCats=cats, oldRender=render;
   cats=function(){
     oldCats();
-    const label=$('cats').lastElementChild?.querySelector('.category-count');
+    const label=$('cats').children[id]?.querySelector('.category-count');
     if(label)label.textContent='استوديو تفاعلي';
   };
   render=function(){

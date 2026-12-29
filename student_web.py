@@ -17,6 +17,7 @@ import threading
 import time
 import unicodedata
 import uuid
+from zipfile import ZipFile, BadZipFile
 import httpx
 import usage_stats
 import student_art
@@ -132,6 +133,8 @@ ASSETS={
  "/dir3/photos/dir3-civil-egypt.webp":("dir3-civil-egypt.webp","image/webp"),
  "/dir3/room-entry.js":("dir3_room_entry.js","application/javascript; charset=utf-8"),
  "/dir3/room.js":("dir3_room.js","application/javascript; charset=utf-8"),
+ "/dir3/novels.js":("dir3_novels.js","application/javascript; charset=utf-8"),
+ "/dir3/novels/catalog.json":("dir3_novel_catalog.json","application/json; charset=utf-8"),
  "/dir3/main.js":("dir3_reader.js","application/javascript; charset=utf-8"),
  "/apps/navigation.css":("app_navigation.css","text/css; charset=utf-8"),
  "/apps/navigation.js":("app_navigation.js","application/javascript; charset=utf-8"),
@@ -340,7 +343,7 @@ def send_private_png(token,uid,photo):
 _PUBLIC_APP_ASSETS = frozenset({
     "/apps/theme.css", "/apps/style.css", "/apps/main.js", "/apps/navigation.css", "/apps/navigation.js",
     "/student/app.css", "/student/app.js", "/academic/style.css", "/academic/main.js",
-    "/dir3/style.css", "/dir3/main.js", "/dir3/sections-210.json", "/dir3/room-entry.js", "/dir3/room.js",
+    "/dir3/style.css", "/dir3/main.js", "/dir3/sections-210.json", "/dir3/room-entry.js", "/dir3/room.js", "/dir3/novels.js", "/dir3/novels/catalog.json",
 })
 
 def _app_asset(path):
@@ -425,7 +428,24 @@ def send(handler,status,content,ctype,extra=None):
     try:handler.wfile.write(content)
     except (BrokenPipeError,ConnectionResetError):pass
 def response(handler,status,data):send(handler,status,encode(data).encode("utf-8"),"application/json; charset=utf-8")
+_NOVEL_BOUNDS = {"paddy": 52, "reddy": 56, "bob": 56, "porky": 56, "blacky": 80}
+
 def handle_get(handler,path):
+    if path.startswith("/dir3/novels/pages/"):
+        match = re.fullmatch(r"/dir3/novels/pages/([a-z]{3,6})/([1-9][0-9]?)[.]webp", path)
+        if not match:
+            return False
+        name, number = match.groups()
+        if int(number) > _NOVEL_BOUNDS.get(name, 0):
+            return False
+        try:
+            with ZipFile(BASE / f"dir3-novel-{name}.zip") as book:
+                content = book.read(f"{number}.webp")
+        except (OSError, BadZipFile, KeyError):
+            response(handler, 503, {"error": "صفحة الرواية غير متاحة مؤقتًا."})
+        else:
+            send(handler, 200, content, "image/webp", extra={"Cache-Control": "public, max-age=604800"})
+        return True
     if path=="/arena/voice":
         arena_voice.socket_handler(handler)
         return True
