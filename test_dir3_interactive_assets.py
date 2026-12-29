@@ -11,7 +11,7 @@ from test_student_web import A, server
 
 
 def test_interactive_catalog_public_revalidation():
-    url = "/dir3/sections-210.json?v=20261229-170"
+    url = "/dir3/sections-210.json?v=20261229-civil40"
     with server() as (base, _), httpx.Client(base_url=base, trust_env=False) as client:
         result = client.get(url, headers={"Accept-Encoding": "gzip"})
         assert result.status_code == 200
@@ -19,7 +19,7 @@ def test_interactive_catalog_public_revalidation():
         assert result.headers["Content-Encoding"] == "gzip"
         assert result.headers["Vary"] == "Accept-Encoding"
         cards = result.json()
-        assert {key: len(items) for key, items in cards.items()} == {"14": 30, "15": 70, "16": 70}
+        assert {key: len(items) for key, items in cards.items()} == {"14": 30, "15": 70, "16": 70, "17": 40}
         for key, items in cards.items():
             assert len({item["title"] for item in items}) == len(items)
             if key != "16":

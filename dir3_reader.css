@@ -52,3 +52,5 @@ h2{font-size:22px;margin:18px 0 10px}.cats{display:grid;grid-template-columns:re
 .story-map figcaption{margin:.35rem 0 0;color:#425d52;font-size:.84rem}
 .story-map-stops .chip{min-height:44px;overflow-wrap:anywhere;white-space:normal}
 .story-map-stops .chip[aria-pressed="true"]{color:#fff;background:#185950;border-color:#185950}
+
+.civil-photo{margin:1rem auto .25rem;max-width:440px}.civil-photo img{display:block;width:auto;max-width:100%;height:auto;border-radius:12px;background:#eef2ef}.civil-photo figcaption{margin-top:.45rem;font-size:.85rem;color:#365148}.civil-photo details{margin-top:.45rem}.civil-photo summary{cursor:pointer}.civil-photo a{color:#145a45;margin-inline-end:.4em}

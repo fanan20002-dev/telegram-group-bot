@@ -113,6 +113,23 @@ ASSETS={
  "/dir3/":("dir3_reader.html","text/html; charset=utf-8"),
  "/dir3/style.css":("dir3_reader.css","text/css; charset=utf-8"),
  "/dir3/sections-210.json":("dir3_sections_interactive.json","application/json; charset=utf-8"),
+ "/dir3/photos/dir3-civil-jeddah.webp":("dir3-civil-jeddah.webp","image/webp"),
+ "/dir3/photos/dir3-civil-ahsa.webp":("dir3-civil-ahsa.webp","image/webp"),
+ "/dir3/photos/dir3-civil-zubarah.webp":("dir3-civil-zubarah.webp","image/webp"),
+ "/dir3/photos/dir3-civil-dilmun.webp":("dir3-civil-dilmun.webp","image/webp"),
+ "/dir3/photos/dir3-civil-qalhat.webp":("dir3-civil-qalhat.webp","image/webp"),
+ "/dir3/photos/dir3-civil-fez.webp":("dir3-civil-fez.webp","image/webp"),
+ "/dir3/photos/dir3-civil-djenne.webp":("dir3-civil-djenne.webp","image/webp"),
+ "/dir3/photos/dir3-civil-lamu.webp":("dir3-civil-lamu.webp","image/webp"),
+ "/dir3/photos/dir3-civil-pompeii.webp":("dir3-civil-pompeii.webp","image/webp"),
+ "/dir3/photos/dir3-civil-ostia.webp":("dir3-civil-ostia.webp","image/webp"),
+ "/dir3/photos/dir3-civil-suzhou.webp":("dir3-civil-suzhou.webp","image/webp"),
+ "/dir3/photos/dir3-civil-teotihuacan.webp":("dir3-civil-teotihuacan.webp","image/webp"),
+ "/dir3/photos/dir3-civil-patan.webp":("dir3-civil-patan.webp","image/webp"),
+ "/dir3/photos/dir3-civil-bukhara.webp":("dir3-civil-bukhara.webp","image/webp"),
+ "/dir3/photos/dir3-civil-venice.webp":("dir3-civil-venice.webp","image/webp"),
+ "/dir3/photos/dir3-civil-machupicchu.webp":("dir3-civil-machupicchu.webp","image/webp"),
+ "/dir3/photos/dir3-civil-egypt.webp":("dir3-civil-egypt.webp","image/webp"),
  "/dir3/main.js":("dir3_reader.js","application/javascript; charset=utf-8"),
  "/apps/navigation.css":("app_navigation.css","text/css; charset=utf-8"),
  "/apps/navigation.js":("app_navigation.js","application/javascript; charset=utf-8"),
@@ -429,6 +446,8 @@ def handle_get(handler,path):
     except OSError:
         return response(handler,503,{"error":"واجهة الطلاب غير متاحة."}) or True
     extra={"Content-Disposition":"inline; filename=mzrati-guide.pdf"} if path=="/farm/manual.pdf" else None
+    if path.startswith("/dir3/photos/"):
+        extra={"Cache-Control":"public, max-age=86400"}
     send(handler,200,content,ctype,extra=extra);return True
 
 def handle_post(handler,path,token,db_path):
