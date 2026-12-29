@@ -135,6 +135,11 @@ ASSETS={
  "/dir3/room.js":("dir3_room.js","application/javascript; charset=utf-8"),
  "/dir3/novels.js":("dir3_novels.js","application/javascript; charset=utf-8"),
  "/dir3/novels/catalog.json":("dir3_novel_catalog.json","application/json; charset=utf-8"),
+ "/dir3/novels/text/paddy.json":("dir3-novel-text-paddy.json","application/json; charset=utf-8"),
+ "/dir3/novels/text/reddy.json":("dir3-novel-text-reddy.json","application/json; charset=utf-8"),
+ "/dir3/novels/text/bob.json":("dir3-novel-text-bob.json","application/json; charset=utf-8"),
+ "/dir3/novels/text/porky.json":("dir3-novel-text-porky.json","application/json; charset=utf-8"),
+ "/dir3/novels/text/blacky.json":("dir3-novel-text-blacky.json","application/json; charset=utf-8"),
  "/dir3/main.js":("dir3_reader.js","application/javascript; charset=utf-8"),
  "/apps/navigation.css":("app_navigation.css","text/css; charset=utf-8"),
  "/apps/navigation.js":("app_navigation.js","application/javascript; charset=utf-8"),
@@ -344,6 +349,7 @@ _PUBLIC_APP_ASSETS = frozenset({
     "/apps/theme.css", "/apps/style.css", "/apps/main.js", "/apps/navigation.css", "/apps/navigation.js",
     "/student/app.css", "/student/app.js", "/academic/style.css", "/academic/main.js",
     "/dir3/style.css", "/dir3/main.js", "/dir3/sections-210.json", "/dir3/room-entry.js", "/dir3/room.js", "/dir3/novels.js", "/dir3/novels/catalog.json",
+    "/dir3/novels/text/paddy.json", "/dir3/novels/text/reddy.json", "/dir3/novels/text/bob.json", "/dir3/novels/text/porky.json", "/dir3/novels/text/blacky.json",
 })
 
 def _app_asset(path):
