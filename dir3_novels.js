@@ -18,15 +18,15 @@
     $('cards').replaceChildren();
     if(!library.dataset.ready&&!library.dataset.loading)load();
   };
-  const key='dir3-novel-page-v1', chapterKey='dir3-novel-chapter-v1', styleKey='dir3-novel-text-size-v1';
+  const PAGE_STORAGE='dir3-novel-page-v1', CHAPTER_STORAGE='dir3-novel-chapter-v1', SIZE_STORAGE='dir3-novel-text-size-v1';
   let books=[],opened=null,index=1,zoom=false,viewToken=0;
   const textCache=new Map();
   const node=(tag,t)=>{const e=document.createElement(tag);if(t)e.textContent=t;return e;};
   const controls=()=>{const e=node('div');e.className='novel-controls';return e;};
   const fmt=x=>new Intl.NumberFormat('ar-SA',{maximumFractionDigits:2}).format(x);
   const notices=b=>b.notice||'فيها مطاردة حيوانات وتهديد بالافتراس غير دموي.';
-  const current=(b)=>{try{return Math.max(1,Math.min(b.pages,Math.trunc(JSON.parse(localStorage.getItem(key)||'{}')[b.id])||1))}catch{return 1}};
-  const save=(b)=>{try{const v=JSON.parse(localStorage.getItem(key)||'{}');v[b.id]=index;localStorage.setItem(key,JSON.stringify(v));}catch{}};
+  const current=(b)=>{try{return Math.max(1,Math.min(b.pages,Math.trunc(JSON.parse(localStorage.getItem(PAGE_STORAGE)||'{}')[b.id])||1))}catch{return 1}};
+  const save=(b)=>{try{const v=JSON.parse(localStorage.getItem(PAGE_STORAGE)||'{}');v[b.id]=index;localStorage.setItem(PAGE_STORAGE,JSON.stringify(v));}catch{}};
   function showBooks(){
     opened=null;viewToken++;
     const intro=node('p','الدفعة الأولى: خمس روايات مترجمة كاملة. اقرأ بخط واضح، واستأنف القراءة من آخر موضع على نفس الجهاز.');
@@ -45,7 +45,7 @@
     try{return JSON.parse(localStorage.getItem(key)||'null')??fallback}catch{return fallback}
   }
   function writeState(key,value){try{localStorage.setItem(key,JSON.stringify(value))}catch{}}
-  const chapterPos=id=>Math.max(0,Math.trunc(Number(readState(chapterKey,{})?.[id]))||0);
+  const chapterPos=id=>Math.max(0,Math.trunc(Number(readState(CHAPTER_STORAGE,{})?.[id]))||0);
   function openReading(b){return b.textAvailable===true?openText(b):openBook(b);}
   function makeCredits(b, isText){
     const attribution=node('details'), details=node('summary','الطبعة والترخيص');
@@ -77,7 +77,7 @@
       }
       if(viewToken!==turn)return;
       let pos=Math.min(chapters.length-1,chapterPos(b.id));
-      let size=Math.max(0,Math.min(2,Math.trunc(Number(readState(styleKey,1)))||0));
+      let size=Math.max(0,Math.min(2,Math.trunc(Number(readState(SIZE_STORAGE,1)))||0));
       const controls1=controls(), controls2=controls(), area=node('article');
       area.className='novel-reading';area.lang='ar';area.dir='rtl';area.tabIndex=-1;
       let select=node('select');select.setAttribute('aria-label','اختيار فصل القراءة');
@@ -90,7 +90,7 @@
       const larger=button('تكبير الخط',()=>changeSize(1),'btn');
       function changeSize(delta){
         size=Math.max(0,Math.min(2,size+delta));
-        writeState(styleKey,size);drawSize();
+        writeState(SIZE_STORAGE,size);drawSize();
       }
       function drawSize(){
         area.style.setProperty('--novel-reading-size',['1.23rem','1.45rem','1.74rem'][size]);
@@ -106,8 +106,8 @@
       }
       function go(n){
         pos=Math.max(0,Math.min(chapters.length-1,n));
-        const old=readState(chapterKey,{});
-        writeState(chapterKey,{...old,[b.id]:pos});draw();
+        const old=readState(CHAPTER_STORAGE,{});
+        writeState(CHAPTER_STORAGE,{...old,[b.id]:pos});draw();
         area.scrollIntoView({block:'start'});area.focus({preventScroll:true});
       }
       controls1.append(select,smaller,larger);
