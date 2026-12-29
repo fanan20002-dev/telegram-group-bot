@@ -2,7 +2,7 @@
   const library=$('novelLibrary');
   if(!library||C.length!==19)return;
   const id=C.length,title='الروايات';
-  C.push([title,'📚']);
+  C.push([title,'🌙']);
   const oldCats=cats, oldRender=render;
   cats=function(){
     oldCats();
