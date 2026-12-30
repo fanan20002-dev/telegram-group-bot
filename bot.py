@@ -2924,7 +2924,7 @@ def external_owner_panel_markup(uid):
     rows.append([InlineKeyboardButton("❌ إغلاق اللوحة", callback_data="home")])
     return InlineKeyboardMarkup(rows)
 
-def external_owner_group_markup(uid, chat_id):
+def external_owner_group_markup(uid, chat_id, *, private=True):
     row=db.execute("SELECT title,added_by FROM external_group_control WHERE chat_id=? AND is_external=1 AND is_member=1 AND enabled=1",(int(chat_id),)).fetchone()
     if not row or (int(row[1] or 0)!=int(uid) and not any(external_owner_can(uid,chat_id,c) for c in EXTERNAL_OWNER_CAPS)):
         return InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ رجوع",callback_data="xowner_home")]])
@@ -2938,7 +2938,7 @@ def external_owner_group_markup(uid, chat_id):
     member_rows=[]
     if owner_view or external_owner_can(uid,chat_id,"members"):
         member_rows.append(InlineKeyboardButton("👥 الأعضاء والنشاط",callback_data=f"xowner_members:{chat_id}"))
-        rows.append([InlineKeyboardButton("🔇 قائمة المكتومين",callback_data=f"ax:mod:list:{chat_id}:0"),InlineKeyboardButton("🆔 استخراج ID",callback_data=f"ax:mod:id:{chat_id}")])
+        rows.append([InlineKeyboardButton("🔇 قائمة المكتومين",callback_data=f"ax:mod:list:{chat_id}:0")] + ([InlineKeyboardButton("🆔 استخراج ID",callback_data=f"ax:mod:id:{chat_id}")] if private else []))
     if owner_view or external_owner_can(uid,chat_id,"mass_ban"):
         member_rows.append(InlineKeyboardButton("🚫 الحظر الجماعي",callback_data=f"xowner_feature:{chat_id}:mass_ban"))
     if member_rows: rows.append(member_rows)
@@ -4401,8 +4401,8 @@ async def start(update, context):
             [InlineKeyboardButton("📚 خدمات الأعضاء", callback_data="public:back")],
         ]
         rows.extend(member_services.public_rows(update.effective_chat.type == ChatType.PRIVATE, context.bot.username))
-        if await arcade_v3.moderation.allowed(context.bot,update.effective_user.id,chat.id,"id"):
-            rows.append([InlineKeyboardButton("🆔 استخراج ID عضو",callback_data=f"ax:mod:id:{chat.id}")])
+        # All members see the same public group message, even when a staff
+        # member opens it. Member ID extraction is not a public menu item.
         await update.effective_message.reply_text("✅",reply_markup=InlineKeyboardMarkup(rows),do_quote=False)
 
 
@@ -5165,16 +5165,25 @@ async def id_cmd(update, context):
     replied = msg.reply_to_message if msg else None
     if replied and replied.from_user:
         target = replied.from_user
-        username_line = f"\n🔗 اسم المستخدم: @{target.username}" if getattr(target, "username", None) else "\n🔗 اسم المستخدم: غير متوفر"
-        await msg.reply_text(
-            f"🆔 رقم العضو: {target.id}\n👤 الاسم: {target.full_name}{username_line}",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📋 نسخ ID", callback_data=f"copy_user_id:{target.id}")]])
-        )
+        chat, actor = update.effective_chat, update.effective_user
+        # Looking up another member is scoped to an authorized group; do not
+        # disclose another user's ID in a shared reply.
+        if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+            if getattr(replied, "sender_chat", None) or not await arcade_v3.moderation.allowed(context.bot, actor.id, chat.id, "id"):
+                await msg.reply_text("⛔ استخراج معرّف عضو متاح للإدارة المخوّلة فقط.")
+                return
+            if not await arcade_v3.moderation.send_identity_private(context.bot, actor.id, target):
+                await msg.reply_text("افتح البوت في الخاص واضغط «ابدأ»، ثم أعد المحاولة.")
+            return
+        if target.id != actor.id:
+            await msg.reply_text("استخراج معرّف عضو يتم من القروب المصرّح لك بإدارته.")
+            return
+        await msg.reply_text(f"🆔 رقمك: {actor.id}")
         return
     if context.args and context.args[0].lstrip("-").isdigit():
         await msg.reply_text(f"🆔 الرقم المدخل: {int(context.args[0])}")
         return
-    await msg.reply_text(f"🆔 رقمك: {update.effective_user.id}\n💡 لمعرفة رقم عضو، استخدم /id بالرد على رسالته.")
+    await msg.reply_text(f"🆔 رقمك: {update.effective_user.id}\n💡 استخراج رقم عضو آخر متاح للإدارة المخوّلة فقط.")
 
 async def badges_cmd(update, context):
     user = update.effective_user
@@ -15415,7 +15424,7 @@ async def _callback_impl(update, context):
         if not any(int(g[0])==cid for g in external_access_group_rows(uid)):
             await safe_callback_answer(q,"لا تملك صلاحية هذا القروب.",show_alert=True); return
         title=db.execute("SELECT title FROM external_group_control WHERE chat_id=?",(cid,)).fetchone()
-        await q.edit_message_text(f"🌐 إدارة القروب: {(title[0] if title else str(cid))}\n\nاختر القسم المطلوب.",reply_markup=external_owner_group_markup(uid,cid)); return
+        await q.edit_message_text(f"🌐 إدارة القروب: {(title[0] if title else str(cid))}\n\nاختر القسم المطلوب.",reply_markup=external_owner_group_markup(uid,cid,private=update.effective_chat.type==ChatType.PRIVATE)); return
     if data.startswith("xowner_tag_group:"):
         try: cid=int(data.split(":",1)[1])
         except Exception: await safe_callback_answer(q,"القروب غير صحيح.",show_alert=True); return
@@ -16799,6 +16808,9 @@ async def _callback_impl(update, context):
         return
 
     if data.startswith("copy_user_id:"):
+        if update.effective_chat.type != ChatType.PRIVATE:
+            await safe_callback_answer(q, "معرّفات الأعضاء متاحة للإدارة بالخاص فقط.", show_alert=True)
+            return
         try:
             target_id = int(data.split(":", 1)[1])
         except ValueError:
@@ -17979,7 +17991,7 @@ async def _callback_impl(update, context):
                     [InlineKeyboardButton("🚫 حظر عضو", callback_data=f"admin_action:ban:{group_chat_id}"), InlineKeyboardButton("🔓 فك الحظر", callback_data=f"admin_action:unban:{group_chat_id}")],
                     [InlineKeyboardButton("👢 طرد عضو", callback_data=f"admin_action:kick:{group_chat_id}"), InlineKeyboardButton("🔇 كتم عضو", callback_data=f"admin_action:mute:{group_chat_id}")],
                     [InlineKeyboardButton("🔊 إلغاء الكتم", callback_data=f"admin_action:unmute:{group_chat_id}")],
-                    [InlineKeyboardButton("🔇 قائمة المكتومين", callback_data=f"ax:mod:list:{group_chat_id}:0"), InlineKeyboardButton("🆔 استخراج ID", callback_data=f"ax:mod:id:{group_chat_id}")],
+                    [InlineKeyboardButton("🔇 قائمة المكتومين", callback_data=f"ax:mod:list:{group_chat_id}:0")] + ([InlineKeyboardButton("🆔 استخراج ID", callback_data=f"ax:mod:id:{group_chat_id}")] if update.effective_chat.type == ChatType.PRIVATE else []),
                     [InlineKeyboardButton("🗑️ حذف رسالة", callback_data=f"admin_action:delete:{group_chat_id}"), InlineKeyboardButton("📌 تثبيت رسالة", callback_data=f"admin_action:pin:{group_chat_id}")],
                     [InlineKeyboardButton("⬅️ لوحة القروب", callback_data=f"group_panel_home:{group_chat_id}")],
                 ]))
@@ -18947,7 +18959,7 @@ async def _callback_impl(update, context):
                 [InlineKeyboardButton("🚫 حظر عضو", callback_data=f"admin_action:ban:{chat_id}"), InlineKeyboardButton("🔓 فك الحظر", callback_data=f"admin_action:unban:{chat_id}")],
                 [InlineKeyboardButton("👢 طرد عضو", callback_data=f"admin_action:kick:{chat_id}"), InlineKeyboardButton("🔇 كتم عضو", callback_data=f"admin_action:mute:{chat_id}")],
                 [InlineKeyboardButton("🔊 إلغاء الكتم", callback_data=f"admin_action:unmute:{chat_id}")],
-                    [InlineKeyboardButton("🔇 قائمة المكتومين", callback_data=f"ax:mod:list:{chat_id}:0"), InlineKeyboardButton("🆔 استخراج ID", callback_data=f"ax:mod:id:{chat_id}")],
+                    [InlineKeyboardButton("🔇 قائمة المكتومين", callback_data=f"ax:mod:list:{chat_id}:0")] + ([InlineKeyboardButton("🆔 استخراج ID", callback_data=f"ax:mod:id:{chat_id}")] if update.effective_chat.type == ChatType.PRIVATE else []),
                 [InlineKeyboardButton("🗑️ حذف رسالة برقمها", callback_data=f"admin_action:delete:{chat_id}"), InlineKeyboardButton("📌 تثبيت رسالة برقمها", callback_data=f"admin_action:pin:{chat_id}")],
                 [InlineKeyboardButton("🛡️ إعدادات الحماية", callback_data=f"settings_group:{chat_id}")],
                 [InlineKeyboardButton("⬅️ لوحة القروب" if not can_use_panel(uid) else "⬅️ القروبات", callback_data=f"group_panel_home:{chat_id}" if not can_use_panel(uid) else "administration_groups")]
