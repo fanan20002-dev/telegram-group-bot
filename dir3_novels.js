@@ -21,6 +21,7 @@
   const PAGE_STORAGE='dir3-novel-page-v1', CHAPTER_STORAGE='dir3-novel-chapter-v1', SIZE_STORAGE='dir3-novel-text-size-v1', MODE_STORAGE='dir3-novel-mode-v1';
   let books=[],opened=null,index=1,zoom=false,viewToken=0;
   const textCache=new Map(), pageCache=new Map();
+  const nativeSources={peter:'https://www.gutenberg.org/ebooks/46866',alice:'https://www.gutenberg.org/ebooks/11'};
   const node=(tag,t)=>{const e=document.createElement(tag);if(t)e.textContent=t;return e;};
   const controls=()=>{const e=node('div');e.className='novel-controls';return e;};
   const fmt=x=>new Intl.NumberFormat('ar-SA',{maximumFractionDigits:2}).format(x);
@@ -29,7 +30,7 @@
   const save=(b)=>{try{const v=JSON.parse(localStorage.getItem(PAGE_STORAGE)||'{}');v[b.id]=index;localStorage.setItem(PAGE_STORAGE,JSON.stringify(v));}catch{}};
   function showBooks(){
     opened=null;viewToken++;
-    const intro=node('p',fmt(books.length)+' روايات مترجمة كاملة. اقرأ بخط واضح، واستأنف القراءة من آخر موضع على نفس الجهاز.');
+    const intro=node('p',fmt(books.length)+' روايات مترجمة بجميع فصولها. اقرأ بخط واضح، واستأنف القراءة من آخر موضع على نفس الجهاز.');
     const list=node('div');list.className='novel-list';
     for(const b of books){
       const card=node('article'), info=node('p',b.summary);
@@ -37,7 +38,7 @@
       const pages=node('p',fmt(b.chapters)+' فصلًا · '+fmt(b.pages)+' صفحة قراءة');
       const hint=node('p',notices(b));hint.classList.add('novel-notice');
       card.append(node('h3',b.title),info,score,pages,hint);
-      if(b.pageLayout==='typeset-text')card.append(node('p','ترجمة عربية جديدة للنص التاريخي الكامل.'));
+      if(b.pageLayout==='typeset-text')card.append(node('p',b.editorNote||'ترجمة عربية جديدة للنص التاريخي الكامل.'));
       card.append(button((current(b)>1||chapterPos(b.id)>0)?'تابع القراءة':'ابدأ القراءة',()=>openReading(b),'btn'));
       list.append(card);
     }
@@ -52,7 +53,7 @@
   function makeCredits(b, isText){
     const attribution=node('details'), details=node('summary','الطبعة والترخيص');
     if(b.pageLayout==='typeset-text'){
-      attribution.append(details,node('p','تأليف: ثورنتون دبليو برجس (١٨٧٤–١٩٦٥). صدر الأصل عام ١٩١٤. ترجمة عربية جديدة أعدتها موسوعة درع، عن النص التاريخي الكامل.'),
+      attribution.append(details,node('p','تأليف: '+b.author+' ('+b.authorLife+'). صدر الأصل عام '+fmt(b.year)+'. '+(b.editorNote||'ترجمة عربية جديدة أعدتها موسوعة درع، عن النص التاريخي الكامل.')),
         node('p','المصدر: '+b.sourceTitle+'. الأصل في الملك العام في الولايات المتحدة والسعودية. الصفحات من تنضيد الترجمة الجديدة وليست صور الطبعة الإنجليزية أو ترجمة منشورة سابقة.'),
         node('p','التقييم للعمل الأصلي، Goodreads، بتاريخ '+b.ratingDate+'.'));
       return attribution;
@@ -134,7 +135,7 @@
     opened=b;index=current(b);const turn=++viewToken;
     const back=button('رجوع للروايات',()=>{showBooks();library.scrollIntoView({block:'start'});},'btn');
     const h=node('h3',b.title);h.className='novel-book-title';h.tabIndex=-1;
-    const notice=node('p','صفحات من تنضيد الترجمة العربية الجديدة.');notice.className='novel-notice';
+    const notice=node('p','صفحات من تنضيد الترجمة العربية الجديدة. '+notices(b));notice.className='novel-notice';
     const status=node('p','تُحمّل الصفحات…');status.setAttribute('role','status');
     library.replaceChildren(back,h,notice,status);
     library.scrollIntoView({block:'start'});h.focus({preventScroll:true});
@@ -224,7 +225,7 @@
       const r=await fetch('/dir3/novels/catalog.json?v=1');
       if(!r.ok)throw Error('Catalog');
       const rows=await r.json();
-      if(!Array.isArray(rows)||!rows.length||rows.some(b=>!b||!['paddy','reddy','bob','porky','blacky','peter'].includes(b.id)||!Number.isSafeInteger(b.pages)||b.pages<30||typeof b.title!=='string'||(b.id==='peter'?(b.pageLayout!=='typeset-text'||b.source!=='https://www.gutenberg.org/ebooks/46866'):(!/^https:\/\/downloads\.hindawi\.org\/books\/\d+\.pdf$/.test(b.source)||b.pageLayout))))throw Error('Catalog');
+      if(!Array.isArray(rows)||!rows.length||rows.some(b=>!b||!['paddy','reddy','bob','porky','blacky','peter','alice'].includes(b.id)||!Number.isSafeInteger(b.pages)||b.pages<30||typeof b.title!=='string'||(Object.prototype.hasOwnProperty.call(nativeSources,b.id)?(b.pageLayout!=='typeset-text'||b.source!==nativeSources[b.id]||typeof b.author!=='string'||typeof b.authorLife!=='string'||typeof b.sourceTitle!=='string'):(!/^https:\/\/downloads\.hindawi\.org\/books\/\d+\.pdf$/.test(b.source)||b.pageLayout))))throw Error('Catalog');
       books=rows;library.dataset.ready='1';showBooks();
     }catch{library.replaceChildren(button('تعذّر التحميل؛ حاول ثانية',load,'btn'));}
     finally{delete library.dataset.loading;}
