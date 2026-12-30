@@ -113,6 +113,7 @@ def distance_events(html):
     six_pm = "تبدأ فترات التسجيل للمقررات الساعة السادسة مساء وتنتهي السادسة مساء" in notes
     mapped = {}
     rows = []
+    deadlines = {}
     for term, buffers in parser.blocks.items():
         payload = json.loads("".join(buffers))
         groups = payload.get("groups")
@@ -136,12 +137,28 @@ def distance_events(html):
                     raise ValueError("KFU event title or date missing")
                 start = kfu_date(row["start"]) if row.get("start") else kfu_date(row["end"])
                 end = kfu_date(row["end"]) if row.get("end") else start
+                # An explicit deadline in its own dated calendar heading can
+                # corroborate an otherwise impossible hidden start-row range.
+                if start == end == group_date and title.startswith("آخر موعد لتقديم "):
+                    activity = title.removeprefix("آخر موعد لتقديم ")
+                    deadlines.setdefault((term, activity), set()).add(group_date)
                 reg = bool(six_pm and COURSE_REGISTRATION.match(title))
                 start_hour = 18 if reg and (start != end or title.startswith("بداية")) else None
                 end_hour = 18 if reg and (start != end or title.startswith("نهاية") or start_hour is None) else None
                 rows.append((term, title, start, end, start_hour, end_hour))
     result = {}
     for term, title, start, end, start_hour, end_hour in rows:
+        if end < start and title.startswith("بداية تقديم "):
+            activity = title.removeprefix("بداية تقديم ")
+            possible = deadlines.get((term, activity), set())
+            # Only repair a one-year typo when the same calendar explicitly
+            # publishes that exact activity's deadline on the same month/day.
+            # Otherwise reject rather than invent a date.
+            if len(possible) == 1:
+                confirmed = next(iter(possible))
+                if confirmed >= start and confirmed.year == end.year + 1 and (
+                        confirmed.month, confirmed.day) == (end.month, end.day):
+                    end = confirmed
         item = normalize_event(event("distance", term, title, start, end, mapped, start_hour, end_hour))
         item["edition"]=f"{year}-{term.rsplit('term',1)[-1]}"
         if year!="1448":

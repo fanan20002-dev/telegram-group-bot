@@ -61,6 +61,24 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(base["id"], moved["id"])
         self.assertNotEqual(base["start"], moved["start"])
 
+    def test_impossible_range_uses_exact_published_deadline_only(self):
+        activity = "طلب تأجيل الدراسة للفصل الدراسي الثاني من العام الجامعي 1448 هـ"
+        groups = [
+            {"dateLabel":"الأحد 2027/01/03 - 1448/07/25", "events":[
+                {"desc":"بداية تقديم "+activity, "start":"2027/01/03","end":"2026/01/14"}]},
+            {"dateLabel":"الخميس 2027/01/14 - 1448/08/06", "events":[
+                {"desc":"آخر موعد لتقديم "+activity, "start":"2027/01/14","end":"2027/01/14"}]},
+        ]
+        def document():
+            return '<script type="application/json" id="events-data-term2">'+json.dumps({"groups":groups})+'</script>'
+        begin, close = src.parse_events(document())
+        self.assertEqual(begin["endDate"], "2027-01-14")
+        self.assertEqual(begin["endHijri"],"1448/08/06")
+        self.assertEqual(close["startDate"],begin["endDate"])
+        groups[1]["events"][0]["desc"] += " آخر"
+        with self.assertRaises(ValueError):
+            src.parse_events(document())
+
     def test_general_literal_ignores_comments_not_strings(self):
         data = '''/* const calendarData = ["bad"]; */
         const calendarData = [
