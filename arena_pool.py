@@ -68,7 +68,7 @@ def build(A,bot,cid,user,previous=None):
 
 async def send_invite(s):
     sent=await s["bot"].send_message(chat_id=s["cid"],
-        text=f"🎱 تحدي بلياردو 8‑Ball · {waiting.WAITING_TITLE}\nافتح الطاولة للانضمام خلال دقيقتين. الفوز يضيف نقطتين إلى نقاط الألعاب والألقاب.",
+        text=f"🎱 تحدي بلياردو 8‑Ball · {waiting.WAITING_TITLE}\nافتح الطاولة للانضمام خلال أربع دقائق. الفوز يضيف نقطتين إلى نقاط الألعاب والألقاب.",
         reply_markup=live.invitation_markup(s,GAME))
     s["mid"]=sent.message_id
     s["shared"]=True

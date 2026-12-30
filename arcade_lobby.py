@@ -258,7 +258,7 @@ async def dispatch(A, bot, uid, body, token, denied):
                 try:
                     await asyncio.wait_for(bot.send_message(
                         chat_id=cid,
-                        text="🦭 هروب الفقمة | بانتظار لاعب\nانضم كمطارد خلال دقيقتين. تبدأ الجولة فور انضمامك.",
+                        text="🦭 هروب الفقمة | بانتظار لاعب\nانضم كمطارد خلال أربع دقائق. تبدأ الجولة فور انضمامك.",
                         reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("انضم للجولة",url=url)]])), 3)
                 except Exception:
                     # The host still has an authenticated share link in the lobby.

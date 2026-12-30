@@ -189,7 +189,7 @@ class ColorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_third_group_seat_is_added_to_live_round_without_reset(self):
         await self.create(3)
-        self.assertAlmostEqual(self.room["deadline"]-colors.time.monotonic(),120,delta=1)
+        self.assertAlmostEqual(self.room["deadline"]-colors.time.monotonic(),240,delta=1)
         await self.enter(2)
         two=await self.act(2,"join")
         self.assertEqual(two["phase"],"playing")

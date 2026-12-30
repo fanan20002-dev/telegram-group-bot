@@ -4,13 +4,14 @@ from telegram import InlineKeyboardButton,InlineKeyboardMarkup
 from telegram.error import BadRequest
 from PIL import Image,ImageDraw
 from student_art import fit
+from arena_waiting import GROUP_WAIT_SECONDS
 from arcade_group_banks import BANKS as NEW_BANKS,norm,render_color
 log=logging.getLogger("groupbot.arcade.group")
 A=None;CORE=None
 SESSIONS={};TIMERS={};LAST={}
 WIN_POINTS=3;LOSS_POINTS=-1;DRAW_POINTS=0
 QUESTION_CORRECT_POINTS=3;QUESTION_WRONG_POINTS=1
-GROUP_JOIN_SECONDS=120
+GROUP_JOIN_SECONDS=GROUP_WAIT_SECONDS
 NATIVE={"dice":("🎲",6),"football":("⚽",5),"basketball":("🏀",5)}
 CATEGORIES={
 "culture":("🧠 الثقافة والذكاء",("quiz","riddle","math","guess","whoami","challenge")),
@@ -259,14 +260,14 @@ async def start(up,ctx,kind):
     s=fresh_state(up,ctx,kind);SESSIONS[cid]=s
     if up.callback_query:await up.callback_query.answer()
     s["phase"]="waiting"
-    text=f"🎮 {game_label(kind)} — بانتظار مشارك من القروب لمدة دقيقتين.\nالمنضمّون: {s['starter_name']}"
+    text=f"🎮 {game_label(kind)} — بانتظار مشارك من القروب لمدة أربع دقائق.\nالمنضمّون: {s['starter_name']}"
     try:
         msg=await ctx.bot.send_message(chat_id=cid,text=text,reply_markup=kb([
             [btn("✅ انضمام",f"ax:g:{s['token']}:join")],[btn("⏹ إيقاف",stop_key(s))]]))
         if not current(s):return
         s["mid"]=s["waiting_mid"]=msg.message_id;s["deadline"]=time.monotonic()+GROUP_JOIN_SECONDS
         arm(s,GROUP_JOIN_SECONDS,waiting_finish)
-        await announce_join(ctx.bot,cid,msg,game_label(kind),s["starter_name"],"اضغط «انضمام» من رسالة الانتظار خلال دقيقتين.")
+        await announce_join(ctx.bot,cid,msg,game_label(kind),s["starter_name"],"اضغط «انضمام» من رسالة الانتظار خلال أربع دقائق.")
     except Exception:
         if SESSIONS.get(cid) is s:drop(cid)
         raise

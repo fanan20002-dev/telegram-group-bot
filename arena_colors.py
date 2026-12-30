@@ -65,7 +65,7 @@ def invite_text(room):
     if room["phase"]=="playing":
         return "🎨 سيطرة الألوان · بقي مقعد واحد\nانضم قبل انتهاء الجولة الحالية من القروب نفسه."
     return f"🎨 سيطرة الألوان · {waiting.WAITING_TITLE}\nدعوة من {room['names'][room['host']]}. " + (
-        f"العدد: {room['size']} · الجولة ٣٠ ثانية. انضم خلال دقيقتين من القروب نفسه.")
+        f"العدد: {room['size']} · الجولة ٣٠ ثانية. انضم خلال أربع دقائق من القروب نفسه.")
 
 
 async def share(A,room,user,denied):

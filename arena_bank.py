@@ -63,7 +63,7 @@ async def announce(s):
     s["invitePosted"] = True
     try:
         sent=await s["bot"].send_message(chat_id=s["cid"],
-            text=f"🧠 {LABEL} · {waiting.WAITING_TITLE}\nانضم خلال دقيقتين. تبدأ المسابقة عند انضمام لاعب آخر، ويمكن لبقية الأعضاء الانضمام بعدها.",
+            text=f"🧠 {LABEL} · {waiting.WAITING_TITLE}\nانضم خلال أربع دقائق. تبدأ المسابقة عند انضمام لاعب آخر، ويمكن لبقية الأعضاء الانضمام بعدها.",
             reply_markup=live.invitation_markup(s,"question_bank"))
         s["inviteMessage"]=getattr(sent,"message_id",None)
         if s["phase"] in CHAT_PHASES:announce_started(s)

@@ -29,7 +29,9 @@ async def scenario():
     ctx=NS(bot=bot)
     await group.start(update(chat,1),ctx,"quiz")
     s=group.SESSIONS[chat.id]
-    assert s["phase"]=="waiting" and 119<s["deadline"]-group.time.monotonic()<=120
+    assert s["phase"]=="waiting" and 239<s["deadline"]-group.time.monotonic()<=240
+    assert all(m["chat_id"]==chat.id for m in bot.sent)
+    assert "أربع دقائق" in bot.sent[0]["text"] and "أربع دقائق" in bot.sent[1]["text"]
     assert bot.sent[1]["reply_markup"].inline_keyboard[0][0].url=="https://t.me/c/7/1"
     parts=["ax","g",s["token"],"join"]
     for uid,mid in ((1,s["mid"]),(6,s["mid"]),(5,999)):
@@ -58,7 +60,7 @@ async def scenario():
     assert chat.id not in group.SESSIONS
     await group.start(update(chat,1),ctx,"dice")
     s=group.SESSIONS[chat.id]
-    assert s["phase"]=="waiting" and 119<s["deadline"]-group.time.monotonic()<=120
+    assert s["phase"]=="waiting" and 239<s["deadline"]-group.time.monotonic()<=240
     await group.callback(update(chat,2,mid=s["mid"]),ctx,["ax","g",s["token"],"join"])
     assert s["phase"]=="native" and 29<s["deadline"]-group.time.monotonic()<=30
     assert not s["rolls"]
@@ -70,7 +72,7 @@ async def scenario():
     group.drop(chat.id)
     await extra.snake_start(update(chat,1),ctx)
     s=extra.SNAKES[(chat.id,0)]
-    assert s["waiting"] and 119<s["deadline"]-group.time.monotonic()<=120
+    assert s["waiting"] and 239<s["deadline"]-group.time.monotonic()<=240
     move=["ax","n",s["id"],"0","r"]
     await extra.snake_callback(update(chat,2,mid=s["mid"]),ctx,move)
     assert s["step"]==0
@@ -86,7 +88,7 @@ async def scenario():
     await extra.baloot_start(update(chat,1),ctx)
     m=extra.BALLOTS[chat.id]
     deadline=m["join_deadline"]
-    assert 119<deadline-group.time.monotonic()<=120
+    assert 239<deadline-group.time.monotonic()<=240
     timer=extra.BALLOT_TIMERS[chat.id]
     for uid in (2,3,4):
         await extra.baloot_callback(update(chat,uid,mid=m["mid"]),ctx,extra.baloot_key(m,"join").split(":"))
@@ -104,3 +106,9 @@ def test_legacy_join_wait():
 if __name__=="__main__":
     test_legacy_join_wait()
     print("PASS waiting/authorization/expiry: group quizzes, Snake, dice, Baloot, basic groups")
+
+
+def test_group_wait_does_not_change_private_duration():
+    import arena_waiting
+    assert arena_waiting.duration({"cid": -100}, 60) == 240
+    assert arena_waiting.duration({"cid": 100}, 60) == 60
