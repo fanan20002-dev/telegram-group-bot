@@ -54,3 +54,27 @@ def test_expired_job_does_not_send(monkeypatch):
     async def fail():raise AssertionError("Expired job must not contact Telegram")
     monkeypatch.setattr(module,"_utc",lambda:module.EXPIRES)
     asyncio.run(module.publish(SimpleNamespace(get_me=fail),None))
+
+def test_numeric_update_only_prior_confirmed_messages(monkeypatch, caplog):
+    monkeypatch.setattr(module, "_utc", lambda: datetime(2026,12,30,12,30,tzinfo=timezone.utc))
+    db=sqlite3.connect(":memory:")
+    db.executescript("""CREATE TABLE external_group_control(chat_id INTEGER PRIMARY KEY,is_external INTEGER);
+    INSERT INTO external_group_control VALUES(-1,0),(-2,1),(-3,1);
+    CREATE TABLE academic_news_receipts(run_key TEXT,chat_id INTEGER,status TEXT,message_id INTEGER);
+    """)
+    db.executemany("INSERT INTO academic_news_receipts VALUES(?,?,?,?)",[(module.CAMPAIGN_ID,-1,"sent",11),(module.CAMPAIGN_ID,-2,"sent",22),(module.CAMPAIGN_ID,-3,"unknown",33),("old",-3,"sent",44)])
+    db.commit()
+    hits=[]
+    class Bot:
+        async def edit_message_text(self, **kw):
+            hits.append((kw["chat_id"],kw["message_id"]))
+            assert kw["text"]==module.ANNOUNCEMENT
+            assert kw["parse_mode"]=="HTML"
+            if kw["chat_id"]==-2: raise BadRequest("Message is not modified")
+    asyncio.run(module._edit_published_news(Bot(),db))
+    asyncio.run(module._edit_published_news(Bot(),db))
+    assert hits==[(-2,22),(-1,11)]
+    assert db.execute("SELECT COUNT(*) FROM academic_news_edit_receipts WHERE status='updated'").fetchone()[0]==2
+    for name in ["يناير","ديسمبر","فبراير","مارس","رجب","شعبان","رمضان"]:
+        assert name not in module.ANNOUNCEMENT
+    assert module.ANNOUNCEMENT.count("\nميلادي:")==module.ANNOUNCEMENT.count("\nهجري:")==9
