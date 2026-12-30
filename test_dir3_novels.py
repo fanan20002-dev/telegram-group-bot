@@ -12,10 +12,10 @@ def test_novel_release_routes():
         catalog = client.get("/dir3/novels/catalog.json")
         assert catalog.status_code == 200
         rows = catalog.json()
-        assert {r["id"]: r["pages"] for r in rows} == {"paddy": 52, "reddy": 56, "bob": 56, "porky": 56, "blacky": 80, "peter": 80, "alice": 126, "danny":70}
+        assert {r["id"]: r["pages"] for r in rows} == {"paddy": 52, "reddy": 56, "bob": 56, "porky": 56, "blacky": 80, "peter": 80, "alice": 126, "danny":70, "littleprincess":289}
         assert json.loads((BASE / "dir3_novel_catalog.json").read_text()) == rows
         for book in rows:
-            if book["id"] in ("peter", "alice", "danny"):
+            if book["id"] in ("peter", "alice", "danny", "littleprincess"):
                 bid=book["id"]
                 response = client.get(f"/dir3/novels/pages/{bid}.json", headers={"Accept-Encoding":"gzip"})
                 assert response.status_code == 200
@@ -23,9 +23,10 @@ def test_novel_release_routes():
                 pages=response.json()
                 chapters=client.get(f"/dir3/novels/text/{bid}.json").json()
                 assert len(pages)==book["pages"] and len(chapters)==book["chapters"]
-                assert len(response.content) < 250000
+                assert int(response.headers["Content-Length"]) < (160000 if bid=="littleprincess" else 75000)
+                assert len(response.content) < (550000 if bid=="littleprincess" else 250000)
                 assert " ".join(" ".join(p.split()) for page in pages for p in page) == " ".join(" ".join(p.split()) for chapter in chapters for p in chapter)
-                assert sum(len(p.split()) for page in pages for p in page)>({"alice":20000,"peter":12000,"danny":11000}[bid])
+                assert sum(len(p.split()) for page in pages for p in page)>({"alice":20000,"peter":12000,"danny":11000,"littleprincess":50000}[bid])
                 assert min(sum(len(p.split()) for p in page) for page in pages)>=50
                 assert client.get(f"/dir3/novels/pages/{bid}/1.webp").status_code == 404
                 if bid=="alice":
@@ -37,6 +38,13 @@ def test_novel_release_routes():
                     assert book["author"]=="ثورنتون دبليو برجس" and book["year"]==1915
                     assert len(chapters)==24 and chapters[0][0]=="داني فأر الحقل قلق"
                     assert chapters[-1][-1]=="تمت."
+                if bid=="littleprincess":
+                    assert book["author"]=="فرانسيس هودجسون برنيت" and book["year"]==1905
+                    assert len(chapters)==19 and chapters[0][0]=="الفصل الأول: سارا"
+                    assert chapters[-1][0]=="الفصل التاسع عشر: آن"
+                    assert "وانطلقا بعيدًا" in chapters[-1][-1]
+                    assert "حاولت ألا أكون شيئًا آخر" in chapters[-2][0]
+                    assert "من صديق" in " ".join(chapters[14])
                 continue
             with ZipFile(BASE / f"dir3-novel-{book['id']}.zip") as archive:
                 assert archive.testzip() is None
