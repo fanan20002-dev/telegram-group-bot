@@ -228,6 +228,12 @@ async function request(action='state', data={}) {
       users.hidden=false;
       users.textContent='إجمالي مستخدمي الألعاب: '+num(value.uniqueGameUsers);
     }
+    if(typeof value.hazzerInvite==="string"&&/^https:\/\/t\.me\/[A-Za-z0-9_]+\?start=hz_[a-f0-9]{20}$/.test(value.hazzerInvite)){
+      notice('أُرسلت دعوة حزّر مع شرح اللعبة إلى القروب. افتحها للانضمام.');
+      const link=document.createElement('a');link.href=value.hazzerInvite;link.textContent=' فتح اللعبة في تيليجرام';link.target='_blank';link.rel='noopener noreferrer';
+      $('status').append(link);
+      return;
+    }
     if(value.xoPractice&&solo){startXO();return;}
     if(value.sealLeaderboard){
       const b=$('sealStandings'), data=value.sealLeaderboard;

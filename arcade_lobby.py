@@ -1,6 +1,7 @@
 """Group-bound game lounge; existing invitations and owner controls remain authoritative."""
 import arena_farm as farm
 import seal_group
+import hazzer
 import arcade_usage
 import arcade_season
 import asyncio
@@ -216,7 +217,7 @@ async def dispatch(A, bot, uid, body, token, denied):
     shared=farm_share_group(body.get("group"),token) if farming else None
     cid=shared if shared is not None else group_id(body.get("group"),token)
     guest=False
-    if cid is None or not A.enabled(cid) or not (farming or sealing or action in ("state","memory_start","memory_flip","memory_close","join_code","xo","million","color_control","pool","carrom","question_bank")):
+    if cid is None or not A.enabled(cid) or not (farming or sealing or action in ("state","memory_start","memory_flip","memory_close","join_code","xo","million","color_control","pool","carrom","question_bank","hazzer")):
         raise denied("صالة الألعاب غير متاحة. افتحها من قروب مفعّل.")
     # A signed group URL alone never authorizes a player. Cache only a recent
     # Telegram membership check for the farm's periodic reads; controls and mutes
@@ -284,6 +285,11 @@ async def dispatch(A, bot, uid, body, token, denied):
         return {"arena":room.get("room",room["id"]),"game":game,"joinedByCode":True}
     if action in ("xo","million","pool","carrom","color_control"):
         await A.live.new_from_lounge(action,cid,uid,body.get("size"))
+    if action == "hazzer":
+        try:
+            room=await hazzer.start_match(bot,SimpleNamespace(id=cid,type="supergroup"),user)
+        except ValueError as exc:raise denied(str(exc)) from exc
+        return {"hazzerInvite":hazzer.share(room)}
     if action == "question_bank":
         chat=SimpleNamespace(id=cid,type="supergroup")
         key=A.live.bank.create(A,bot,chat,user)

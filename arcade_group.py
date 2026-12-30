@@ -15,7 +15,7 @@ GROUP_JOIN_SECONDS=GROUP_WAIT_SECONDS
 NATIVE={"dice":("🎲",6),"football":("⚽",5),"basketball":("🏀",5)}
 CATEGORIES={
 "culture":("🧠 الثقافة والذكاء",("quiz","riddle","math","guess","whoami","challenge")),
-"words":("🔤 الكلمات والحروف",("letters","scramble","speed","poetry")),
+"words":("🔤 الكلمات والحروف",("letters","scramble","speed","poetry","hazzer")),
 "visual":("🎨 الصور والألوان والشعارات",("image","colors","logos")),
 "challenges":("⚔️ التحديات",("duel","chair")),
 "strategy":("♟️ الألعاب الاستراتيجية",("chess","baloot","snake")),
