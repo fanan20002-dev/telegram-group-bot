@@ -87,6 +87,9 @@ ASSETS={
  "/bank/main.js":("bank.js","application/javascript; charset=utf-8"),
  "/bank/studio-live.webp":("bank_studio_live.webp","image/webp"),
  "/bank/studio.webp":("bank_studio.webp","image/webp"),
+ "/hockey/":("hockey.html","text/html; charset=utf-8"),
+ "/hockey/style.css":("hockey.css","text/css; charset=utf-8"),
+ "/hockey/main.js":("hockey.js","application/javascript; charset=utf-8"),
  "/carrom/":("carrom.html","text/html; charset=utf-8"),
  "/carrom/style.css":("carrom.css","text/css; charset=utf-8"),
  "/carrom/voice.css":("carrom_voice.css","text/css; charset=utf-8"),
@@ -435,7 +438,7 @@ def send(handler,status,content,ctype,extra=None):
     handler.send_header("X-Content-Type-Options","nosniff");handler.send_header("Referrer-Policy","no-referrer")
     if ctype.startswith("text/html"):
         ws = ""
-        if getattr(handler,"path","").startswith(("/arena/","/colors/","/carrom/")):
+        if getattr(handler,"path","").startswith(("/arena/","/colors/","/carrom/","/hockey/")):
             ws = " " + arena_voice.ORIGIN.replace("https://","wss://",1)
             handler.send_header("Permissions-Policy","microphone=(self), camera=()")
         media = " media-src 'self' blob: data:;" if getattr(handler,"path","").startswith("/bank/") else ""

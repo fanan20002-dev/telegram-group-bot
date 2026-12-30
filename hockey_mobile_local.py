@@ -1,0 +1,186 @@
+"""Optional local Playwright smoke test using production HTTP/auth/dispatch and a fake Telegram bot.
+Run PYTHONPATH=/tmp/air-hockey-deps CHROMIUM=/tmp/chromium python hockey_mobile_local.py.
+No real bot, group, external network or microphone capture.
+"""
+import asyncio
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import sqlite3
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace as NS
+from urllib.parse import urlencode, urlparse
+import arcade_live as live
+import arcade_lobby as lounge
+import arcade_usage as usage
+import arena_hockey as hockey
+import arena_hockey_physics as phys
+import student_web
+from playwright.sync_api import sync_playwright, expect
+
+TOKEN="fixture-only-telegram-token"
+CID=-1002027
+USERS={i:NS(id=i,full_name=f"اللاعب {i}",first_name=f"لاعب{i}",is_bot=False) for i in range(1,8)}
+EVENTS=[]
+class Bot:
+    username="hockey_fixture_bot"
+    async def get_chat_member(self,chat_id,user_id):
+        return NS(status="left" if user_id==5 else "member",user=USERS[user_id])
+    async def send_message(self,**kw):
+        EVENTS.append(kw);return NS(message_id=len(EVENTS))
+    async def edit_message_text(self,**kw):
+        EVENTS.append(kw)
+BOT=Bot()
+async def yes(*args):return True
+async def say(update,text):raise live.Denied(text)
+def loop_main(loop,ready):
+    asyncio.set_event_loop(loop)
+    db=sqlite3.connect(":memory:")
+    lounge.install(db)
+    db.executescript("""
+    CREATE TABLE tg_arcade_v2_score_events(chat_id,game,user_id);
+    CREATE TABLE tg_million_games(chat_id,session,round);
+    CREATE TABLE tg_million_players(chat_id,session,user_id);
+    CREATE TABLE group_mutes(chat_id,user_id);
+    CREATE TABLE automatic_mutes(chat_id,user_id,status,muted_until);
+    CREATE TABLE tg_arcade_v4_mutes(chat_id,user_id,expires_at);
+    """)
+    usage.install(db)
+    app=NS(enabled=lambda cid:cid==CID or cid>0,hockey=hockey,
+           live=live,lounge=lounge,groupchat=lambda c:True,valid=yes,say=say,
+           uidname=lambda u:u.full_name,db=lambda:db,
+           CORE={"is_owner":lambda _:False,"OWNER_ID":0,"now":lambda:time.time(),
+                 "game_record":lambda *args:EVENTS.append(args)},
+           MATCHES={},pool=NS(SESSIONS={}),carrom=NS(SESSIONS={}),million=NS(SESSIONS={}))
+    live.A=app;live.BOT=BOT;live.LOOP=loop
+    ready.set();loop.run_forever()
+    async def cleanup():
+        for s in tuple(hockey.SESSIONS.values()):hockey.drop(app,s["cid"])
+        await asyncio.sleep(0)
+    loop.run_until_complete(cleanup());db.close()
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self,*a):pass
+    def do_GET(self):
+        if not student_web.handle_get(self,urlparse(self.path).path):self.send_error(404)
+    def do_POST(self):
+        if self.path in ("/api/arena","/api/lounge"):live.handle(self,TOKEN,student_web,lounge=self.path=="/api/lounge")
+        else:self.send_error(404)
+def signed(uid):
+    pairs={"auth_date":str(int(time.time())),"user":json.dumps({"id":uid,"is_bot":False})}
+    value="\n".join(f"{k}={v}" for k,v in sorted(pairs.items()))
+    secret=hmac.new(b"WebAppData",TOKEN.encode(),hashlib.sha256).digest()
+    pairs["hash"]=hmac.new(secret,value.encode(),hashlib.sha256).hexdigest()
+    return urlencode(pairs)
+def mock_page(browser,uid,w,h,errors):
+    page=browser.new_page(viewport={"width":w,"height":h},is_mobile=True,has_touch=True)
+    token=signed(uid)
+    page.route("https://telegram.org/**",lambda route:route.fulfill(body="",content_type="application/javascript"))
+    page.add_init_script("""window.Telegram={WebApp:{initData:%s,ready(){},expand(){},isVersionAtLeast(v){return v==="6.2"},
+        setHeaderColor(){},setBackgroundColor(){},showConfirm(msg,cb){cb(true)},BackButton:{show(){},onClick(){}},
+        openTelegramLink(u){window.lastShare=u}}};""" % json.dumps(token))
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    return page,token
+def api(page,token,body):
+    response=page.request.post(base+"/api/arena",data=body,headers={"X-Telegram-Init-Data":token})
+    return response.status,response.json()
+def waiter(page,selector,timeout=8000):
+    page.locator(selector).wait_for(state="visible",timeout=timeout)
+loop=asyncio.new_event_loop();ready=threading.Event()
+worker=threading.Thread(target=loop_main,args=(loop,ready),daemon=True);worker.start();ready.wait(10)
+http=ThreadingHTTPServer(("127.0.0.1",0),Handler);base=f"http://127.0.0.1:{http.server_port}"
+server=threading.Thread(target=http.serve_forever,daemon=True);server.start()
+errors=[]
+try:
+    with sync_playwright() as p:
+        browser=p.chromium.launch(executable_path=os.environ.get("CHROMIUM","/tmp/chromium"),args=["--no-sandbox","--disable-dev-shm-usage","--use-fake-ui-for-media-stream","--use-fake-device-for-media-stream"],headless=True)
+        host,t1=mock_page(browser,1,390,844,errors)
+        rival,t2=mock_page(browser,2,844,390,errors)
+        spectator,t5=mock_page(browser,5,390,844,errors)
+        key=lounge.link_key(CID,TOKEN)
+        host.goto(base+"/lounge/?group="+key)
+        host.locator('#groupCards [data-game="hockey"]').click()
+        host.wait_for_url("**/hockey/?room=*")
+        waiter(host,"#lobby")
+        host.locator("#human").click()
+        code=hockey.SESSIONS[CID]["invite_code"]
+        status,body=api(rival,t2,{"action":"invite_link","code":code})
+        assert status==200,(status,body)
+        rival.goto(base+body["path"])
+        waiter(rival,"#game");waiter(host,"#game")
+        assert host.locator("#leftNames").inner_text()=="اللاعب 1"
+        assert rival.locator("#rightNames").inner_text()=="اللاعب 2"
+        status,body=api(spectator,t5,{"action":"invite_link","code":code})
+        assert status==200,(status,body)
+        spectator.goto(base+body["path"]);waiter(spectator,"#game")
+        assert "مشاهدة" in spectator.locator("#watchStatus").inner_text()
+        assert spectator.locator("#voiceToggle").is_hidden()
+        assert spectator.locator("#resign").is_hidden()
+        assert api(spectator,t5,{"action":"sync","room":hockey.SESSIONS[CID]["id"],"x":50,"y":100})[0]==403
+        spectator.locator("#chatToggle").click()
+        spectator.locator("#message").fill("مشاهدة جميلة")
+        spectator.locator("#messageForm button").click()
+        host.locator("#chatToggle").click()
+        host.locator("#messages").get_by_text("مشاهدة جميلة",exact=False).wait_for(timeout=5000)
+        # Close chat and bring the canvas fully into the viewport before pointer interaction.
+        host.locator("#chatToggle").click()
+        host.locator("#board").scroll_into_view_if_needed()
+        box=host.locator("#board").bounding_box()
+        host.mouse.move(box["x"]+box["width"]*.5,box["y"]+box["height"]*.19)
+        host.mouse.down();host.mouse.move(box["x"]+box["width"]*.38,box["y"]+box["height"]*.35,steps=5);host.wait_for_timeout(700);host.mouse.up()
+        host.wait_for_timeout(300)
+        assert hockey.SESSIONS[CID]["world"]["targets"][0]!=[180.,270.]
+        assert hockey.SESSIONS[CID]["world"]["targets"][1]==[820.,270.]
+        # Verify real scoring via the simulation, not client-side fabrication.
+        async def score():
+            s=hockey.SESSIONS[CID];s["world"]["serve"]=0.;s["world"]["puck"]=[phys.W-4,phys.H/2,1800.,0.]
+        asyncio.run_coroutine_threadsafe(score(),loop).result(2)
+        for page in (host,rival,spectator):
+            expect(page.locator("#scoreLeft")).to_have_text("1",timeout=7000)
+            assert "هدف" not in page.locator("body").inner_text()
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+        host.screenshot(path="hockey-mobile-proof.png",full_page=True)
+        rival.screenshot(path="hockey-landscape-proof.png",full_page=True)
+        # Voice consent controls visible to players but not spectators; test actual relay separately.
+        assert host.locator("#voiceToggle").is_visible()
+        host.locator("#voiceToggle").click();waiter(host,"#cvInvite")
+        host.locator("#cvInvite").click()
+        waiter(rival,"#cvAccept",timeout=6000)
+        rival.locator("#cvDecline").click()
+        expect(host.locator("#cvStatus")).to_have_text("صوت خاص",timeout=6000)
+        # Group scoreboard has only actual players, not the viewer.
+        async def stats():return usage.total(live.A.db(),CID,"hockey"),usage.unique_total(live.A.db())
+        assert asyncio.run_coroutine_threadsafe(stats(),loop).result(2)==(2,2)
+        host.locator("#resign").click();waiter(host,"#result");waiter(rival,"#result");waiter(spectator,"#result")
+        assert host.locator("#resultTitle").inner_text()=="الفائز: اللاعب 2"
+        # The exact same entry link workflow works for four independently controlled paddles.
+        host.locator("#replay").click();waiter(host,"#lobby")
+        host.locator("#doubles").click()
+        p3,t3=mock_page(browser,3,390,844,errors);p4,t4=mock_page(browser,4,844,390,errors)
+        newcode=hockey.SESSIONS[CID]["invite_code"]
+        for page,token in ((rival,t2),(p3,t3),(p4,t4)):
+            status,data=api(page,token,{"action":"invite_link","code":newcode})
+            assert status==200,(status,data);page.goto(base+data["path"])
+        for page in (host,rival,p3,p4):waiter(page,"#game")
+        assert len(hockey.SESSIONS[CID]["world"]["paddles"])==4
+        assert "اللاعب 3" in host.locator("#leftNames").inner_text()
+        assert "اللاعب 4" in host.locator("#rightNames").inner_text()
+        host.screenshot(path="hockey-doubles-proof.png",full_page=True)
+        p4.locator("#resign").click();waiter(host,"#result")
+        # Start genuine solo entry and choose computer.
+        solo,t6=mock_page(browser,6,390,844,errors)
+        solo.goto(base+"/lounge/?mode=solo")
+        solo.locator('#soloCards [data-game="hockey"]').click()
+        solo.wait_for_url("**/hockey/?room=*");waiter(solo,"#computer")
+        solo.locator("#computer").click();waiter(solo,"#game")
+        assert "الكمبيوتر" in solo.locator("#rightNames").inner_text()
+        assert solo.locator("#voiceToggle").is_hidden()
+        assert solo.locator("#chatToggle").is_hidden()
+        assert not errors,errors
+        browser.close()
+    print("PASS: authenticated HTTP entry, two live player browsers + spectator, chat, paddle, real scoring, portrait and landscape, voice decline, usage, resignation, solo")
+finally:
+    http.shutdown();http.server_close();loop.call_soon_threadsafe(loop.stop);worker.join(3)
