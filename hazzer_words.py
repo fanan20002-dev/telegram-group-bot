@@ -54,11 +54,30 @@ def variants(word):
 def correct(guess, target):
     return single_word(guess) and normalize(guess) in variants(target)
 
+def guess_key(word):
+    n=normalize(word)
+    return n[2:] if n.startswith("ال") and len(n)>3 else n
+
 def leaks(hint, target):
-    # Reject direct words, attached articles/letters and spell-outs. Players may
-    # still collude outside the bot; the bot itself never sends the secret.
-    compact = "".join(re.findall(r"[\u0621-\u063a\u0641-\u064a]+", normalize(hint)))
-    return any(len(v)>=2 and v in compact for v in variants(target))
+    # Match the answer as a word, common attached particles, possessives,
+    # or a sequence of split letters. Do not reject unrelated longer words
+    # merely because an answer happens to be part of them (مطر / مطرقة).
+    words=re.findall(r"[\u0621-\u063a\u0641-\u064a]+",normalize(hint))
+    forms=variants(target)
+    prefixes=("","و","ف","ب","ك","ل","وب","فب","ول","فل","وك","فك")
+    suffixes=("","ه","ها","هم","هن","هما","نا","ك","كم","كن","ي")
+    blocked={prefix+form+suffix for form in forms for prefix in prefixes for suffix in suffixes}
+    core=guess_key(target)
+    # ل + ال drops the article's alif.
+    blocked.update(prefix+"لل"+core+suffix for prefix in ("","و","ف") for suffix in suffixes)
+    max_len=max(map(len,blocked))
+    for i in range(len(words)):
+        piece=""
+        for j in range(i,len(words)):
+            piece+=words[j]
+            if len(piece)>max_len:break
+            if piece in blocked:return True
+    return False
 
 assert len(WORDS) >= 200
 assert len({normalize(w) for _,w in WORDS}) == len(WORDS)

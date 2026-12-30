@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 from telegram import ForceReply, InlineKeyboardButton as Button, InlineKeyboardMarkup
 from arena_waiting import GROUP_WAIT_SECONDS
-from hazzer_words import WORDS, correct, leaks, single_word
+from hazzer_words import WORDS, correct, leaks, single_word, guess_key
 import arcade_usage
 
 LABEL = "🧩 حزّر الكلمة"
@@ -28,12 +28,12 @@ MAX_HINTS = 9
 RULES = """🧩 حزّر الكلمة | طريقة اللعب
 
 👥 من لاعبين إلى ٤.
-١. افتح الدعوة خلال أربع دقائق. تبدأ الجولة عند انضمام اللاعب الثاني، وتبقى المقاعد متاحة حتى اكتمال العدد.
+١. افتح الدعوة ثم زر «دخول اللعبة» لتسجيل جاهزيتك في الخاص. تبدأ تلقائيًا عند جاهزية ثلاثة لاعبين، أو بلاعبين بزر البدء أو عند انتهاء مهلة الأربع دقائق. يمكن للرابع الانضمام خلال المهلة.
 ٢. البوت يختار الضحية عشوائيًا ويعلن اسمها بالقروب. الكلمة سرية عن الضحية، ويعرفها بقية اللاعبين في خاص البوت فقط.
 ٣. اضغط «دخول اللعبة» لإرسال تلميح أو تخمين في الخاص؛ البوت ينشر التلميحات المقبولة بالقروب. لا تذكر الكلمة أو حروفها مباشرة.
 ٤. للضحية ثلاث محاولات، وكل تخمين كلمة واحدة فقط. نجاحها يمنحها ٣ نقاط في رصيد اللعبة، وفشلها بعد الثلاث يخصم نقطة ويكتمها داخل اللعبة ٣ دقائق.
 ٥. الكتم من اللعبة فقط، ولا يغيّر صلاحية الكتابة بالقروب. يعلن البوت الكتم وفكّه تلقائيًا.
-٦. تتبادل الأدوار في ١٠ جولات؛ مدة كل جولة ٩٠ ثانية. إذا قل العدد بسبب الكتم، تنتظر الجولة حتى يعود لاعب.
+٦. تتبادل الأدوار في ١٠ جولات؛ مدة كل جولة ٩٠ ثانية تبدأ بعد إعلانها وإرسال الأدوار. إذا قل العدد بسبب الكتم، تنتظر الجولة حتى يعود لاعب.
 """
 A=None
 CORE=None
@@ -92,6 +92,8 @@ def kb(s, *, lobby=False, finished=False):
           [Button("📤 مشاركة الدعوة",url="https://t.me/share/url?url="+quote(url,safe=""))]]
     if time.monotonic()<s["join_deadline"] and len(s["players"])<MAX_PLAYERS:
         rows.insert(0,[Button("✅ انضمام",callback_data=f"ax:hz:{s['id']}:join")])
+    if s["phase"]=="waiting" and len(eligible(s))>=2:
+        rows.append([Button("▶️ ابدأ بالجاهزين",callback_data=f"ax:hz:{s['id']}:begin")])
     if not lobby:rows.append([Button("👁️ عرض الكلمة (خاص بك)",callback_data=f"ax:hz:{s['id']}:secret")])
     rows.append([Button("📖 طريقة اللعب",callback_data=f"ax:hz:{s['id']}:rules"),
                  Button("⏹️ إيقاف",callback_data=f"ax:hz:{s['id']}:stop")])
@@ -114,7 +116,7 @@ def names(s):
 
 def status(s):
     if s["phase"]=="waiting":
-        return f"{LABEL}\n⏳ الجولة تنتظر اللاعبين لمدة أربع دقائق.\nاللاعبون ({len(s['players'])}/٤): {names(s)}\nتبدأ عند انضمام اللاعب الثاني."
+        return f"{LABEL}\n⏳ الدعوة متاحة أربع دقائق.\nاللاعبون ({len(s['players'])}/٤): {names(s)}\n✅ الجاهزون: {len(eligible(s))}\nافتح «دخول اللعبة» في الخاص لتسجيل جاهزيتك. تبدأ تلقائيًا عند جاهزية ٣، أو ابدأ بالجاهزين إذا كانوا لاعبين."
     if s["phase"]=="paused":
         return f"{LABEL}\n⏳ انتظار فك كتم لاعب حتى يكتمل العدد.\nاللاعبون: {names(s)}"
     if s["phase"]=="playing":
@@ -126,7 +128,7 @@ def status(s):
     return LABEL
 
 def eligible(s):
-    return [uid for uid in s["players"] if not active_mute(s["cid"],uid)]
+    return [uid for uid in s["players"] if uid in s["opened"] and not active_mute(s["cid"],uid)]
 
 async def start_match(bot,chat,user):
     cid=chat.id
@@ -145,6 +147,7 @@ async def start_match(bot,chat,user):
     SESSIONS[cid]=s
     try:
         msg=await send(s,RULES+"\n"+status(s),kb(s,lobby=True));s["mid"]=msg.message_id
+        s["join_deadline"]=time.monotonic()+GROUP_WAIT_SECONDS
     except Exception:
         drop(cid);raise
     return s
@@ -165,6 +168,7 @@ async def next_round(s):
           if await allowed(s,SimpleNamespace(id=uid,is_bot=False))]
     if not current(s):return
     if len(pool)<2:
+        if s["phase"]=="waiting":return
         if s["phase"]!="paused":
             s["phase"]="paused";s["pause_until"]=time.monotonic()+MUTE_SECONDS+10
             await card(s,status(s),kb(s,lobby=True))
@@ -180,15 +184,17 @@ async def next_round(s):
     category,target=s["deck"].pop()
     s.update(phase="playing",round=s["round"]+1,round_token=nonce(),victim=victim,last_victim=victim,
              category=category,target=target,attempts=0,guesses=set(),hints=[],hint_ids=set(),
-             deadline=time.monotonic()+ROUND_SECONDS)
+             deadline=float("inf"))
     arcade_usage.record(db(),s["cid"],GAME,pool)
-    await card(s,status(s),kb(s))
-    # A fresh public message makes the role announcement visible every round.
-    await send(s,f"🎯 ضحية الجولة {s['round']}: {s['players'][victim]}\nالكلمة محجوبة عنك. لديك ٣ محاولات.",kb(s))
-    for uid in pool:
-        if uid not in s["opened"]:continue
-        try:await prompt(s,SimpleNamespace(id=uid))
-        except Exception:LOG.debug("Hazzer private prompt unavailable")
+    try:
+        await card(s,status(s),kb(s))
+        # A fresh public message makes the role announcement visible every round.
+        await send(s,f"🎯 ضحية الجولة {s['round']}: {s['players'][victim]}\nالكلمة محجوبة عنك. لديك ٣ محاولات.",kb(s))
+        for uid in pool:
+            try:await prompt(s,SimpleNamespace(id=uid))
+            except Exception:LOG.debug("Hazzer private prompt unavailable")
+    finally:
+        s["deadline"]=time.monotonic()+ROUND_SECONDS
 
 async def finish(s,message):
     if SESSIONS.get(s["cid"]) is not s:return
@@ -217,13 +223,7 @@ async def join(s,user,*,guest=False):
     if user.id in s["players"]:return None
     s["players"][user.id]=uidname(user)
     if guest:s["guests"].add(user.id)
-    if s["phase"]=="waiting" and len(eligible(s))>=2:
-        await next_round(s)
-    elif s["phase"]=="paused" and len(eligible(s))>=2:
-        await next_round(s)
-    else:
-        if s["phase"]=="playing":arcade_usage.record(db(),s["cid"],GAME,[user.id])
-        if s["phase"]!="between":await card(s,status(s),kb(s,lobby=s["phase"]=="waiting"))
+    if s["phase"]!="between":await card(s,status(s),kb(s,lobby=s["phase"] in ("waiting","paused")))
     return None
 
 async def callback(up,ctx,parts):
@@ -236,17 +236,24 @@ async def callback(up,ctx,parts):
     async with s["lock"]:
         if not current(s):return await q.answer("انتهت الجولة.",show_alert=True)
         if act=="rules":
-            return await q.answer("٢–٤ لاعبين. الضحية تخمّن كلمة واحدة بثلاث محاولات. الباقون يرسلون التلميحات من زر دخول اللعبة. الفشل: كتم اللعبة فقط ٣ دقائق، ثم فك تلقائي.",show_alert=True)
+            return await q.answer("٢–٤ لاعبين. سجّل جاهزيتك في الخاص. الضحية تخمّن كلمة واحدة بثلاث محاولات. الباقون يرسلون التلميحات من زر دخول اللعبة. الفشل: كتم اللعبة فقط ٣ دقائق، ثم فك تلقائي.",show_alert=True)
         if act=="stop":
             if user.id!=s["starter"] and not await CORE["game_can_manage_live"](ctx.bot,user.id,chat.id):
                 return await q.answer("الإيقاف لمنشئ اللعبة أو الإدارة.",show_alert=True)
             await q.answer("أُوقفت اللعبة.")
             return await finish(s,"أُوقفت اللعبة.")
+        if act=="begin":
+            if s["phase"]!="waiting":return await q.answer("بدأت الجولة بالفعل.")
+            if user.id!=s["starter"] and not await CORE["game_can_manage_live"](ctx.bot,user.id,chat.id):
+                return await q.answer("بدء الجولة لمنشئ اللعبة أو الإدارة.",show_alert=True)
+            if len(eligible(s))<2:return await q.answer("انتظر جاهزية لاعبين على الأقل.",show_alert=True)
+            await q.answer("تم بدء الجولة.")
+            return await next_round(s)
         if act=="join":
             error=await join(s,user)
             return await q.answer(error or "تم الانضمام. افتح زر دخول اللعبة.",show_alert=True)
         if act=="secret":
-            if s["phase"]!="playing" or user.id not in s["players"]:
+            if s["phase"]!="playing" or user.id not in s["opened"]:
                 return await q.answer("انضم للجولة أولًا.",show_alert=True)
             if active_mute(s["cid"],user.id):return await q.answer("أنت مكتوم داخل اللعبة مؤقتًا.",show_alert=True)
             if user.id==s["victim"]:return await q.answer("أنت الضحية! الكلمة محجوبة عنك.",show_alert=True)
@@ -281,7 +288,23 @@ async def launch(up,ctx,key):
         if not current(s):return await up.effective_message.reply_text("انتهت الجولة.")
         error=await join(s,user,guest=not member)
         if error:return await up.effective_message.reply_text(error)
-        s["opened"].add(user.id)
+        was_ready=user.id in s["opened"]
+        if not was_ready:
+            # Confirm we can reach this player's private bot before starting the clock.
+            await up.effective_message.reply_text("✅ تم تسجيل جاهزيتك في حزّر.")
+            s["opened"].add(user.id)
+        if s["phase"]=="waiting":
+            if len(eligible(s))>=3:
+                await next_round(s)
+                return
+            await card(s,status(s),kb(s,lobby=True))
+            return
+        if s["phase"]=="paused" and len(eligible(s))>=2:
+            await next_round(s)
+            return
+        if s["phase"]=="playing" and not was_ready:
+            arcade_usage.record(db(),s["cid"],GAME,[user.id])
+            await card(s,status(s),kb(s))
         return await prompt(s,user)
 
 async def resolve(s,success,timeout=False):
@@ -334,13 +357,12 @@ async def private_input(up,ctx):
             await resolve(s,False,timeout=True);return True
         text=msg.text.strip()
         if was_victim:
-            from hazzer_words import normalize
             if not single_word(text):
                 await msg.reply_text("الإجابة كلمة عربية واحدة فقط؛ لم تُحسب محاولة.")
-            elif normalize(text) in s["guesses"]:
+            elif guess_key(text) in s["guesses"]:
                 await msg.reply_text("سبق أن خمّنت هذه الكلمة؛ جرّب غيرها.")
             else:
-                s["guesses"].add(normalize(text));s["attempts"]+=1
+                s["guesses"].add(guess_key(text));s["attempts"]+=1
                 if correct(text,s["target"]):
                     await resolve(s,True);await msg.reply_text("✅ صحيح!");return True
                 if s["attempts"]>=3:
@@ -398,7 +420,8 @@ async def tick(bot):
             try:
                 now=time.monotonic()
                 if s["phase"]=="waiting" and now>=s["join_deadline"]:
-                    await finish(s,"انتهت مهلة الانتظار دون انضمام لاعب.")
+                    if len(eligible(s))>=2:await next_round(s)
+                    if s["phase"]=="waiting":await finish(s,"انتهت مهلة الانتظار دون جاهزية لاعبين.")
                 elif s["phase"]=="playing" and now>=s["deadline"]:
                     await resolve(s,False,timeout=True)
                 elif s["phase"]=="between" and now>=s["next_at"]:await next_round(s)
