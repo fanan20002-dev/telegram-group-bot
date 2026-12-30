@@ -4350,6 +4350,8 @@ async def start(update, context):
         if context.args and context.args[0].startswith("lounge_"):
             base = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/") or "https://telegram-group-bot-kfba.onrender.com"
             return await arcade_v3.lounge.launch(arcade_v3, update, context, context.args[0][7:], TOKEN, base)
+        if context.args and context.args[0].startswith("hz_"):
+            return await arcade_v3.hazzer.launch(update,context,context.args[0][3:])
         if context.args and context.args[0].startswith("arena_"):
             return await arcade_v3.live.launch(update, context, context.args[0][6:])
         if context.args and context.args[0] == "cards":
@@ -20909,6 +20911,7 @@ async def post_init(app):
         (member_services.worker, "member-services-clock-calendar-worker"),
         (academic_reminder_worker, "academic-calendar-reminder-worker"),
         (runtime_memory_worker, "runtime-memory-worker"),
+        (arcade_v3.hazzer.worker, "hazzer-worker"),
         # Disabled per owner request: stop scheduled morning/evening group greetings.
     ]
     # Application is a library object: do not assign undocumented private attributes.
@@ -21643,6 +21646,10 @@ def main():
     app.add_handler(TypeHandler(Update, usage_observer), group=-30)
     for name, fn in command_handlers.items():
         app.add_handler(CommandHandler(name, fn))
+    async def hazzer_private_input(update, context):
+        if await arcade_v3.hazzer.private_input(update,context):
+            raise ApplicationHandlerStop
+    app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.UpdateType.MESSAGE & filters.TEXT & ~filters.COMMAND, hazzer_private_input), group=-21)
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.UpdateType.MESSAGE & ~filters.COMMAND, student_private_input), group=-20)
     app.add_handler(CommandHandler("cancel", student_private_input, filters=filters.ChatType.PRIVATE), group=-20)
     app.add_handler(CommandHandler("cancel", cancel_owner_autoreply), group=-2)

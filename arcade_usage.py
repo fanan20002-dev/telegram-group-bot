@@ -3,7 +3,7 @@ import logging
 import sqlite3
 
 log=logging.getLogger("groupbot.game_usage")
-GAMES=("farm","xo","million","pool","carrom","memory","color_control","question_bank","seal")
+GAMES=("farm","xo","million","pool","carrom","memory","color_control","question_bank","seal","hazzer")
 ROOM_GAMES=("xo","million","pool","carrom","color_control","question_bank")
 
 

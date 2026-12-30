@@ -16,6 +16,7 @@ import arena_pool as pool
 import arena_carrom as carrom
 import arcade_lobby as lounge
 import arcade_usage
+import hazzer
 import arcade_logo_bank as logos
 BANKS["logos"]=logos.build(bank_question)
 for _i,_cat in enumerate(("companies","clubs","cars","symbols","people","fiction")):
@@ -93,6 +94,7 @@ def install(g):
     moderation.install(g)
     million.install(__import__(__name__),g)
     arcade_usage.install(db())
+    hazzer.install(__import__(__name__),g)
     g["GAME_LABELS"][pool.GAME]=pool.LABEL
     g["GAME_LABELS"][carrom.GAME]=carrom.LABEL
 
@@ -107,6 +109,7 @@ def set_state(cid,uid,enabled=None,blocked=None):
         live.color.drop(__import__(__name__),cid)
         extra.disabled(cid)
         group.drop(cid)
+        hazzer.drop(cid)
         million.drop(cid)
         pool.drop(__import__(__name__),cid)
         carrom.drop(__import__(__name__),cid)
@@ -386,7 +389,7 @@ async def multi_start(update,context,kind):
 
 async def start_round(update,context,kind):
     extra.bind_bot(context.bot)
-    if group.is_group_kind(kind) or kind in MULTI or kind in ("snake","baloot","million","pool","carrom"):
+    if group.is_group_kind(kind) or kind in MULTI or kind in ("snake","baloot","million","pool","carrom","hazzer"):
         if not groupchat(update.effective_chat) or not update.effective_user:
             return await say(update,"الألعاب متاحة داخل القروبات المفعّلة فقط.")
         ensure=CORE.get("game_ensure_bot_admin")
@@ -403,6 +406,7 @@ async def start_round(update,context,kind):
             for old,stamp in list(ENTRY_LAST.items()):
                 if t-stamp>60:ENTRY_LAST.pop(old,None)
         ENTRY_LAST[key]=t
+        if kind=="hazzer":return await hazzer.start(update,context)
         if kind=="million":return await million.start(update,context)
         if kind=="pool":return await pool.start(__import__(__name__),update,context)
         if kind=="carrom":return await carrom.start(__import__(__name__),update,context)
@@ -427,7 +431,7 @@ async def command(update,context):
         return await say(update,"افتح /games داخل القروب واختر اللعبة من مركز الألعاب.")
     if cmd=="type" and groupchat(update.effective_chat):return await group.text_answer(update,context,typing=True)
     extra.bind_bot(context.bot)
-    if group.is_group_kind(cmd) or cmd in MULTI or cmd in ("snake","baloot","million"):return await start_round(update,context,cmd)
+    if group.is_group_kind(cmd) or cmd in MULTI or cmd in ("snake","baloot","million","hazzer"):return await start_round(update,context,cmd)
     return await OLD_CMD(update,context)
 
 async def logo_menu(update,context):
@@ -674,6 +678,7 @@ async def callback(update,context):
     parts=(update.callback_query.data or "").split(":")
     if len(parts)<2:return await update.callback_query.answer("زر غير صالح.")
     if parts[1] in ("s","p"):return await update.callback_query.answer("تم تحديث الألعاب إلى مسابقات جماعية. افتح /games.",show_alert=True)
+    if parts[1]=="hz":return await hazzer.callback(update,context,parts)
     if parts[1]=="g":return await group.callback(update,context,parts)
     if parts[1]=="gcat":return await group.category(update,context,parts)
     if parts[1]=="colorjoin" and len(parts)==3:
