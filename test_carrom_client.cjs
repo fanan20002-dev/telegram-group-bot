@@ -35,6 +35,15 @@ const $=document.getElementById.bind(document);
  const roster=$('roster').children[0]; await vm.runInContext('go()',vp);raf(now+1);assert.equal($('roster').children[0],roster,'same roster should preserve DOM');assert.equal(rafRequests,idleRequests+1);
  assert.equal($('game').hidden,false);assert.equal($('controls').hidden,false);assert.match($('queen').textContent,/تغطية/);assert.equal($('chat').hidden,false);
  assert.deepEqual(Array.from(vm.runInContext('worldStriker()',vp)),[108,320]);
+ const compact={encoding:'delta1',frames:[[[0,2,3],[1,4,5]],[[0,7,8]],[[1]],[]]};
+ vp.motionFixture=compact;
+ assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext('expandMotion(motionFixture).frames',vp))),[[[0,2,3],[1,4,5]],[[0,7,8],[1,4,5]],[[0,7,8]],[[0,7,8]]]);
+ assert.equal(vm.runInContext("pollDelay({phase:'ready',turn:false})",vp),500);
+ const evt={pointerId:17,clientX:(27+425)/2,clientY:(27+320)/2};
+ $('board').pointerdown(evt);
+ assert.notEqual(Number($('aim').value),0,'aim updates on touch-down');
+ $('board').pointerup(evt);
+
  const guide=vm.runInContext("guideGeometry(320,532,0,[])",vp);
  assert.ok(guide.end>520);
  const back=vm.runInContext("guideGeometry(320,532,Math.PI,[])",vp);
@@ -48,7 +57,7 @@ const $=document.getElementById.bind(document);
  vm.runInContext("aimTouch(320,345)",vp);
  slowPoll=true;void vm.runInContext('go()',vp);assert.equal(pollSignal.aborted,false);
  $('shoot').onclick();await step();
- const shot=actions.find(a=>a.action==='shoot');assert.equal(pollSignal.aborted,true);assert.equal(shot.power,.5);assert.equal(shot.offset,0);assert.equal(shot.angle,0);
+ const shot=actions.find(a=>a.action==='shoot');assert.equal(pollSignal.aborted,true);assert.equal(shot.motionEncoding,'delta1');assert.equal(shot.power,.5);assert.equal(shot.offset,0);assert.equal(shot.angle,0);
  assert.equal($('controls').hidden,true);now+=500;raf(now);assert.ok(callbacks.length,'rolling should schedule next frame');now+=900;raf(now);assert.equal(callbacks.length,0,'rolling should stop after final animation frame');
  for(const [s,x,y] of [[0,320,532],[1,108,320],[2,320,108],[3,532,320]]){
   assert.deepEqual(Array.from(vm.runInContext('inverse(320,532,'+s+')',vp)),[x,y]);

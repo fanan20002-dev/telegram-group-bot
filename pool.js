@@ -13,7 +13,9 @@ let paintPending=false,clockTimer=null;
 let stateRead=null,shotSending=false,lastPaint='';
 let placing=false,lastTurnKey='',lastChat='',angle=0,power=.95,notice='',until=0,lastClap=-Infinity;
 let lastCueSeq=0,lastPocketSeq=0;
-let audio,loop,loopGain,clipNodes=new Set(),samplePromises={},finalKey='',finalSoundTimer=0;
+let audio,loop,loopGain,clipNodes=new Set(),samplePromises={},sampleRetryAt={},finalKey='',finalSoundTimer=0;
+let audioResuming=null,audioActive=true,audioWarm=false,musicEpoch=0,audioShot=0,lastScheduledShot=0,shotAudioEpoch=0;
+const shotNodes=new Set();
 let sound=true;
 try{sound=localStorage.poolSound!=='off';tg?.ready();tg?.expand();tg?.setHeaderColor?.('#071416')}catch{}
 const table=$('table'),g=table.getContext('2d');
@@ -111,48 +113,93 @@ function buildCloth(){
  }
 }
 buildCloth();
-function playBuffer(buffer,volume,delay=0,limit=0){
- if(!buffer||!sound||!audio||document.hidden)return;
+function playBuffer(buffer,volume,delay=0,limit=0,shot=false){
+ if(!buffer||!sound||audio?.state!=='running'||document.hidden||!audioActive)return;
  const t=audio.currentTime+delay,src=audio.createBufferSource(),gain=audio.createGain();
  src.buffer=buffer;src.connect(gain);gain.connect(audio.destination);gain.gain.setValueAtTime(volume,t);
  if(limit){
   gain.gain.setValueAtTime(volume,t+Math.max(0,limit-.24));
   gain.gain.linearRampToValueAtTime(.0001,t+limit);
  }
- clipNodes.add(src);src.onended=()=>{clipNodes.delete(src);src.disconnect();gain.disconnect()};
+ clipNodes.add(src);if(shot)shotNodes.add(src);src.onended=()=>{clipNodes.delete(src);shotNodes.delete(src);src.disconnect();gain.disconnect()};
  if(limit)src.start(t,0,Math.min(limit,buffer.duration));else src.start(t);
 }
 function getClip(kind){
- if(!audio)return Promise.resolve(null);
- return samplePromises[kind]??=fetch(assets[kind],{credentials:'omit',signal:AbortSignal.timeout?.(6000)})
+ if(!audio||performance.now()<(sampleRetryAt[kind]||0))return Promise.resolve(null);
+ return samplePromises[kind]??=fetch(assets[kind],{credentials:'omit',signal:AbortSignal.timeout?.(12000)})
    .then(r=>{if(!r.ok)throw Error();return r.arrayBuffer()}).then(x=>audio.decodeAudioData(x))
-   .catch(()=>{delete samplePromises[kind];return null});
+   .then(x=>kind==='music'?smoothMusicLoop(x):x)
+   .catch(()=>{delete samplePromises[kind];sampleRetryAt[kind]=performance.now()+15000;return null});
 }
-function wantsMusic(){return sound&&!document.hidden&&audio?.state==='running'&&state&&['ready','rolling','simulating'].includes(state.phase)}
-async function syncMusic(){
- if(!wantsMusic()){
-  if(loop){const ended=loop;loop=null;try{loopGain.gain.setTargetAtTime(.0001,audio.currentTime,.075);ended.stop(audio.currentTime+.24)}catch{}}
-  return;
+// The original MP3 fades to nearly silence before its end. Overlap the
+// decoded tail/head once, so every loop stays continuous without downloads
+// or extra nodes running for every repetition.
+function smoothMusicLoop(track){
+ const overlap=Math.min(Math.round(track.sampleRate*.45),Math.floor(track.length/4));
+ if(overlap<2)return track;
+ const length=track.length-overlap,out=audio.createBuffer(track.numberOfChannels,length,track.sampleRate);
+ for(let c=0;c<track.numberOfChannels;c++){
+  const original=track.getChannelData(c),data=out.getChannelData(c);
+  data.set(original.subarray(0,length));
+  for(let i=0;i<overlap;i++){
+   const f=i/(overlap-1);
+   data[i]=original[length+i]*Math.cos(f*Math.PI/2)+original[i]*Math.sin(f*Math.PI/2);
+  }
  }
- if(loop)return;
- const track=await getClip('music');if(!track||loop||!wantsMusic())return;
+ return out;
+}
+function wantsMusic(){return sound&&audioActive&&!document.hidden&&state&&['ready','rolling','simulating'].includes(state.phase)}
+function stopMusic(immediate=false){
+ musicEpoch++;
+ if(!loop)return;
+ const ended=loop,gain=loopGain;loop=null;loopGain=null;
+ try{
+  if(immediate||audio.state!=='running')ended.stop();
+  else{gain.gain.setTargetAtTime(.0001,audio.currentTime,.075);ended.stop(audio.currentTime+.24)}
+ }catch{}
+}
+async function syncMusic(){
+ if(!wantsMusic()){if(loop)stopMusic();return}
+ // A phone audio interruption can temporarily suspend the context.
+ // Keep the same loop node and its playback position instead of recreating
+ // it on every state poll, and restore it when the browser permits playback.
+ if(audio?.state!=='running'||loop)return;
+ const epoch=musicEpoch,track=await getClip('music');
+ if(!track||loop||epoch!==musicEpoch||!wantsMusic()||audio?.state!=='running')return;
  const source=audio.createBufferSource(),gain=audio.createGain();
  source.buffer=track;source.loop=true;gain.gain.value=.14;source.connect(gain);gain.connect(audio.destination);
- source.onended=()=>{source.disconnect();gain.disconnect()};
+ source.onended=()=>{if(loop===source){loop=null;loopGain=null;void syncMusic()}source.disconnect();gain.disconnect()};
  loop=source;loopGain=gain;source.start();
 }
+function warmAudio(){
+ if(!sound||!audioActive||document.hidden||audio?.state!=='running')return;
+ if(!audioWarm){
+  audioWarm=true;
+  for(const k of ['cue','ball','pocket'])impactSample(k);
+  void getClip('clap');void getClip('win');
+ }
+ void syncMusic();schedulePoolAudio();
+}
 function unlock(){
- if(!sound)return;
+ if(!sound||!audioActive||document.hidden)return;
  try{
-  audio??=new (window.AudioContext||window.webkitAudioContext)();
-  const warm=()=>{for(const k of ['cue','ball','pocket'])impactSample(k);void getClip('clap');void getClip('win');void syncMusic()};
-  if(audio.state!=='running')audio.resume().then(warm).catch(()=>{});else warm();
+  if(!audio){
+   audio=new (window.AudioContext||window.webkitAudioContext)();
+   audio.addEventListener?.('statechange',()=>{if(audio.state==='running')warmAudio();else stopShotAudio()});
+  }
+  if(audio.state==='running'){warmAudio();return}
+  if(!audioResuming){
+   const ctx=audio;
+   // Call resume synchronously during the actual user gesture (iOS).
+   const attempt=ctx.resume();
+   audioResuming=Promise.resolve(attempt).then(warmAudio).catch(()=>{}).finally(()=>{audioResuming=null});
+  }
  }catch{}
 }
 function audioOff(){
  clearTimeout(finalSoundTimer);
- for(const n of clipNodes)try{n.stop()}catch{}
- clipNodes.clear();void syncMusic();
+ stopShotAudio();for(const n of clipNodes)try{n.stop()}catch{}
+ clipNodes.clear();stopMusic(true);
 }
 // Short, original percussive samples. Cache once so collisions don't synthesize on a render frame.
 const impactSamples=new Map();
@@ -177,13 +224,13 @@ function impactSample(kind){
  }
  impactSamples.set(kind,clip);return clip;
 }
-function impact(magnitude,kind='ball'){
- if(!sound||audio?.state!=='running'||document.hidden)return;
- playBuffer(impactSample(kind),.25+.6*Math.min(1,Math.max(0,Number(magnitude)||0)));
+function impact(magnitude,kind='ball',delay=0){
+ if(!sound||audio?.state!=='running'||document.hidden||!audioActive)return;
+ playBuffer(impactSample(kind),.22+.49*Math.min(1,Math.max(0,Number(magnitude)||0)),delay,0,true);
 }
 let warningKey='',lastWarning=11;
 function countdownSound(seconds){
- if(!sound||audio?.state!=='running'||document.hidden)return;
+ if(!sound||audio?.state!=='running'||document.hidden||!audioActive)return;
  const start=audio.currentTime;
  for(const [hz,volume,shift] of (seconds===0?[[233,.27,0],[520,.23,.06]]:seconds<=3?[[1040,.26,0],[1440,.16,.085]]:[[1040,.30,0]])){
   const t=start+shift,o=audio.createOscillator(),gain=audio.createGain();
@@ -208,12 +255,42 @@ function warnClock(s,seconds){
   lastWarning=0;countdownSound(0);
  }
 }
-function clap(){
- const now=performance.now();
- if(!sound||!audio||now-lastClap<900)return;
- lastClap=now;
- const thisRoom=room;
- getClip('clap').then(b=>{if(room===thisRoom&&Math.abs(performance.now()-now)<1400)playBuffer(b,.52,0,1.45)});
+function clap(delay=0){
+ const now=performance.now(),scheduled=now+1000*delay;
+ if(!sound||!audio||scheduled-lastClap<900)return;
+ lastClap=scheduled;
+ const thisRoom=room,epoch=shotAudioEpoch;
+ getClip('clap').then(b=>{
+  if(room===thisRoom&&shotAudioEpoch===epoch&&performance.now()-scheduled<350)
+   playBuffer(b,.45,Math.max(0,(scheduled-performance.now())/1000),1.45,true);
+ });
+}
+function stopShotAudio(){
+ for(const src of shotNodes){try{src.stop()}catch{}clipNodes.delete(src)}
+ shotNodes.clear();audioShot=0;shotAudioEpoch++;lastClap=-Infinity;
+ const first=anim?.events?.find(e=>e[1]==='pocket'&&(anim.applause?.includes(e[2])||(e[2]!==0&&!anim.applause&&anim.legit)))?.[0];
+ if(lastPocketSeq===seen&&first!=null&&first>(performance.now()-anim.started)/1000)lastPocketSeq=0;
+}
+function schedulePoolAudio(){
+ if(!sound||audio?.state!=='running'||!audioActive||document.hidden||state?.phase!=='rolling'||!anim||audioShot===seen)return;
+ const elapsed=Math.max(0,(performance.now()-anim.started)/1000);
+ if(elapsed>anim.duration+.12)return;
+ const lateLimit=lastScheduledShot===seen?.12:.40;
+ audioShot=lastScheduledShot=seen;
+ let overdue=0;
+ const cue=state.shotAudio;
+ if(cue&&lastCueSeq!==cue.seq&&elapsed<.60){lastCueSeq=cue.seq;impact(cue.power,'cue')}
+ for(const [at,type,val] of anim.events||[]){
+  if(at<elapsed-lateLimit)continue;
+  const delay=at<elapsed?Math.min(.09,overdue++*.018):at-elapsed;
+  if(type==='hit')impact(val,'ball',delay);
+  else if(type==='pocket'){
+   impact(.6,'pocket',delay);
+   if(anim.applause?.includes(val)||(val!==0&&!anim.applause&&anim.legit)){
+    lastPocketSeq=seen;clap(delay);
+   }
+  }
+ }
 }
 function labelSound(){
  $('sound').setAttribute('aria-pressed',String(sound));$('sound').textContent=sound?'🔊 الصوت':'🔇 الصوت';
@@ -259,15 +336,6 @@ function pocketLabels(m,pocket){
 function animateShot(timestamp){
  if(!anim)return state?.balls||[];
  const elapsed=(timestamp-anim.started)/1000;
- while(anim.index<anim.events.length&&anim.events[anim.index][0]<=elapsed){
-  const [at,type,val]=anim.events[anim.index++];
-  if(elapsed-at>.4)continue;
-  if(type==='hit')impact(val);
-  else if(type==='pocket'){
-   impact(.6,'pocket');
-   if(anim.applause?.includes(val)||(val!==0&&!anim.applause&&anim.legit)){lastPocketSeq=seen;clap()}
-  }
- }
  const frames=anim.frames;
  if(elapsed>=anim.duration)return frames[frames.length-1]||[];
  const ix=Math.max(0,Math.min(frames.length-2,elapsed/anim.duration*(frames.length-1)));
@@ -445,17 +513,25 @@ function render(){
  }
  renderChat(s.chat);
 }
+function expandMotion(motion){
+ if(motion.encoding!=='delta1')return motion;
+ const positions=new Map();
+ return {...motion,frames:motion.frames.map(delta=>{
+  for(const row of delta){if(row.length===1)positions.delete(row[0]);else positions.set(row[0],row)}
+  return Array.from(positions.values()).sort((a,b)=>a[0]-b[0]);
+ })};
+}
 function apply(s){
  const before=state;
  const same=before?.room===s.room;
- if(!same){audioOff();placing=false;anim=null;seen=0;lastTurnKey='';lastChat='';finalKey='';lastCueSeq=0;lastPocketSeq=0;room=s.room}
+ if(!same){audioOff();placing=false;anim=null;seen=0;lastTurnKey='';lastChat='';finalKey='';lastCueSeq=0;lastPocketSeq=0;lastScheduledShot=0;room=s.room}
  if(s.motion&&seen!==s.shotSeq){
-  const start=performance.now()-(s.elapsed||0)*1000;
-  anim={...s.motion,started:start,index:0};seen=s.shotSeq;
+  stopShotAudio();const start=performance.now()-(s.elapsed||0)*1000;
+  anim={...expandMotion(s.motion),started:start,index:0};seen=s.shotSeq;
  }
  const shotAudio=s.shotAudio;
  if(shotAudio){
-  if(shotAudio.seq!==lastCueSeq){lastCueSeq=shotAudio.seq;if(shotAudio.elapsed<1.35)impact(shotAudio.power,'cue')}
+  if(!anim&&shotAudio.seq!==lastCueSeq){lastCueSeq=shotAudio.seq;if(shotAudio.elapsed<.40)impact(shotAudio.power,'cue')}
   if(s.phase!=='rolling'&&shotAudio.potted>0&&shotAudio.seq!==lastPocketSeq){
    lastPocketSeq=shotAudio.seq;clap();
   }
@@ -469,7 +545,7 @@ function apply(s){
    lastTurnKey=k;
   }
  }
- deadline=performance.now()+(s.leftMs??s.left*1000);state=s;render();syncClock();requestPaint();void syncMusic();
+ deadline=performance.now()+(s.leftMs??s.left*1000);state=s;schedulePoolAudio();render();syncClock();requestPaint();void syncMusic();
  if(s.phase==='finished'&&s.result?.hasWinner&&finalKey!==s.room){finalKey=s.room;void announce(s)}
 }
 async function announce(s){
@@ -486,15 +562,22 @@ async function announce(s){
 async function send(action,extra,keepalive=false,signal){
  const r=await fetch('/api/arena',{method:'POST',credentials:'omit',cache:'no-store',keepalive,
   headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},
-  body:JSON.stringify({room,action,page:pageId,rev:state?.rev,seen,...extra}),signal:signal||AbortSignal.timeout?.(8500)});
+  body:JSON.stringify({room,action,page:pageId,rev:state?.rev,seen,motionEncoding:'delta1',...extra}),signal:signal||AbortSignal.timeout?.(8500)});
  const data=await r.json();
  if(!r.ok){if(action==='state'&&!signal?.aborted&&[401,403,410].includes(r.status)){state=null;terminal=true;audioOff();window.ArcadeInvite?.show(null);window.GameLeaderboard?.show(null);for(const id of ['lobby','game','chat','result'])$(id).hidden=true;}throw Error(data.error||'تعذّر تحديث الطاولة.')}
  return data;
 }
+function pollDelay(s){
+ if(s?.phase==='simulating')return 240;
+ if(s?.phase==='rolling')return 380;
+ if(s?.phase==='finished')return 3200;
+ if(s?.phase==='ready'&&!s.turn)return 500;
+ return 700;
+}
 function planRefresh(){
  clearTimeout(waiting);
  if(!terminal&&!document.hidden&&!busy&&!stateRead)
-  waiting=setTimeout(()=>go(),state?.phase==='rolling'||state?.phase==='simulating'?380:state?.phase==='finished'?3200:700);
+  waiting=setTimeout(()=>go(),pollDelay(state));
 }
 async function go(action='state',extra={}){
  if(terminal||!room||!tg?.initData||document.hidden)return;
@@ -548,12 +631,12 @@ $('place').onclick=()=>{posing();};
 function posing(){unlock();placing=!placing;render();requestPaint()}
 $('angle').oninput=e=>{angle=Number(e.target.value)*Math.PI/180;requestPaint()};
 $('power').oninput=e=>{power=Number(e.target.value)/100;$('powerValue').textContent=num(power*100)+'٪';requestPaint()};
-function aimAt(px,py){
- if(state?.phase!=='ready'||!state.turn)return;
+function aimAt(px,py,preview=false){
+ if(state?.phase!=='ready'||!state.turn||busy)return;
  const [x,y]=cameraWorld(getCamera(),px,py);
  if(x<-13||x>W+13||y<-13||y>H+13)return;
- if(placing){placing=false;render();requestPaint();void go('place',{x,y});return}
- if(!state.breaking){
+ if(placing){if(preview)return;placing=false;render();requestPaint();void go('place',{x,y});return}
+ if(!preview&&!state.breaking){
   const idx=pockets.findIndex(([u,v])=>Math.hypot(x-u,y-v)<43);
   if(idx>=0){$('pocket').value=String(idx);paintTarget();return}
   const valid=new Set(validBalls(state));
@@ -565,15 +648,20 @@ function aimAt(px,py){
  if(white){angle=Math.atan2(y-white[2],x-white[1]);$('angle').value=String(angle*180/Math.PI);requestPaint()}
 }
 const touches=new Map();
-let moved=false,multitouch=false;
+let moved=false,multitouch=false,initialAngle=0;
 function at(e){
  const r=table.getBoundingClientRect();
  return [e.clientX-r.left,e.clientY-r.top];
 }
 table.onpointerdown=e=>{
  unlock();
- if(!touches.size){moved=false;multitouch=false;}
- touches.set(e.pointerId,at(e));if(touches.size>1){moved=true;multitouch=true;}
+ if(!touches.size){moved=false;multitouch=false;initialAngle=angle;}
+ const point=at(e);touches.set(e.pointerId,point);
+ if(touches.size>1){
+  moved=true;
+  if(!multitouch){angle=initialAngle;$('angle').value=String(angle*180/Math.PI);requestPaint()}
+  multitouch=true;
+ }else if(camera.zoom<=1)aimAt(...point,true);
  try{table.setPointerCapture?.(e.pointerId)}catch{}
 };
 table.onpointermove=e=>{
@@ -589,7 +677,7 @@ table.onpointermove=e=>{
   const dx=point[0]-prev[0],dy=point[1]-prev[1];
   if(camera.zoom>1&&(moved||Math.hypot(dx,dy)>3)){
    camera.panX+=dx;camera.panY+=dy;getCamera();requestPaint();touches.set(e.pointerId,point);moved=true;
-  }else if(camera.zoom<=1&&Math.hypot(dx,dy)>4)moved=true;
+  }else if(camera.zoom<=1&&!multitouch){touches.set(e.pointerId,point);if(Math.hypot(dx,dy)>4)moved=true;aimAt(...point,true)}
  }
 };
 table.onpointerup=e=>{
@@ -609,15 +697,22 @@ $('chatForm').onsubmit=e=>{e.preventDefault();const text=$('message').value.trim
 window.addEventListener('pagehide',event=>{
  if(!event.persisted&&room&&tg?.initData&&state?.member&&state.phase!=='finished')
   send('close_page',{closeMatch:room},true).catch(()=>{});
- audioOff();
+ audioActive=false;audioOff();
 });
+window.addEventListener('pageshow',()=>{audioActive=true;if(!document.hidden&&audio)unlock()});
 document.addEventListener('visibilitychange',()=>{
  clearTimeout(waiting);
- if(document.hidden){audioOff();audio?.suspend().catch(()=>{})}
- else{unlock();requestPaint();void go()}
+ if(document.hidden){
+  audioActive=false;audioOff();audio?.suspend().catch(()=>{}).finally(()=>{if(audioActive&&!document.hidden&&sound)unlock()});
+ }else{audioActive=true;if(audio)unlock();requestPaint();void go()}
  syncClock();
 });
-document.addEventListener('pointerdown',unlock,{capture:true,once:true});
+// Retry on later trusted user gestures if iOS declined autoplay or a call
+// interrupted the WebView. No extra requests after the samples are warm.
+document.addEventListener('pointerdown',unlock,{capture:true,passive:true});
+document.addEventListener('pointerup',unlock,{capture:true,passive:true});
+document.addEventListener('touchend',unlock,{capture:true,passive:true});
+document.addEventListener('keydown',unlock,{capture:true});
 if(!room||!tg?.initData)tell('افتح البلياردو من زر الألعاب التفاعلية في قروب تيليجرام.',86400000);
 else void go();
 
