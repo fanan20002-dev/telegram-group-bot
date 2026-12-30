@@ -15,7 +15,7 @@ function prepare(name,fixture,result=false){
  vm.runInNewContext(js.slice(at),scope);
  return {guard,events};
 }
-const pages=['arena','bank','pool','carrom','farm','farm_guide','arcade_lobby','color_control'];
+const pages=['arena','bank','pool','carrom','hockey','farm','farm_guide','arcade_lobby','color_control'];
 for(const name of pages){
  const html=read(name+'.html');
  assert.match(html,/<a class="apps-back" href="\/apps\/" data-apps-back>/);
@@ -38,6 +38,9 @@ async function allowed(name,fixture,result=false){return await prepare(name,fixt
  assert.equal(await allowed('pool',{state:{member:true,phase:'finished'}}),true);
  assert.equal(await allowed('carrom',{state:{member:false,spectator:true,phase:'rolling'}}),true);
  assert.equal(await allowed('carrom',{state:{member:true,phase:'ready'}}),false);
+ assert.equal(await allowed('hockey',{state:{member:false,spectator:true,phase:'playing'}}),true);
+ assert.equal(await allowed('hockey',{state:{member:true,phase:'playing'}}),false);
+ assert.equal(await allowed('hockey',{state:{member:true,phase:'finished'}}),true);
  assert.equal(await allowed('color_control',{state:{mine:1,phase:'playing'}}),false);
  assert.equal(await allowed('color_control',{state:{mine:1,phase:'finished'}}),true);
  let cancelled=0;
@@ -52,5 +55,5 @@ async function allowed(name,fixture,result=false){return await prepare(name,fixt
  assert.equal(await allowed('arcade_lobby',{screen:'memory',game:{complete:false}}),false);
  assert.equal(await allowed('arcade_lobby',{screen:'memory',game:{complete:true}}),true);
  assert.equal(await allowed('arcade_lobby',{screen:'xo',xoCells:['X','']},true),true);
- console.log('PASS eight game page links, cancel/confirm guards, finished/spectator paths, in-flight writes and farm parking');
+ console.log('PASS nine game page links, cancel/confirm guards, finished/spectator paths, in-flight writes and farm parking');
 })().catch(e=>{console.error(e);process.exitCode=1});

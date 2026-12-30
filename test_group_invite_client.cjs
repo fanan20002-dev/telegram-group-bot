@@ -42,6 +42,8 @@ async function landing(path,start='j_ABCDEFGH'){
 (async()=>{
  const ok=await landing('/pool/?room=ABCDEFGHIJKLMNOP');
  assert.deepEqual(ok.records,['/pool/?room=ABCDEFGHIJKLMNOP#tgWebAppData=secret']);
+ const hockey=await landing('/hockey/?room=ABCDEFGHIJKLMNOP');
+ assert.deepEqual(hockey.records,['/hockey/?room=ABCDEFGHIJKLMNOP#tgWebAppData=secret']);
  assert.equal(ok.calls[0].headers['X-Telegram-Init-Data'],'verified context');
  assert.deepEqual(JSON.parse(ok.calls[0].body),{action:'invite_link',code:'ABCDEFGH'});
  for(const path of ['//evil.example/pool/','/notes/?room=ABCDEFGHIJKLMNOP','/pool/?room=ABCDEFGHIJKLMNOP&next=https://evil.test','/pool/?room=%2f%2fevil.test']){
