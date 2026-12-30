@@ -3,7 +3,7 @@
 @media(orientation:portrait){.stage canvas{width:auto;height:min(calc(100dvh - 210px),calc((100vw - 14px)*1.63));max-height:none;max-width:100%;aspect-ratio:680/1108}.team-score span{max-width:110px}}
 @media(orientation:landscape) and (max-height:530px){header small{display:none}header h1{font-size:1rem}.tools button{min-height:32px;font-size:.8rem;padding:.2rem .5rem}#notice{display:none}.stage canvas{width:auto;max-width:100%;max-height:calc(100dvh - 145px)}.team-score b,.score-divider{font-size:1.85rem}.playbar button{min-height:32px}.apps-nav{margin:.25rem auto}}
 
-#lobbyBoard{display:block;margin:0 auto .5rem;width:min(100%,530px);height:auto;max-height:34dvh;object-fit:contain;border-radius:12px}
+#lobbyBoard{display:block;margin:0 auto .5rem;width:min(100%,650px);height:auto;max-height:57dvh;object-fit:contain;border-radius:12px}
 
 @media(orientation:landscape) and (max-height:530px){
  body.playing main{position:relative}
@@ -18,3 +18,29 @@
  body.playing .playbar button{font-size:.77rem;padding:.28rem;min-height:31px}
  body.playing .apps-nav{margin:.35rem 0}
 }
+
+/* Phone portrait: preserve the actual table aspect ratio and use the display
+   width instead of squashing the canvas into an arbitrary viewport-height cap.
+   Controls remain reachable in the page flow even in a short Telegram window. */
+@media (orientation:portrait) and (max-width:600px){
+ body{padding:.2rem}
+ header{padding:.1rem .3rem}
+ header small{font-size:.68rem}
+ header h1{font-size:1.13rem}
+ .tools button{min-height:34px;font-size:.85rem;padding:.3rem .55rem}
+ #notice{margin:.12rem .3rem .25rem}
+ #lobby.card{padding:.25rem;margin:.35rem 0;border-radius:12px}
+ #lobbyBoard{width:100%;max-height:none;height:auto;aspect-ratio:680/1108;margin:0 auto .35rem}
+ #lobby h2,#lobby p,#lobby .options,#lobby .round-invite{margin-inline:.35rem}
+ #lobby .options{gap:.25rem}
+ #lobby .options button,#lobby select{min-height:36px;font-size:.86rem;padding:.3rem .45rem}
+ body.playing #notice{display:none}
+ body.playing header small{display:none}
+ body.playing .scoreboard{padding:.1rem .3rem}
+ body.playing .stage{width:100%;margin:.1rem 0;max-width:none;border-radius:11px}
+ body.playing .stage canvas{width:100%;height:auto;max-height:none;max-width:none;aspect-ratio:680/1108}
+ body.playing .playbar{gap:.25rem}
+ body.playing .playbar button{min-height:32px;padding:.25rem .45rem;font-size:.8rem}
+}
+
+.preview-hint{font-size:.76rem;color:#a1b4d3;margin:.25rem .35rem;text-align:center}

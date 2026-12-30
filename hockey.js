@@ -1,10 +1,10 @@
 'use strict';
 const $=id=>document.getElementById(id),tg=window.Telegram?.WebApp;
-const W=1000,H=540,R=45,PUCK=24,PX=54,PY=70,CW=W+2*PX,CH=H+2*PY;
+const W=1000,H=540,R=45,PUCK=24,PX=54,PY=70,CW=W+2*PX,CH=H+2*PY,MAX_PADDLE_SPEED=2400;
 const canvas=$('board'),ctx=canvas.getContext('2d');
 const pageId=window.crypto?.randomUUID?.()??Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2);
 let room=new URL(location.href).searchParams.get('room'),state,frame,fromFrame,frameAt=0,target=null,pointer=null,mine=-1;
-let frameSpan=.12;
+let frameSpan=.12,inputSeq=0,inputAck=0,lastPollStart=-Infinity;
 let terminal=false,busy=false,pending=null,timer,animation,chatOpen=false,voiceOpen=false,chatSignature='',rosterSignature='',lastDetail=0;
 let portrait=matchMedia('(orientation: portrait)').matches,backdrop=null,lastPaint=0,displayMine=null;
 let ac=null,sound=true,noise=null;
@@ -99,11 +99,17 @@ function paint(now){
   const elapsed=Math.max(0,(now-frameAt)/1000),t=clamp(elapsed/frameSpan,0,1);
   const pads=frame.m.map((p,i)=>predict(p,fromFrame?.m?.[i],t,elapsed,false));
   if(target&&mine>=0&&pads[mine]){
-   const p=displayMine||pads[mine],dx=target[0]-p[0],dy=target[1]-p[1],distance=Math.hypot(dx,dy),step=Math.min(distance,1700*clamp((now-lastPaint)/1000,.008,.035));
-   displayMine=distance?[p[0]+dx/distance*step,p[1]+dy/distance*step]:p;
-   // Constrain local prediction to the authoritative area and keep correction bounded.
-   const actual=pads[mine];if(Math.hypot(displayMine[0]-actual[0],displayMine[1]-actual[1])>125)displayMine=[actual[0],actual[1]];
-   pads[mine]=displayMine;
+   // Predict only the seated player's own mallet at the authoritative speed.
+   // A slow response must not snap it back on every animation frame.
+   const p=displayMine||pads[mine],dt=clamp((now-lastPaint)/1000,.008,.05);
+   displayMine=approach(p,target,MAX_PADDLE_SPEED*dt);
+   const actual=frame.m[mine],caughtUp=inputAck>=inputSeq&&Math.hypot(actual[0]-target[0],actual[1]-target[1])<4;
+   if(!pointer&&caughtUp){
+    // Reconcile smoothly after the acknowledged final position is reached.
+    displayMine=approach(displayMine,actual,MAX_PADDLE_SPEED*dt);
+    if(Math.hypot(displayMine[0]-actual[0],displayMine[1]-actual[1])<2){target=null;displayMine=null}
+   }
+   pads[mine]=displayMine||actual;
   }else displayMine=null;
   const puck=predict(frame.p,fromFrame?.p,t,elapsed,true);
   disc(puck[0],puck[1],PUCK,true);
@@ -112,27 +118,95 @@ function paint(now){
  lastPaint=now;animation=requestAnimationFrame(paint);
 }
 function paintStart(){if(animation===null||animation===undefined)animation=requestAnimationFrame(paint)}
-function setupSize(){const next=matchMedia('(orientation: portrait)').matches;if(next!==portrait||!backdrop)setup()}
-window.addEventListener('resize',setupSize);
-function point(e){
- const rect=canvas.getBoundingClientRect();
- // object-fit:contain with a fixed canvas height can letterbox the bitmap.
- const scale=Math.min(rect.width/canvas.width,rect.height/canvas.height);
- const x=(e.clientX-rect.left-(rect.width-canvas.width*scale)/2)/scale;
- const y=(e.clientY-rect.top-(rect.height-canvas.height*scale)/2)/scale;
- let a=portrait?y-PX:x-PX,b=portrait?CH-x-PY:y-PY;
- a=clamp(a,mine%2?W/2+R:R,mine%2?W-R:W/2-R);
- b=clamp(b,state.capacity===4&&mine>=2?H/2+R:R,state.capacity===4&&mine<2?H/2-R:H-R);
- return [a,b];
+function approach(p,t,maxStep){
+ const dx=t[0]-p[0],dy=t[1]-p[1],d=Math.hypot(dx,dy),step=Math.min(d,maxStep);
+ return d?[p[0]+dx/d*step,p[1]+dy/d*step]:[p[0],p[1]];
 }
-function dragAllowed(){return !!(state?.phase==='playing'&&state.member&&!state.spectator&&mine>=0)}
-canvas.addEventListener('pointerdown',e=>{audio();if(!dragAllowed()||pointer!==null)return;pointer=e.pointerId;target=point(e);try{canvas.setPointerCapture(pointer)}catch{}});
-canvas.addEventListener('pointermove',e=>{if(pointer===e.pointerId&&dragAllowed())target=point(e)});
-for(const name of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(name,e=>{if(pointer===e.pointerId)pointer=null});
+function setupSize(){
+ const next=matchMedia('(orientation: portrait)').matches;
+ if(next!==portrait||!backdrop){
+  // Rotation invalidates old screen coordinates, not the latest world target.
+  pointer=null;setup();
+ }
+}
+window.addEventListener('resize',setupSize);
+window.visualViewport?.addEventListener('resize',setupSize);
+function bitmapPoint(clientX,clientY,rect,width,height,rotated,slot,size){
+ if(!Number.isFinite(clientX)||!Number.isFinite(clientY)||!rect.width||!rect.height)return null;
+ // The canvas bitmap may be letterboxed by object-fit:contain. Convert CSS
+ // viewport coordinates to its actual drawn pixel area, then invert rotation.
+ const scale=Math.min(rect.width/width,rect.height/height);
+ const x=(clientX-rect.left-(rect.width-width*scale)/2)/scale;
+ const y=(clientY-rect.top-(rect.height-height*scale)/2)/scale;
+ let a=rotated?y-PX:x-PX,b=rotated?CH-x-PY:y-PY;
+ a=clamp(a,slot%2?W/2+R:R,slot%2?W-R:W/2-R);
+ b=clamp(b,size===4&&slot>=2?H/2+R:R,size===4&&slot<2?H/2-R:H-R);
+ return [Math.round(a),Math.round(b)];
+}
+function point(e){
+ setupSize();
+ return bitmapPoint(e.clientX,e.clientY,canvas.getBoundingClientRect(),canvas.width,canvas.height,portrait,mine,state.capacity);
+}
+function dragAllowed(){return !!(!terminal&&state?.phase==='playing'&&state.member&&!state.spectator&&mine>=0)}
+function targetDirty(){return target!==null&&inputSeq>inputAck}
+function steer(e){
+ if(!dragAllowed())return;
+ const next=point(e);
+ if(!next)return;
+ if(!target||next[0]!==target[0]||next[1]!==target[1]){
+  target=next;inputSeq++;
+ }
+ paintStart();kickPoll();
+}
+function startDrag(kind,id,e){
+ if(!dragAllowed()||pointer!==null)return false;
+ audio();pointer={kind,id};steer(e);return true;
+}
+function matchesDrag(kind,id){return pointer?.kind===kind&&pointer.id===id}
+function stopDrag(kind,id,e){
+ if(!matchesDrag(kind,id))return;
+ // Safari can deliver the final coordinate only in changedTouches/touchend.
+ if(e&&dragAllowed())steer(e);
+ pointer=null;
+ kickPoll();
+}
+function prevent(e){if(e.cancelable)e.preventDefault()}
+const nativeTouch=('ontouchstart' in window||navigator.maxTouchPoints>0)&&typeof TouchEvent!=='undefined';
+// Prefer genuine touch events on iOS: Telegram/WebKit may cancel pointer capture
+// during a gesture. Keep their listeners non-passive while a player is dragging.
+canvas.addEventListener('touchstart',e=>{
+ if(!nativeTouch||!dragAllowed())return;
+ const t=e.changedTouches[0];
+ if(t&&startDrag('touch',t.identifier,t))prevent(e);
+},{passive:false});
+window.addEventListener('touchmove',e=>{
+ if(pointer?.kind!=='touch')return;
+ const t=Array.from(e.changedTouches).find(t=>matchesDrag('touch',t.identifier));
+ if(t){prevent(e);steer(t)}
+},{passive:false,capture:true});
+for(const name of ['touchend','touchcancel'])window.addEventListener(name,e=>{
+ if(pointer?.kind!=='touch')return;
+ const t=Array.from(e.changedTouches).find(t=>matchesDrag('touch',t.identifier));
+ if(t){prevent(e);stopDrag('touch',t.identifier,name==='touchend'?t:null)}
+},{passive:false,capture:true});
+// Mouse, stylus and platforms without TouchEvents still have the same controls.
+canvas.addEventListener('pointerdown',e=>{
+ if(e.pointerType==='touch'&&nativeTouch)return;
+ if(e.pointerType==='mouse'&&e.button!==0)return;
+ if(startDrag('pointer',e.pointerId,e)){prevent(e);try{canvas.setPointerCapture(e.pointerId)}catch{}}
+},{passive:false});
+window.addEventListener('pointermove',e=>{
+ if(matchesDrag('pointer',e.pointerId)){prevent(e);steer(e)}
+},{passive:false,capture:true});
+for(const name of ['pointerup','pointercancel'])window.addEventListener(name,e=>{
+ if(matchesDrag('pointer',e.pointerId)){prevent(e);stopDrag('pointer',e.pointerId,name==='pointerup'?e:null)}
+},{passive:false,capture:true});
+canvas.addEventListener('lostpointercapture',e=>stopDrag('pointer',e.pointerId,null));
+window.addEventListener('blur',()=>{if(pointer){pointer=null;kickPoll()}});
 function updateFrame(next,v){
  if(!next)return;
  if(frame&&v.tick<state?.tick)return;
- if(frame){frameSpan=clamp(frameSpan*.65+(performance.now()-frameAt)/1000*.35,.075,.48);if(next.point>frame.point){applause();fromFrame=null;displayMine=null}
+ if(frame){frameSpan=clamp(frameSpan*.65+(performance.now()-frameAt)/1000*.35,.075,.48);if(next.point>frame.point){applause();fromFrame=null}
   else {if(next.hit>frame.hit)clickSound();fromFrame=frame}}
  frame=next;frameAt=performance.now();
  $('scoreLeft').textContent=String(frame.score[0]);$('scoreRight').textContent=String(frame.score[1]);
@@ -142,6 +216,7 @@ function apply(v){
  const full=Array.isArray(v.roster);
  if(state&&v.room===state.room&&v.rev<state.rev)return;
  if(v.phase==='playing'&&!full&&state?.phase!=='playing')return;
+ if(Number.isSafeInteger(v.inputAck)&&v.inputAck>=0){inputAck=Math.max(inputAck,v.inputAck);inputSeq=Math.max(inputSeq,inputAck)}
  updateFrame(v.frame,v);
  if(full){const priorSize=state?.capacity;state=v;mine=v.roster.find(r=>r.mine)?.side??-1;if(priorSize!==v.capacity)setup()}
  else {if(v.tick>=state.tick)state={...state,...v};paintStart();return}
@@ -191,7 +266,7 @@ function render(){
  if(fin){
   const r=s.result||{};$('resultTitle').textContent=r.won?'🏆 فزت بالمباراة':r.name?'الفائز: '+r.name:'انتهت المباراة';
   $('resultBody').textContent=r.reason||'';$('resultScore').textContent=frame?frame.score.join(' : '):'';
-  $('replay').hidden=!s.canReplay||s.spectator;target=null;pointer=null;
+  $('replay').hidden=!s.canReplay||s.spectator;target=null;pointer=null;displayMine=null;
  }
 }
 async function send(action,extra={},keepalive=false,signal){
@@ -202,24 +277,29 @@ async function send(action,extra={},keepalive=false,signal){
 window.CarromVoice?.configure((action,body,keepalive)=>send(action,body,keepalive));
 function schedule(){
  clearTimeout(timer);if(terminal||busy||pending||document.hidden)return;
- timer=setTimeout(poll,state?.phase==='playing'?(state.spectator?380:105):state?.phase==='finished'?3000:700);
+ timer=setTimeout(poll,state?.phase==='playing'?(state.spectator?380:targetDirty()?60:105):state?.phase==='finished'?3000:700);
+}
+function kickPoll(){
+ if(terminal||busy||pending||document.hidden||!dragAllowed()||!targetDirty())return;
+ // Coalesce rapid touchmove events; at most one request in flight per player.
+ clearTimeout(timer);timer=setTimeout(poll,Math.max(0,60-(performance.now()-lastPollStart)));
 }
 async function poll(){
  if(terminal||busy||pending||!room||!tg?.initData||document.hidden)return;
- const control=new AbortController();pending=control;
+ const control=new AbortController();pending=control;lastPollStart=performance.now();
  const detail=performance.now()-lastDetail>1000||!state;
  const playing=state?.phase==='playing',action=playing?'sync':'state';
- const body=playing?{detail,...(dragAllowed()&&target?{x:Math.round(target[0]),y:Math.round(target[1])}:{})}:{};
- const watchdog=setTimeout(()=>control.abort(),5000);
+ const body=playing?{detail,...(dragAllowed()&&targetDirty()?{x:target[0],y:target[1],inputSeq}:{})}:{};
+ const watchdog=setTimeout(()=>control.abort(),3500);
  try{const v=await send(action,body,false,control.signal);if(pending===control&&!control.signal.aborted){if(detail)lastDetail=performance.now();apply(v)}}
- catch(e){if(!control.signal.aborted)$('notice').textContent=e.message}
+ catch(e){if(pending===control)$('notice').textContent=control.signal.aborted?'الاتصال متأخر، جارٍ إعادة المحاولة…':e.message}
  finally{clearTimeout(watchdog);if(pending===control){pending=null;schedule()}}
 }
 async function act(action,extra={}){
  if(terminal||busy||!room||!tg?.initData)return false;
  const old=pending;pending=null;old?.abort();busy=true;clearTimeout(timer);
  try{
-  const v=await send(action,extra);if(v.go&&v.state){room=v.go;const url=new URL(location.href);url.searchParams.set('room',room);history.replaceState(null,'',url);state=frame=fromFrame=null;target=null;mine=-1;apply(v.state)}else apply(v);
+  const v=await send(action,extra);if(v.go&&v.state){room=v.go;const url=new URL(location.href);url.searchParams.set('room',room);history.replaceState(null,'',url);state=frame=fromFrame=null;target=null;pointer=null;displayMine=null;inputSeq=inputAck=0;mine=-1;apply(v.state)}else apply(v);
   return true;
  }catch(e){$('notice').textContent=e.message;return false}
  finally{busy=false;schedule()}
@@ -238,7 +318,7 @@ $('messageForm').onsubmit=async e=>{e.preventDefault();const input=$('message'),
 $('rulesOpen').onclick=()=>$('rules').showModal();$('rulesClose').onclick=()=>$('rules').close();
 document.addEventListener('pointerdown',audio,{passive:true});
 document.addEventListener('visibilitychange',()=>{
- if(document.hidden){window.CarromVoice?.leave();clearTimeout(timer);const p=pending;pending=null;p?.abort();if(animation!=null)cancelAnimationFrame(animation);animation=null;pointer=null;target=null}
+ if(document.hidden){window.CarromVoice?.leave();clearTimeout(timer);const p=pending;pending=null;p?.abort();if(animation!=null)cancelAnimationFrame(animation);animation=null;pointer=null;displayMine=null}
  else{if(state?.phase==='playing')paintStart();void poll()}
 });
 window.addEventListener('pagehide',e=>{window.CarromVoice?.leave();if(!e.persisted&&room&&tg?.initData&&state?.member&&state.phase!=='finished')void send('close_page',{closeMatch:room},true).catch(()=>{})});
