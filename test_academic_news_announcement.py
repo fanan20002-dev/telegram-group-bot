@@ -80,3 +80,6 @@ def test_numeric_update_only_prior_confirmed_messages(monkeypatch, caplog):
     assert module.ANNOUNCEMENT.count("\nميلادي:")==module.ANNOUNCEMENT.count("\nهجري:")==9
 
     assert module.ANNOUNCEMENT.count("ميلادي: <b>")==module.ANNOUNCEMENT.count("هجري: <b>")==9
+
+    assert "🏫 <b>اختيار مراكز الاختبارات النهائية</b>" in module.ANNOUNCEMENT
+    assert "▪️ <b>" not in module.ANNOUNCEMENT
