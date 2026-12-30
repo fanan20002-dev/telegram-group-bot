@@ -30,6 +30,8 @@ def test_external_directory_saves_counts_without_notices():
     )
     scope = dict(db=db, OWNER_ID=25, now=lambda: "2026-12-27T22:16:00",
                  membership_notification_recipients=lambda: [25],
+                 external_group_active=lambda cid: True,
+                 current_managed_request_link=lambda cid: "https://t.me/+request_one",
                  _staff_start_admins=SimpleNamespace(remember=lambda *a: None))
     exec(compile(ast.Module(body=[node], type_ignores=[]), str(SOURCE), "exec"), scope)
     sync = scope["sync_group_link_record"]
@@ -48,6 +50,7 @@ def test_external_directory_saves_counts_without_notices():
         bot.get_chat_member_count.side_effect = None
         bot.get_chat_member_count.return_value = 10522
         bot.get_chat.return_value = SimpleNamespace(title="Group Two", username="group_two")
+        scope["current_managed_request_link"] = lambda cid: "https://t.me/+request_two"
         bot.get_chat_administrators.return_value[0].user = SimpleNamespace(
             id=22, full_name="New Owner", username="new_owner")
         assert await sync(bot, -42)
@@ -56,5 +59,5 @@ def test_external_directory_saves_counts_without_notices():
         assert all(x in notice for x in ("تغير اسم القروب", "تغير مالك القروب", "تغير رابط القروب"))
         assert "عدد الأعضاء" not in notice
         assert db.execute("SELECT member_count,title,owner_id,invite_link FROM group_link_directory").fetchone() == (
-            10522, "Group Two", 22, "https://t.me/group_two")
+            10522, "Group Two", 22, "https://t.me/+request_two")
     asyncio.run(run())

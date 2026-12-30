@@ -739,9 +739,8 @@ DEFAULTS["public_protection"] = 1
 DEFAULTS["links"] = 1
 DEFAULTS["photos"] = 1
 DEFAULTS["videos"] = 1
-# Member invitations remain enabled in every group. Join-request approval is a
-# separate flow and does not block direct additions by authorized owners/admins.
-DEFAULTS["add_lock"] = 0
+# Only authorized administrators may add members directly.
+DEFAULTS["add_lock"] = 1
 DEFAULTS["entry"] = 1
 
 
@@ -936,67 +935,51 @@ def tag_target_group_rows(uid):
     return sorted(rows.values(), key=lambda item: str(item[1]).casefold())
 
 
-async def create_managed_join_request_link(bot, chat_id):
-    """Create a request-only invite, revoking known bot-managed links and attempting the primary link."""
-    bot_member = await bot.get_chat_member(chat_id=chat_id, user_id=bot.id)
-    if getattr(bot_member, "status", "") != "administrator":
-        raise RuntimeError("يجب رفع البوت إلى مشرف")
-    if not bool(getattr(bot_member, "can_invite_users", False)):
-        raise RuntimeError("يجب منح البوت صلاحية دعوة المستخدمين لإنشاء رابط طلب الانضمام")
-    old_links = db.execute("SELECT invite_link FROM managed_join_invite_links WHERE chat_id=? AND active=1", (chat_id,)).fetchall()
-    for (old_link,) in old_links:
-        try:
-            await bot.revoke_chat_invite_link(chat_id=chat_id, invite_link=old_link)
-            db.execute("UPDATE managed_join_invite_links SET active=0,revoked_at=? WHERE chat_id=? AND invite_link=?", (now(), chat_id, old_link))
-        except Exception as exc:
-            log.info("Could not revoke previous bot-managed invite link chat=%s: %s", chat_id, exc)
-    try:
-        details = await bot.get_chat(chat_id=chat_id)
-        primary_link = getattr(details, "invite_link", None)
-        if primary_link:
-            await bot.revoke_chat_invite_link(chat_id=chat_id, invite_link=primary_link)
-    except Exception as exc:
-        log.info("Primary invite link may require manual revocation chat=%s: %s", chat_id, exc)
-    invite = await bot.create_chat_invite_link(chat_id=chat_id, creates_join_request=True, name="موافقة المالك على الدخول")
-    db.execute("INSERT OR REPLACE INTO managed_join_invite_links(chat_id,invite_link,link_type,active,created_at,revoked_at) VALUES(?,?,'join_request',1,?,'')", (chat_id, invite.invite_link, now()))
-    db.commit()
-    return invite.invite_link
+_join_link_locks = defaultdict(asyncio.Lock)
 
 
-async def create_managed_external_direct_invite_link(bot, chat_id):
-    """Rotate the primary external-group invite link to a normal link (no join approval)."""
-    bot_member = await bot.get_chat_member(chat_id=chat_id, user_id=bot.id)
-    if getattr(bot_member, "status", "") != "administrator":
-        raise RuntimeError("يجب رفع البوت إلى مشرف")
-    if not bool(getattr(bot_member, "can_invite_users", False)):
-        raise RuntimeError("يجب منح البوت صلاحية دعوة المستخدمين لإنشاء رابط الدخول")
+def current_managed_request_link(chat_id):
+    row = db.execute("SELECT invite_link FROM managed_join_invite_links WHERE chat_id=? AND active=1 AND link_type='join_request' ORDER BY created_at DESC LIMIT 1", (int(chat_id),)).fetchone()
+    return row[0] if row else ""
 
-    # Revoke only join-request links previously created and tracked by this bot.
-    old_links = db.execute(
-        "SELECT invite_link FROM managed_join_invite_links WHERE chat_id=? AND active=1",
-        (int(chat_id),),
-    ).fetchall()
-    for (old_link,) in old_links:
-        try:
-            await bot.revoke_chat_invite_link(chat_id=chat_id, invite_link=old_link)
-        except Exception as exc:
-            log.info("Could not revoke old bot-managed join-request link chat=%s: %s", chat_id, exc)
-        finally:
-            db.execute(
-                "UPDATE managed_join_invite_links SET active=0,revoked_at=? WHERE chat_id=? AND invite_link=?",
-                (now(), int(chat_id), old_link),
-            )
 
-    # Telegram's exportChatInviteLink rotates the primary link and creates a
-    # regular invite link; unlike createChatInviteLink(creates_join_request=True),
-    # it does not require the group owner's approval for each entrant.
-    direct_link = await bot.export_chat_invite_link(chat_id=int(chat_id))
-    db.execute(
-        "INSERT OR REPLACE INTO managed_join_invite_links(chat_id,invite_link,link_type,active,created_at,revoked_at) VALUES(?,?,'primary_direct',1,?,'')",
-        (int(chat_id), direct_link, now()),
-    )
-    db.commit()
-    return direct_link
+async def create_managed_join_request_link(bot, chat_id, *, rotate=False):
+    """Use only request links; create the replacement before retiring bot-owned links."""
+    chat_id = int(chat_id)
+    async with _join_link_locks[chat_id]:
+        existing = current_managed_request_link(chat_id)
+        if existing and not rotate:
+            return existing
+        bot_member = await bot.get_chat_member(chat_id=chat_id, user_id=bot.id)
+        if getattr(bot_member, "status", "") != "administrator" or not getattr(bot_member, "can_invite_users", False):
+            raise RuntimeError("يجب رفع البوت إلى مشرف ومنحه صلاحية دعوة الأعضاء")
+        old_links = db.execute("SELECT invite_link FROM managed_join_invite_links WHERE chat_id=? AND active=1", (chat_id,)).fetchall()
+        legacy = db.execute("SELECT invite_link FROM group_link_directory WHERE chat_id=? AND link_status='created_by_bot'", (chat_id,)).fetchone()
+        if not rotate and legacy and legacy[0]:
+            try:
+                edited = await bot.edit_chat_invite_link(chat_id=chat_id, invite_link=legacy[0], creates_join_request=True, name="طلب انضمام — درع القروبات")
+                if getattr(edited, "creates_join_request", False):
+                    db.execute("INSERT OR REPLACE INTO managed_join_invite_links(chat_id,invite_link,link_type,active,created_at,revoked_at) VALUES(?,?,'join_request',1,?,'')", (chat_id, edited.invite_link, now()))
+                    db.commit()
+                    return edited.invite_link
+            except Exception:
+                log.debug("Legacy invitation could not be converted; creating a request link")
+        invite = await bot.create_chat_invite_link(chat_id=chat_id, creates_join_request=True, name="طلب انضمام — درع القروبات")
+        if not getattr(invite, "creates_join_request", False):
+            raise RuntimeError("لم يؤكد تيليجرام أن الرابط يتطلب الموافقة")
+        db.execute("INSERT OR REPLACE INTO managed_join_invite_links(chat_id,invite_link,link_type,active,created_at,revoked_at) VALUES(?,?,'join_request',1,?,'')", (chat_id, invite.invite_link, now()))
+        db.commit()
+        # The bot can revoke only links it created. Owner-created links are not touched.
+        for (old_link,) in old_links:
+            if old_link == invite.invite_link:
+                continue
+            try:
+                await bot.revoke_chat_invite_link(chat_id=chat_id, invite_link=old_link)
+                db.execute("UPDATE managed_join_invite_links SET active=0,revoked_at=? WHERE chat_id=? AND invite_link=?", (now(), chat_id, old_link))
+                db.commit()
+            except Exception:
+                log.warning("Could not retire a previous managed invite link chat=%s", chat_id)
+        return invite.invite_link
 
 
 def group_feature_enabled(chat_id, feature):
@@ -2553,9 +2536,13 @@ async def sync_group_link_record(bot, chat_id, *, member_event=False):
     try:
         chat = await bot.get_chat(chat_id)
         title = getattr(chat, "title", None) or str(chat_id)
-        username = getattr(chat, "username", None)
-        link = f"https://t.me/{username}" if username else ""
-        link_status = "public" if link else "private_unavailable"
+        if external_group_active(chat_id) and getattr(getattr(chat, "permissions", None), "can_invite_users", None) is True:
+            try:
+                await enable_all_member_invites(bot, chat_id, chat=chat)
+            except Exception:
+                log.debug("Could not reconcile member invite permissions chat=%s", chat_id)
+        link = current_managed_request_link(chat_id)
+        link_status = "join_request" if link else "approval_link_unavailable"
 
         owner_id, owner_name, owner_username = None, "", ""
         try:
@@ -2570,27 +2557,18 @@ async def sync_group_link_record(bot, chat_id, *, member_event=False):
             log.debug("Could not resolve creator for group %s: %s", chat_id, owner_exc)
 
         old = db.execute("""SELECT title,invite_link,member_count,owner_id,owner_name,owner_username,
-                    last_metadata_notice_at
+                    last_metadata_notice_at,link_status
             FROM group_link_directory WHERE chat_id=?""", (chat_id,)).fetchone()
-        old_title, old_link, old_count, old_owner_id, old_owner_name, old_owner_username, last_notice = (
-            old if old else ("", "", None, None, "", "", "")
+        old_title, old_link, old_count, old_owner_id, old_owner_name, old_owner_username, last_notice, old_link_status = (
+            old if old else ("", "", None, None, "", "", "", "")
         )
 
-        if not link:
-            exposed = getattr(chat, "invite_link", None)
-            if exposed:
-                link, link_status = exposed, "available"
-            elif old_link:
-                link, link_status = old_link, "stored_unverified"
-            else:
-                try:
-                    bot_member = await bot.get_chat_member(chat_id=chat_id, user_id=bot.id)
-                    can_invite = bool(getattr(bot_member, "can_invite_users", False)) or getattr(bot_member, "status", "") == "creator"
-                    if can_invite:
-                        created = await bot.create_chat_invite_link(chat_id=chat_id, name="رابط دليل القروبات")
-                        link, link_status = created.invite_link, "created_by_bot"
-                except Exception as link_exc:
-                    log.debug("Invite link unavailable for %s: %s", chat_id, link_exc)
+        if not link and external_group_active(chat_id):
+            try:
+                link = await create_managed_join_request_link(bot, chat_id)
+                link_status = "join_request"
+            except Exception:
+                log.debug("Request-only invite unavailable for %s", chat_id)
 
         try:
             member_count = await bot.get_chat_member_count(chat_id)
@@ -2607,9 +2585,9 @@ async def sync_group_link_record(bot, chat_id, *, member_event=False):
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(chat_id) DO UPDATE SET
             title=excluded.title,group_type=excluded.group_type,
-            invite_link=CASE WHEN excluded.invite_link<>'' THEN excluded.invite_link ELSE group_link_directory.invite_link END,
+            invite_link=excluded.invite_link,
             member_count=COALESCE(excluded.member_count,group_link_directory.member_count),
-            link_status=CASE WHEN excluded.invite_link<>'' THEN excluded.link_status ELSE group_link_directory.link_status END,
+            link_status=excluded.link_status,
             last_updated_at=excluded.last_updated_at,
             last_member_event_at=CASE WHEN ? THEN excluded.last_member_event_at ELSE group_link_directory.last_member_event_at END,
             owner_id=COALESCE(excluded.owner_id,group_link_directory.owner_id),
@@ -2627,7 +2605,8 @@ async def sync_group_link_record(bot, chat_id, *, member_event=False):
                 changes.append(f"تغير اسم القروب: {old_title} ← {title}")
             if old and old_owner_id and owner_id and int(old_owner_id) != int(owner_id):
                 changes.append(f"تغير مالك القروب: {old_owner_name or old_owner_id} ← {owner_name or owner_id}")
-            if old and old_link and link and old_link != link:
+            # Only notify on rotations of existing approval links, not migration of old direct links.
+            if old_link_status == "join_request" and old_link and link and old_link != link:
                 changes.append("تغير رابط القروب")
             if changes:
                 notice = ("🔔 تحديث معلومات قروبك الخارجي\n"
@@ -2775,7 +2754,6 @@ def external_group_manage_markup(chat_id, uid=None):
     rows = [
         [InlineKeyboardButton("🔄 تحديث معلومات القروب الآن", callback_data=f"external_metadata_refresh:{chat_id}")],
         [InlineKeyboardButton("🔗 عرض رابط الدخول الحالي", callback_data=f"external_group_link_detail:{chat_id}")],
-        [InlineKeyboardButton("♻️ استخراج / تجديد رابط الدخول المباشر", callback_data=f"xowner_join_link:{chat_id}")],
         [InlineKeyboardButton(("⏸️ إيقاف البوت عن القروب" if enabled else "▶️ تفعيل البوت للقروب"),
                                   callback_data=f"external_toggle:{chat_id}")]
     ]
@@ -2972,10 +2950,9 @@ def external_owner_group_markup(uid, chat_id):
     if owner_view or external_owner_can(uid,chat_id,"reentry"):
         restricted_rows.append(InlineKeyboardButton("↩️ طلبات العودة",callback_data=f"xowner_feature:{chat_id}:reentry"))
     if restricted_rows: rows.append(restricted_rows)
-    if owner_view or external_owner_can(uid,chat_id,"join_approval"):
+    if join_request_panel_allowed(uid, chat_id):
         rows.append([InlineKeyboardButton("🚪 طلبات الانضمام والموافقة",callback_data=f"xowner_join_requests:{chat_id}")])
-        if owner_view:
-            rows.append([InlineKeyboardButton("🔗 إنشاء/تجديد رابط دخول مباشر",callback_data=f"xowner_join_link:{chat_id}")])
+        rows.append([InlineKeyboardButton("🔗 إنشاء/تجديد رابط طلب انضمام",callback_data=f"xowner_join_link:{chat_id}")])
     if owner_view or external_owner_can(uid,chat_id,"tag"):
         rows.append([InlineKeyboardButton("📣 استدعاء التاق للأعضاء",callback_data=f"xowner_tag_group:{chat_id}")])
     if owner_view or external_owner_can(uid,chat_id,"members"):
@@ -3444,6 +3421,9 @@ def settings_page_markup(chat_id, page=0, back_callback="home"):
     rows = []
     for label, field in items[page*per_page:(page+1)*per_page]:
         state = "نعم" if s.get(field, 0) else "لا"
+        if field == "add_lock":
+            rows.append([InlineKeyboardButton("🔐 الإضافة للمشرفين المخولين فقط", callback_data="noop")])
+            continue
         rows.append([
             InlineKeyboardButton(f"← {label}", callback_data=f"noop:{field}"),
             InlineKeyboardButton(state, callback_data=f"toggle:{chat_id}:{field}:{page}")
@@ -5545,10 +5525,10 @@ async def set_lock(update, context, field=None, value=None):
         label = {"links": "الروابط", "photos": "الصور", "videos": "الفيديو"}[field]
         await update.effective_message.reply_text(f"⛔ فتح {label} يتطلب صلاحية إعدادات الحماية أو صلاحية نشر الروابط والوسائط."); return
     if field == "add_lock":
-        # This control is retired: additions must stay enabled in every group.
-        value = 0
+        # This security policy is mandatory in every managed group.
+        value = 1
         old_value = int(get_settings(update.effective_chat.id).get("add_lock", 0))
-        set_setting(update.effective_chat.id, field, 0)
+        set_setting(update.effective_chat.id, field, 1)
         try:
             await enable_all_member_invites(context.bot, update.effective_chat.id)
         except Exception as exc:
@@ -5561,7 +5541,7 @@ async def set_lock(update, context, field=None, value=None):
             return
     else:
         set_setting(update.effective_chat.id, field, value)
-    state = ("➕ إضافة الأعضاء متاحة دائمًا في هذا القروب، ولا يتم تفعيل منع الإضافات."
+    state = ("🔐 الإضافة المباشرة متاحة للمشرفين وأصحاب الصلاحية فقط."
              if field == "add_lock" else ("🔒 تم المنع." if value else "🔓 تم السماح."))
     await update.effective_message.reply_text(state)
     log_action(update.effective_chat.id, update.effective_user.id, "setting", f"{field}={value}")
@@ -6911,6 +6891,34 @@ async def notify_reentry_restriction(context, chat, member, reason, notify=True,
             except Exception as exc:
                 log.info("تعذر إرسال تنبيه منع العودة إلى %s: %s", recipient, exc)
 
+async def join_request_reviewers(bot, chat_id):
+    """Internal: owner and explicitly scoped deputy; external: actual creator only."""
+    try:
+        admins = await bot.get_chat_administrators(chat_id=int(chat_id))
+        creator = next((int(a.user.id) for a in admins if getattr(a, "status", "") == "creator"), 0)
+    except Exception:
+        log.warning("Cannot verify Telegram creator for join request chat=%s", chat_id)
+        return set()
+    if not creator:
+        return set()
+    if creator != int(OWNER_ID or 0):
+        return {creator}
+    return {creator} | {
+        int(row[0]) for row in db.execute("SELECT user_id FROM deputy_owners").fetchall()
+        if can_use_capability(int(row[0]), "join_approval", int(chat_id))
+    }
+
+
+def join_request_panel_allowed(uid, chat_id):
+    """Restrict display of pending join requests to the same private scope.
+    Final callback authorization is always checked live via join_request_reviewers.
+    """
+    if is_owner_managed_group(chat_id):
+        return is_owner(uid) or (is_deputy_owner(uid) and can_use_capability(uid, "join_approval", chat_id))
+    row = db.execute("SELECT owner_id FROM group_link_directory WHERE chat_id=? AND group_type='external'", (int(chat_id),)).fetchone()
+    return bool(row and row[0] and int(row[0]) == int(uid))
+
+
 async def chat_join_request_handler(update, context):
     """Keep join requests pending for owner review; retain global-ban and re-entry safeguards."""
     req = getattr(update, "chat_join_request", None)
@@ -6937,7 +6945,6 @@ async def chat_join_request_handler(update, context):
             log.warning("Could not decline globally banned join request chat=%s user=%s: %s", chat.id, user.id, exc)
         return
     prior = db.execute("SELECT status,reason FROM reentry_restrictions WHERE chat_id=? AND user_id=?", (chat.id, user.id)).fetchone()
-    approval_on = True
     restricted = bool(prior and prior[0] in ("pending", "blocked"))
     if restricted:
         try:
@@ -6953,12 +6960,7 @@ async def chat_join_request_handler(update, context):
         except Exception as exc:
             log.warning("Could not decline restricted join request chat=%s user=%s: %s", chat.id, user.id, exc)
         return
-    if approval_on and not restricted and chat.type != ChatType.CHANNEL and not global_ban_applies(user.id, chat.id):
-        # Lift only transient join-gate bans, never an explicit active re-entry restriction.
-        try:
-            await context.bot.unban_chat_member(chat_id=chat.id, user_id=user.id, only_if_banned=True)
-        except Exception as exc:
-            log.debug("No approval-gate ban to lift for join requester %s in %s: %s", user.id, chat.id, exc)
+    # Do not unban a member merely because they request access.
     db.execute("""INSERT INTO join_request_events(chat_id,user_id,display_name,username,status,requested_at,decided_at,decided_by)
         VALUES(?,?,?,?, 'pending', ?, '', 0) ON CONFLICT(chat_id,user_id) DO UPDATE SET
         display_name=excluded.display_name, username=excluded.username, status='pending', requested_at=excluded.requested_at, decided_at='', decided_by=0""",
@@ -6970,28 +6972,13 @@ async def chat_join_request_handler(update, context):
         [InlineKeyboardButton("✅ موافقة على الدخول", callback_data=f"joinreq_approve:{chat.id}:{user.id}"),
          InlineKeyboardButton("❌ رفض الطلب", callback_data=f"joinreq_deny:{chat.id}:{user.id}")]
     ])
-    _external_for_text = bool((external_group_info(chat.id) or (0,))[0]) if chat.type != ChatType.CHANNEL else True
-    _approval_authority_text = "مالك القروب نفسه فقط" if _external_for_text else "المالك أو النائب أو المفوض أو الشخص المصرح له"
+    recipients = await join_request_reviewers(context.bot, chat.id)
     text = ("🔐 طلب انضمام يحتاج مراجعة\n"
             f"القروب: {chat.title or chat.id} (ID: {chat.id})\n"
-            f"العضو: {user.full_name or 'عضو'}\n"
-            f"اسم المستخدم: @{user.username or 'غير متوفر'}\nالمعرّف: {user.id}\n"
-            + (f"⚠️ تنبيه: لهذا العضو سجل سابق: {prior[1] or prior[0]}. فك الحظر وحده لا يُعد موافقة على العودة.\n" if restricted else "")
-            + f"صاحب صلاحية الموافقة: {_approval_authority_text}. اختر الموافقة أو الرفض.")
-    # Internal groups: primary owner and deputies. External groups: only the
-    # actual Telegram group creator (the primary owner of that external group).
-    ext_info = external_group_info(chat.id) if chat.type != ChatType.CHANNEL else None
-    is_external_request_group = bool(ext_info and int(ext_info[0] or 0) == 1)
-    recipients = set()
-    if is_external_request_group:
-        _external_owner_row=db.execute("SELECT added_by FROM external_group_control WHERE chat_id=? AND is_external=1 AND is_member=1 AND enabled=1",(int(chat.id),)).fetchone()
-        if _external_owner_row and int(_external_owner_row[0] or 0)>0:
-            recipients.add(int(_external_owner_row[0]))
-    else:
-        if OWNER_ID:
-            recipients.add(int(OWNER_ID))
-        if chat.type != ChatType.CHANNEL:
-            recipients.update(int(row[0]) for row in db.execute("SELECT user_id FROM deputy_owners").fetchall())
+            f"الاسم: {user.full_name or 'عضو'}\n"
+            f"الحساب: {'@' + user.username if user.username else 'غير متوفر'}\n"
+            f"المعرّف (ID): {user.id}\n"
+            "اختر الموافقة أو الرفض. لن يوافق البوت تلقائيًا.")
     for recipient in recipients:
         try:
             await context.bot.send_message(chat_id=recipient, text=text, reply_markup=keyboard)
@@ -6999,10 +6986,10 @@ async def chat_join_request_handler(update, context):
             log.info("Could not send join-request notice recipient=%s chat=%s: %s", recipient, chat.id, exc)
 
 
-async def enable_all_member_invites(bot, chat_id):
+async def enable_all_member_invites(bot, chat_id, *, chat=None):
     """Apply the saved add_lock setting while preserving every unrelated default permission."""
     chat_id = int(chat_id)
-    chat = await bot.get_chat(chat_id=chat_id)
+    chat = chat if chat is not None else await bot.get_chat(chat_id=chat_id)
     current = getattr(chat, "permissions", None)
     if current is None:
         raise RuntimeError("تعذر قراءة صلاحيات الأعضاء الافتراضية للقروب")
@@ -7018,34 +7005,36 @@ async def enable_all_member_invites(bot, chat_id):
         value = getattr(current, field, None)
         if value is not None:
             values[field] = bool(value)
-    # Never apply a group-wide invite restriction: owners, deputies and supervisors
-    # must be able to add members without the bot changing the group's invite policy.
-    values["can_invite_users"] = True
-    result = await bot.set_chat_permissions(chat_id=chat_id, permissions=ChatPermissions(**values))
-    if result is False:
-        raise RuntimeError("Telegram did not confirm enabling member invitations")
-    set_setting(chat_id, "add_lock", 0)
-    log_action(chat_id, 0, "member_invites_setting_applied", "السماح بإضافة الأعضاء؛ منع الإضافة معطل")
+    # Telegram defaults apply to ordinary members, not administrators with invite rights.
+    values["can_invite_users"] = False
+    if getattr(current, "can_invite_users", None) is not False:
+        result = await bot.set_chat_permissions(chat_id=chat_id, permissions=ChatPermissions(**values), use_independent_chat_permissions=True)
+        if result is not True:
+            raise RuntimeError("Telegram did not confirm restricting member invitations")
+    set_setting(chat_id, "add_lock", 1)
+    log_action(chat_id, 0, "member_invites_setting_applied", "الإضافة المباشرة للمشرفين المخولين فقط")
     return True
 
 
 async def enable_member_invites_existing_groups_worker(app):
-    """Apply restricted default invite permissions to active external groups."""
+    """Apply restricted default invite permissions to all active groups."""
     rows = db.execute(
         "SELECT chat_id FROM watched_groups "
-        "UNION SELECT chat_id FROM external_group_control WHERE is_external=1 AND is_member=1 AND enabled=1"
+        "UNION SELECT chat_id FROM external_group_control WHERE is_member=1 AND enabled=1"
     ).fetchall()
+    applied = failed = 0
     for (chat_id,) in rows:
         try:
             chat_id = int(chat_id)
-            # Clear legacy add-lock values: group additions must remain enabled.
-            set_setting(chat_id, "add_lock", 0)
             if not group_setting_was_explicitly_changed(chat_id, "entry"):
                 set_setting(chat_id, "entry", 1)
             await enable_all_member_invites(app.bot, chat_id)
+            applied += 1
         except Exception as exc:
+            failed += 1
             log.warning("Could not apply default member-invite setting chat=%s: %s", chat_id, exc)
         await asyncio.sleep(0.15)
+    log.info("Join policy permission sync: applied=%s failed=%s", applied, failed)
 
 
 async def my_chat_member_handler(update, context):
@@ -7072,12 +7061,15 @@ async def my_chat_member_handler(update, context):
     ).fetchone()
     _was_archived_for_membership = bool(_previous_group_state and int(_previous_group_state[0] or 0) == 0)
 
+    if new_status == "administrator":
+        try:
+            if external_group_active(chat.id):
+                await enable_all_member_invites(context.bot, chat.id)
+        except Exception:
+            log.warning("Could not restrict default member invites chat=%s", chat.id)
+
     if bot_joined:
         register_group(chat, actor)
-        try:
-            await enable_all_member_invites(context.bot, chat.id)
-        except Exception as exc:
-            log.warning("Could not restrict default member invites after bot join chat=%s: %s", chat.id, exc)
         if _was_archived_for_membership:
             # A verified re-add restores the group to active lists. Manual disable
             # remains intact when the bot never left the group.
@@ -7182,7 +7174,7 @@ def is_authorized_manual_add(chat_id, member, actor):
             if not row or not int(row[2] or 0) or not int(row[3] or 0):
                 return False
             owner_id = int(row[1] or 0)
-            allowed = bool(owner_id and actor_id == owner_id) or bool(db.execute(
+            allowed = bool(db.execute(
                 "SELECT 1 FROM external_owner_staff_caps c JOIN external_owner_staff s "
                 "ON s.owner_id=c.owner_id AND s.user_id=c.user_id AND s.chat_id=c.chat_id "
                 "WHERE s.owner_id=? AND s.user_id=? AND s.chat_id=? AND s.active=1 AND c.capability='members'",
@@ -7207,10 +7199,12 @@ def is_authorized_manual_add(chat_id, member, actor):
 
 async def chat_member_handler(update, context):
     cm = update.chat_member
-    if not cm or not cm.chat:
+    if not cm or not cm.chat or cm.chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
         return
     chat_id = cm.chat.id
     register_group(cm.chat, update.effective_user)
+    if not external_group_active(chat_id):
+        return
     # Define transition values before using them in membership statistics.
     old = cm.old_chat_member.status
     new = cm.new_chat_member.status
@@ -7222,11 +7216,6 @@ async def chat_member_handler(update, context):
         moderation_register.observe(db, cm)
     except sqlite3.Error:
         log.exception("Could not record a Telegram moderation event")
-    # Keep the directory count and timestamps synchronized with Telegram membership events.
-    try:
-        await sync_group_link_record(context.bot, chat_id, member_event=True)
-    except Exception:
-        log.exception("Group-link directory update failed for membership event chat=%s", chat_id)
     if member and not member.is_bot and new in ("member", "administrator", "restricted") and old in ("left", "kicked"):
         # Telegram identifies the actor who added the user in chat_member.from_user.
         # The primary owner, deputy, delegated owner, and explicitly authorized staff
@@ -7237,13 +7226,15 @@ async def chat_member_handler(update, context):
         # service messages can omit or misrepresent the actor on some update paths.
         actor = getattr(cm, "from_user", None)
         actor_id = int(getattr(actor, "id", 0) or 0)
-        authorized_direct_add = is_authorized_manual_add(chat_id, member, actor)
-        if not authorized_direct_add and actor_id:
+        via_link = bool(getattr(cm, "invite_link", None) or getattr(cm, "via_join_request", False) or getattr(cm, "via_chat_folder_invite_link", False))
+        manual = bool(actor_id and actor_id != member.id and not via_link)
+        authorized_direct_add = manual and is_authorized_manual_add(chat_id, member, actor)
+        if manual and not authorized_direct_add:
             # Telegram group administrators are also recognized as supervisors.
             try:
                 actor_membership = await context.bot.get_chat_member(chat_id=chat_id, user_id=actor_id)
                 actor_status = str(getattr(actor_membership, "status", "")).lower()
-                if actor_status in ("administrator", "creator"):
+                if actor_status == "creator" or (actor_status == "administrator" and bool(getattr(actor_membership, "can_invite_users", False))):
                     authorized_direct_add = True
                     log.info("TELEGRAM_ADMIN_DIRECT_ADD_ALLOWED chat_id=%s actor_id=%s status=%s",
                              chat_id, actor_id, actor_status)
@@ -7293,27 +7284,39 @@ async def chat_member_handler(update, context):
                 log.warning("Reentry enforcement failed chat=%s user=%s: %s", chat_id, member.id, exc)
             return
         request_row = db.execute("SELECT status FROM join_request_events WHERE chat_id=? AND user_id=?", (chat_id, member.id)).fetchone()
-        approved_request = bool(request_row and request_row[0] in ("approved", "joined"))
+        approved_request = bool(request_row and request_row[0] == "approved")
         if approved_request:
             db.execute("UPDATE join_request_events SET status='joined' WHERE chat_id=? AND user_id=?", (chat_id, member.id))
             db.commit()
         elif not authorized_direct_add:
             log_action(chat_id, member.id, "join_approval_required", f"unauthorized_direct_add_blocked; actor={actor_id}")
+            blocked = False
             try:
-                await context.bot.ban_chat_member(chat_id=chat_id, user_id=member.id)
-                await context.bot.unban_chat_member(chat_id=chat_id, user_id=member.id, only_if_banned=True)
-            except Exception as exc:
-                log.warning("Could not block unauthorized direct add chat=%s user=%s actor=%s: %s", chat_id, member.id, actor_id, exc)
+                blocked = bool(await context.bot.ban_chat_member(chat_id=chat_id, user_id=member.id))
+                if blocked:
+                    await context.bot.unban_chat_member(chat_id=chat_id, user_id=member.id, only_if_banned=True)
+            except Exception:
+                log.warning("Could not fully block unauthorized direct add chat=%s user=%s actor=%s", chat_id, member.id, actor_id)
             blocked_notice = (
-                f"🔐 تم منع إضافة عضو دون صلاحية\nالقروب: {cm.chat.title or chat_id}\n"
+                ("🔐 تم منع إضافة عضو دون صلاحية" if blocked else "⚠️ تعذر منع إضافة عضو دون صلاحية") + "\n"
+                f"القروب: {cm.chat.title or chat_id}\n"
                 f"العضو: {member.full_name or 'عضو'} (ID: {member.id})\n"
+                f"الحساب: {'@' + member.username if member.username else 'غير متوفر'}\n"
                 f"مصدر الإضافة: {actor_id or 'غير محدد'}\nالإضافة المباشرة متاحة للإدارة المخوّلة فقط."
             )
-            if not await notify_external_group_owner(context, chat_id, blocked_notice):
-                await notify_owner_and_deputies(context, blocked_notice)
+            for recipient in await join_request_reviewers(context.bot, chat_id):
+                try:
+                    await context.bot.send_message(chat_id=recipient, text=blocked_notice)
+                except Exception:
+                    log.debug("Join-gate notice failed chat=%s", chat_id)
             return
         else:
             log_action(chat_id, member.id, "authorized_direct_add_allowed", f"actor={actor_id}")
+    # Keep the directory count and timestamps synchronized with Telegram membership events.
+    try:
+        await sync_group_link_record(context.bot, chat_id, member_event=True)
+    except Exception:
+        log.exception("Group-link directory update failed for membership event chat=%s", chat_id)
     if member and not member.is_bot and not external_group_active(chat_id):
         return
     if member and not member.is_bot:
@@ -7341,33 +7344,25 @@ async def chat_member_handler(update, context):
                     await context.bot.send_message(chat_id=chat_id, text=f"📤 العضو {html.escape(member.full_name or 'عضو')} {reason}.\n🆔 ID: {member.id}", parse_mode="HTML")
                 except Exception as exc:
                     log.info("Leave notice failed chat=%s user=%s: %s", chat_id, member.id, exc)
-    if member and old in ("member", "administrator", "restricted") and new in ("left", "kicked") and not member.is_bot:
-        reason = "غادر القروب بنفسه" if new == "left" else "تم حظره/طرده من القروب"
-        log_action(chat_id, member.id, "member_leave", f"{member.full_name} ({new})")
-        admin_removed = (new == "kicked") or (
-            new == "left" and membership_actor is not None and int(getattr(membership_actor, "id", 0) or 0) != int(member.id)
-        )
-        if not admin_removed:
-            # لا تُرسل إشعارات دخول/خروج القروبات الخارجية؛ يستمر تسجيل الحدث داخليًا فقط.
+    if member and not member.is_bot:
+        notice_kind = None
+        if old in ("left", "kicked") and new in ("member", "administrator", "restricted"):
+            notice_kind = "👋 دخول عضو جديد"
+        elif old in ("member", "administrator", "restricted") and new in ("left", "kicked"):
+            notice_kind = "📤 مغادرة عضو" if new == "left" else "🚫 إزالة عضو"
+            log_action(chat_id, member.id, "member_leave", f"{member.full_name} ({new})")
+        if notice_kind and (not membership_actor or membership_actor.id != context.bot.id or new not in ("left","kicked")):
             join_notice = (
-            f"👋 دخول عضو جديد\nالقروب: {cm.chat.title or chat_id}\n"
-            f"العضو: {member.full_name or 'عضو'}\nالمعرّف: {member.id}\n"
-            f"بواسطة: {getattr(membership_actor, 'full_name', 'رابط/طلب انضمام') if membership_actor else 'رابط/طلب انضمام'}"
-        )
-        _ext_owner_row = db.execute("SELECT is_external,added_by FROM external_group_control WHERE chat_id=?", (int(chat_id),)).fetchone()
-        if _ext_owner_row and int(_ext_owner_row[0] or 0) == 1:
-            owner_id = int(_ext_owner_row[1] or 0)
-            if owner_id:
+                f"{notice_kind}\nالقروب: {cm.chat.title or chat_id}\n"
+                f"الاسم: {member.full_name or 'عضو'}\n"
+                f"الحساب: {'@' + member.username if member.username else 'غير متوفر'}\n"
+                f"المعرّف: {member.id}"
+            )
+            for recipient in await join_request_reviewers(context.bot, chat_id):
                 try:
-                    await context.bot.send_message(chat_id=owner_id, text=join_notice)
-                except Exception as exc:
-                    log.info("External owner join notice failed owner=%s chat=%s: %s", owner_id, chat_id, exc)
-        else:
-            if OWNER_ID:
-                try:
-                    await context.bot.send_message(chat_id=int(OWNER_ID), text=join_notice)
-                except Exception as exc:
-                    log.info("Bot owner join notice failed owner=%s chat=%s: %s", OWNER_ID, chat_id, exc)
+                    await context.bot.send_message(chat_id=recipient, text=join_notice)
+                except Exception:
+                    log.debug("Member notice failed chat=%s", chat_id)
     # Bot membership transitions are handled by my_chat_member_handler, which sends
     # the detailed external-group notice to the primary owner and deputies. Do not send
     # a second generic alert here: Telegram may deliver both update types for one event.
@@ -14549,18 +14544,25 @@ async def new_members(update, context):
         if member.is_bot:
             continue
         _owner_deputy_direct_add = is_authorized_manual_add(chat.id, member, _adding_actor)
+        if not _owner_deputy_direct_add and _adding_actor and _adding_actor.id != member.id:
+            try:
+                actor_state = await context.bot.get_chat_member(chat_id=chat.id, user_id=_adding_actor.id)
+                _owner_deputy_direct_add = (getattr(actor_state, "status", "") == "creator" or
+                    (getattr(actor_state, "status", "") == "administrator" and bool(getattr(actor_state, "can_invite_users", False))))
+            except Exception:
+                pass
         _member_reentry = db.execute("SELECT status FROM reentry_restrictions WHERE chat_id=? AND user_id=?", (chat.id, member.id)).fetchone()
         if _member_reentry and _member_reentry[0] == "blocked":
             log.info("NEW_MEMBER_BLOCKED_REENTRY_WELCOME_SKIPPED chat_id=%s member_id=%s", chat.id, member.id)
             continue
-        if _member_reentry and _member_reentry[0] == "pending" and not _owner_deputy_direct_add:
+        if _member_reentry and _member_reentry[0] == "pending":
             log.info("NEW_MEMBER_PENDING_REENTRY_WELCOME_SKIPPED chat_id=%s member_id=%s", chat.id, member.id)
             continue
         _external_scope = db.execute(
             "SELECT is_external FROM external_group_control WHERE chat_id=?", (int(chat.id),)
         ).fetchone()
         _is_external_group = bool(_external_scope and int(_external_scope[0] or 0) == 1)
-        if not _owner_deputy_direct_add and not _is_external_group:
+        if not _owner_deputy_direct_add:
             approval_row = db.execute("SELECT status FROM join_request_events WHERE chat_id=? AND user_id=?", (chat.id, member.id)).fetchone()
             if not approval_row or approval_row[0] not in ("approved", "joined"):
                 # Internal groups require a recorded approval. External groups permit
@@ -15466,7 +15468,7 @@ async def _callback_impl(update, context):
                     return
             previous_value = int(get_settings(cid).get(field, 0))
             if field == "add_lock":
-                value = 0
+                value = 1
             set_setting(cid,field,value)
             if field == "add_lock":
                 try:
@@ -15501,7 +15503,7 @@ async def _callback_impl(update, context):
                     if not snapshot:
                         await safe_callback_answer(q,"تعذر حفظ صلاحيات القروب الحالية بشكل موثوق؛ لم يتم قفل الدردشة.",show_alert=True); return
                     db.execute("INSERT OR REPLACE INTO external_chat_permission_backups(chat_id,permissions_json,saved_at) VALUES(?,?,?)",(cid,json.dumps(snapshot,ensure_ascii=False),now())); db.commit()
-                permissions=ChatPermissions(can_send_messages=False,can_send_audios=False,can_send_documents=False,can_send_photos=False,can_send_videos=False,can_send_video_notes=False,can_send_voice_notes=False,can_send_polls=False,can_send_other_messages=False,can_add_web_page_previews=False)
+                permissions=ChatPermissions(can_send_messages=False,can_send_audios=False,can_send_documents=False,can_send_photos=False,can_send_videos=False,can_send_video_notes=False,can_send_voice_notes=False,can_send_polls=False,can_send_other_messages=False,can_add_web_page_previews=False,can_invite_users=False)
                 await context.bot.set_chat_permissions(chat_id=cid,permissions=permissions)
             else:
                 backup=db.execute("SELECT permissions_json FROM external_chat_permission_backups WHERE chat_id=?",(cid,)).fetchone()
@@ -15511,7 +15513,7 @@ async def _callback_impl(update, context):
                 except Exception: original={}
                 if not original:
                     await safe_callback_answer(q,"نسخة الصلاحيات السابقة غير مكتملة؛ لم يتم تغيير الإعدادات.",show_alert=True); return
-                permissions=ChatPermissions(**{k:v for k,v in original.items() if k in permission_fields})
+                permissions=ChatPermissions(**{k:v for k,v in original.items() if k in permission_fields},can_invite_users=False)
                 await context.bot.set_chat_permissions(chat_id=cid,permissions=permissions)
                 db.execute("DELETE FROM external_chat_permission_backups WHERE chat_id=?",(cid,)); db.commit()
             log_action(cid,uid,"all_messages_locked" if lock else "all_messages_unlocked","external owner panel; original permissions preserved")
@@ -15562,7 +15564,7 @@ async def _callback_impl(update, context):
     if data.startswith("xowner_join_requests:"):
         try: cid=int(data.split(":",1)[1])
         except Exception: await safe_callback_answer(q,"القروب غير صحيح.",show_alert=True); return
-        if not external_owner_can(uid,cid,"join_approval"):
+        if uid not in await join_request_reviewers(context.bot, cid):
             await safe_callback_answer(q,"لا تملك صلاحية مراجعة طلبات هذا القروب.",show_alert=True); return
         pending=db.execute("SELECT user_id,display_name,username,requested_at FROM join_request_events WHERE chat_id=? AND status='pending' ORDER BY requested_at DESC LIMIT 20",(cid,)).fetchall()
         lines=[f"🚪 طلبات الانضمام المعلقة — {cid}",""]
@@ -15578,6 +15580,8 @@ async def _callback_impl(update, context):
         except Exception: await safe_callback_answer(q,"طلب غير صالح.",show_alert=True); return
         if not external_owner_can(uid,cid,cap):
             await safe_callback_answer(q,"لا تملك صلاحية هذا القسم في هذا القروب.",show_alert=True); return
+        if cap == "join_approval" and uid not in await join_request_reviewers(context.bot, cid):
+            await safe_callback_answer(q, "طلبات الدخول لصاحب القروب فقط.", show_alert=True); return
         labels={"mass_ban":"الحظر الجماعي","banned":"المحظورون","rejected":"المرفوضون","reentry":"طلبات العودة","join_approval":"طلبات الانضمام والموافقة"}
         if cap == "join_approval":
             await q.edit_message_text(f"🚪 طلبات الانضمام — القروب {cid}",reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("فتح الطلبات المعلقة",callback_data=f"xowner_join_requests:{cid}")],[InlineKeyboardButton("⬅️ رجوع",callback_data=f"xowner_group:{cid}")]])); return
@@ -15952,49 +15956,24 @@ async def _callback_impl(update, context):
         note = ""
         await q.edit_message_text(f"تم {'تشغيل' if new_state else 'إيقاف'} الإعداد بنجاح.{note}", reply_markup=group_controls_markup(chat_id)); return
 
-    if data.startswith("xowner_join_link:"):
-        try: chat_id = int(data.split(":",1)[1])
-        except ValueError: await safe_callback_answer(q, "قروب غير صحيح.", show_alert=True); return
-        if not is_owner(uid):
-            await safe_callback_answer(q, "استخراج وتجديد روابط القروبات الخارجية متاح لمالك البوت الأساسي فقط.", show_alert=True); return
-        _owner_row = db.execute(
-            "SELECT is_external,is_member FROM external_group_control WHERE chat_id=?",
-            (chat_id,)
-        ).fetchone()
-        if not _owner_row or not _owner_row[0] or not _owner_row[1]:
-            await safe_callback_answer(q, "القروب الخارجي غير نشط أو أن البوت ليس عضوًا فيه.", show_alert=True); return
+    if data.startswith(("xowner_join_link:", "gctrl_link:")):
+        if not update.effective_chat or update.effective_chat.type != ChatType.PRIVATE or update.effective_chat.id != uid:
+            await safe_callback_answer(q, "استخدم خاص البوت لإنشاء رابط الطلب.", show_alert=True); return
         try:
-            _direct_link = await create_managed_external_direct_invite_link(context.bot, chat_id)
-            db.execute("""INSERT INTO group_link_directory(chat_id,title,group_type,invite_link,link_status,last_updated_at)
-                SELECT chat_id,title,'external',?,'primary_direct',? FROM external_group_control WHERE chat_id=?
-                ON CONFLICT(chat_id) DO UPDATE SET invite_link=excluded.invite_link,
-                    link_status='primary_direct',last_updated_at=excluded.last_updated_at""",
-                (_direct_link, now(), chat_id))
-            db.commit()
-            await q.message.reply_text(
-                f"🔗 رابط الدخول المباشر للقروب الخارجي:\n{_direct_link}\n\n"
-                "✅ الدخول عبر هذا الرابط لا يتطلب موافقة مسبقة من مالك القروب.\n"
-                "📩 سيصلك إشعار عند دخول عضو أو خروجه أو طرده.\n"
-                "تم تدوير الرابط الأساسي السابق؛ استخدم الرابط الجديد ووزّعه بدل الرابط القديم."
-            )
-            await safe_callback_answer(q, "تم إنشاء رابط دخول مباشر دون طلب موافقة.")
-        except Exception as exc:
-            await safe_callback_answer(q, "تعذر إنشاء الرابط. تأكد أن البوت مشرف ويملك صلاحية دعوة المستخدمين.", show_alert=True)
-            log.warning("External direct invite creation failed chat=%s: %s", chat_id, exc)
-        return
-
-    if data.startswith("gctrl_link:"):
-        if not (is_owner(uid) or is_deputy_owner(uid)):
-            await safe_callback_answer(q, "إنشاء رابط الدخول المباشر متاح للمالك ونائبه.", show_alert=True); return
-        try: chat_id = int(data.split(":",1)[1])
-        except ValueError: await safe_callback_answer(q, "قروب غير صحيح.", show_alert=True); return
+            chat_id = int(data.split(":", 1)[1])
+        except ValueError:
+            await safe_callback_answer(q, "قروب غير صحيح.", show_alert=True); return
+        if uid not in await join_request_reviewers(context.bot, chat_id):
+            await safe_callback_answer(q, "إنشاء رابط الطلب متاح لصاحب صلاحية الموافقة فقط.", show_alert=True); return
+        if not external_group_active(chat_id):
+            await safe_callback_answer(q, "القروب غير نشط.", show_alert=True); return
         try:
-            _request_link = await create_managed_external_direct_invite_link(context.bot, chat_id)
-            await q.message.reply_text(f"🔗 رابط الدخول المباشر الجديد:\n{_request_link}\n\n✅ يمكن للأعضاء الدخول عبر الرابط دون انتظار موافقة المالك. تم إلغاء روابط الطلب التي أنشأها البوت سابقًا؛ الروابط القديمة التي أنشأها مسؤول آخر قد تحتاج إلغاءً يدويًا.")
-            await safe_callback_answer(q, "تم إنشاء رابط دخول مباشر للجميع.")
-        except Exception as exc:
-            await safe_callback_answer(q, "تعذر إنشاء الرابط. تأكد أن البوت مشرف ويملك صلاحية دعوة المستخدمين.", show_alert=True)
-            log.warning("Direct invite creation failed chat=%s: %s", chat_id, exc)
+            link = await create_managed_join_request_link(context.bot, chat_id, rotate=True)
+            await sync_group_link_record(context.bot, chat_id)
+            await q.message.reply_text(f"🔗 رابط طلب الانضمام:\n{link}\n\n🔐 لا يدخل العضو إلا بعد الموافقة. الروابط القديمة التي أنشأها مسؤول آخر قد تحتاج إلغاءً يدويًا.")
+            await safe_callback_answer(q, "تم إنشاء رابط طلب الانضمام.")
+        except Exception:
+            await safe_callback_answer(q, "تعذر إنشاء الرابط. تحقق من صلاحية البوت لدعوة الأعضاء.", show_alert=True)
         return
 
     if data == "restricted_members":
@@ -16038,7 +16017,8 @@ async def _callback_impl(update, context):
         )
         title = title_row[0] if title_row else str(chat_id)
         bans = db.execute("SELECT user_id,display_name,username,reason,created_at,status FROM reentry_restrictions WHERE chat_id=? ORDER BY created_at DESC LIMIT 12", (chat_id,)).fetchall()
-        requests = db.execute("SELECT user_id,display_name,username,status,requested_at FROM join_request_events WHERE chat_id=? ORDER BY requested_at DESC LIMIT 12", (chat_id,)).fetchall()
+        _can_review_join = uid in await join_request_reviewers(context.bot, chat_id)
+        requests = db.execute("SELECT user_id,display_name,username,status,requested_at FROM join_request_events WHERE chat_id=? ORDER BY requested_at DESC LIMIT 12", (chat_id,)).fetchall() if _can_review_join else []
         lines = [f"🚫 سجل القروب: {title or chat_id}", "", "المطرودون/طلبات العودة:"]
         rows = []
         for user_id,name,username,reason,created,status in bans:
@@ -16052,12 +16032,7 @@ async def _callback_impl(update, context):
                 rows.append([InlineKeyboardButton(f"✅ السماح بالعودة {str(name or user_id)[:18]}", callback_data=f"reentry_approve:{chat_id}:{user_id}"), InlineKeyboardButton("⛔ إبقاء المنع", callback_data=f"reentry_keep:{chat_id}:{user_id}")])
         lines += ["", "طلبات الانضمام الأخيرة:"]
         for user_id,name,username,status,requested in requests:
-            lines.append(f"• {name or user_id} — ID {user_id} — {status}")
-            _can_review_join = (
-                is_owner(uid) or
-                (external_owner_can(uid, chat_id, "join_approval") if _is_external_scope
-                 else (is_deputy_owner(uid) or can_use_capability(uid, "join_approval", chat_id) or can_use_capability(uid, "reentry", chat_id)))
-            )
+            lines.append(f"• {name or user_id} — ID {user_id} — @{username or 'غير متوفر'} — {status}")
             if status == "pending" and _can_review_join:
                 rows.append([InlineKeyboardButton(f"✅ قبول {str(name or user_id)[:20]}", callback_data=f"joinreq_approve:{chat_id}:{user_id}"), InlineKeyboardButton("❌ رفض", callback_data=f"joinreq_deny:{chat_id}:{user_id}")])
         if not bans and not requests: lines.append("لا توجد سجلات مسجلة لهذا القروب حتى الآن.")
@@ -16087,15 +16062,17 @@ async def _callback_impl(update, context):
             items = db.execute("SELECT user_id,display_name,reason,status,created_at FROM reentry_restrictions WHERE chat_id=? AND status IN ('pending','blocked') ORDER BY created_at DESC LIMIT 30", (chat_id,)).fetchall()
             lines += [f"• {name or uid0} — ID {uid0} — {status} — {reason or 'بدون سبب'}" for uid0,name,reason,status,created in items] or ["لا توجد سجلات حظر أو منع عودة."]
         elif tab == "rejected":
+            if uid not in await join_request_reviewers(context.bot, chat_id):
+                await safe_callback_answer(q, "هذا السجل متاح لصاحب صلاحية الموافقة فقط.", show_alert=True); return
             items = db.execute("SELECT user_id,display_name,status,requested_at FROM join_request_events WHERE chat_id=? AND status='denied' ORDER BY requested_at DESC LIMIT 30", (chat_id,)).fetchall()
             lines += [f"• {name or uid0} — ID {uid0} — {status} — {requested}" for uid0,name,status,requested in items] or ["لا توجد طلبات مرفوضة."]
         else:
             bans = db.execute("SELECT user_id,display_name,reason,status,created_at FROM reentry_restrictions WHERE chat_id=? AND status IN ('pending','blocked') ORDER BY created_at DESC LIMIT 20", (chat_id,)).fetchall()
-            reqs = db.execute("SELECT user_id,display_name,status,requested_at FROM join_request_events WHERE chat_id=? AND status='pending' ORDER BY requested_at DESC LIMIT 20", (chat_id,)).fetchall()
+            _can_decide_join = uid in await join_request_reviewers(context.bot, chat_id)
+            reqs = db.execute("SELECT user_id,display_name,status,requested_at FROM join_request_events WHERE chat_id=? AND status='pending' ORDER BY requested_at DESC LIMIT 20", (chat_id,)).fetchall() if _can_decide_join else []
             lines += ["طلبات العودة:"] + ([f"• {name or uid0} — ID {uid0} — {status}" for uid0,name,reason,status,created in bans] or ["• لا توجد طلبات عودة معلقة."])
             lines += ["", "طلبات الانضمام:"] + ([f"• {name or uid0} — ID {uid0} — {status}" for uid0,name,status,requested in reqs] or ["• لا توجد طلبات انضمام معلقة."])
             _can_decide_return = is_owner(uid) or (external_owner_can(uid, chat_id, "reentry") if ext and int(ext[0] or 0) == 1 else (is_deputy_owner(uid) or can_use_capability(uid, "reentry", chat_id)))
-            _can_decide_join = is_owner(uid) or (external_owner_can(uid, chat_id, "join_approval") if ext and int(ext[0] or 0) == 1 else (is_deputy_owner(uid) or can_use_capability(uid, "join_approval", chat_id)))
             if _can_decide_return:
                 for uid0,name,reason,status,created in bans:
                     rows.append([InlineKeyboardButton(f"✅ السماح {str(name or uid0)[:18]}", callback_data=f"reentry_approve:{chat_id}:{uid0}"), InlineKeyboardButton("⛔ إبقاء المنع", callback_data=f"reentry_keep:{chat_id}:{uid0}")])
@@ -16134,21 +16111,11 @@ async def _callback_impl(update, context):
         await q.edit_message_text(text[:3900], reply_markup=InlineKeyboardMarkup(rows)); return
 
     if data.startswith("joinreq_approve:") or data.startswith("joinreq_deny:"):
+        if not update.effective_chat or update.effective_chat.type != ChatType.PRIVATE or update.effective_chat.id != uid:
+            await safe_callback_answer(q, "راجع طلبات الانضمام في خاص البوت فقط.", show_alert=True); return
         try: action, chat_raw, user_raw = data.split(":", 2); chat_id, target_id = int(chat_raw), int(user_raw)
         except ValueError: await safe_callback_answer(q, "بيانات الطلب غير صحيحة.", show_alert=True); return
-        ext_info = external_group_info(chat_id)
-        try:
-            _target_chat = await context.bot.get_chat(chat_id=chat_id)
-            _target_is_channel = getattr(_target_chat, "type", "") == ChatType.CHANNEL
-        except Exception:
-            _target_is_channel = False
-        is_external_request_group = bool(ext_info and int(ext_info[0] or 0) == 1) or _target_is_channel
-        # External requests belong exclusively to that Telegram group's creator.
-        # Internal requests belong to the configured primary owner and deputies.
-        if is_external_request_group:
-            authorized_approver = bool(is_owner(uid) or external_owner_can(uid, chat_id, "join_approval"))
-        else:
-            authorized_approver = bool(is_owner(uid) or is_deputy_owner(uid) or can_use_capability(uid, "join_approval", chat_id))
+        authorized_approver = uid in await join_request_reviewers(context.bot, chat_id)
         if not authorized_approver:
             await safe_callback_answer(q, "لا تملك صلاحية قبول أو رفض طلبات الانضمام لهذا القروب.", show_alert=True); return
         reqrow = db.execute("SELECT status FROM join_request_events WHERE chat_id=? AND user_id=?", (chat_id, target_id)).fetchone()
@@ -16173,9 +16140,9 @@ async def _callback_impl(update, context):
             )
             db.commit()
             try:
-                await context.bot.approve_chat_join_request(chat_id=chat_id, user_id=target_id)
+                if await context.bot.approve_chat_join_request(chat_id=chat_id, user_id=target_id) is not True:
+                    raise RuntimeError("Telegram did not confirm approval")
                 log_action(chat_id, uid, "join_request_approved", f"target={target_id}")
-                await q.edit_message_text((q.message.text or "طلب انضمام") + f"\n\n✅ تمت الموافقة بواسطة {uid}.")
             except Exception as exc:
                 # Restore the prior state if Telegram rejected the approval.
                 if previous_row:
@@ -16186,9 +16153,15 @@ async def _callback_impl(update, context):
                     db.commit()
                 log.warning("Join request approval failed chat=%s user=%s: %s", chat_id, target_id, exc)
                 await safe_callback_answer(q, "تعذرت الموافقة. تحقق من صلاحيات البوت وحالة الطلب.", show_alert=True)
+                return
+            try:
+                await q.edit_message_text((q.message.text or "طلب انضمام") + f"\n\n✅ تمت الموافقة بواسطة {uid}.")
+            except Exception:
+                log.debug("Join approval succeeded; unable to edit notice")
         else:
             try:
-                await context.bot.decline_chat_join_request(chat_id=chat_id, user_id=target_id)
+                if await context.bot.decline_chat_join_request(chat_id=chat_id, user_id=target_id) is not True:
+                    raise RuntimeError("Telegram did not confirm rejection")
             except Exception as exc:
                 log.warning("Decline join request failed chat=%s user=%s: %s", chat_id, target_id, exc)
                 await safe_callback_answer(q, "تعذر رفض الطلب في تيليجرام؛ أبقيت حالته كما هي.", show_alert=True)
@@ -17014,6 +16987,7 @@ async def _callback_impl(update, context):
         if not row:
             await safe_callback_answer(q, "القروب غير موجود في الدليل.", show_alert=True); return
         title,kind,link,count,status,updated_at = row
+        if status != "join_request": link = ""
         kind_label = "داخلي" if kind == "internal" else "خارجي"
         link_text = link or "غير متاح — تحقق من صلاحية إدارة روابط الدعوة للبوت"
         count_text = f"{count:,}" if isinstance(count,int) else "غير متاح"
@@ -17041,7 +17015,7 @@ async def _callback_impl(update, context):
         await q.edit_message_text(
             "🔗 دليل روابط ومعلومات القروبات الخارجية\n\n"
             "هذه القائمة خاصة بمالك البوت فقط، وتعرض اسم القروب وصاحبه وعدد أعضائه والرابط الحالي. "
-            "يمكنك فتح أي قروب لتحديث معلوماته أو تجديد رابط الدخول المباشر.",
+            "يمكنك فتح أي قروب لتحديث معلوماته أو تجديد رابط طلب الانضمام.",
             reply_markup=external_group_links_markup(page)
         ); return
     if data.startswith("external_group_link_detail:"):
@@ -17062,6 +17036,7 @@ async def _callback_impl(update, context):
             count, link, status, updated_at, owner_name, owner_username, owner_id = meta
         else:
             count, link, status, updated_at, owner_name, owner_username, owner_id = (None, "", "غير متوفر", "", "", "", None)
+        if status != "join_request": link = ""
         title, added_by, added_name, added_username = ext_row[2], ext_row[3], ext_row[4], ext_row[5]
         owner_label = owner_name or "غير متاح من تيليجرام"
         if owner_username: owner_label += f" (@{owner_username})"
@@ -17077,7 +17052,8 @@ async def _callback_impl(update, context):
         rows = []
         if link.startswith("https://"):
             rows.append([InlineKeyboardButton("🔗 فتح رابط القروب", url=link)])
-        rows.append([InlineKeyboardButton("♻️ تجديد رابط الدخول المباشر", callback_data=f"xowner_join_link:{link_chat_id}")])
+        if join_request_panel_allowed(uid, link_chat_id):
+            rows.append([InlineKeyboardButton("♻️ تجديد رابط طلب الانضمام", callback_data=f"xowner_join_link:{link_chat_id}")])
         rows.append([InlineKeyboardButton("🔄 تحديث المعلومات", callback_data=f"external_group_link_detail:{link_chat_id}")])
         rows.append([InlineKeyboardButton("⬅️ دليل روابط القروبات الخارجية", callback_data="external_group_links")])
         await q.edit_message_text(detail, parse_mode="HTML", disable_web_page_preview=True, reply_markup=InlineKeyboardMarkup(rows)); return
@@ -17136,6 +17112,7 @@ async def _callback_impl(update, context):
         member_count, invite_link, link_status, metadata_updated, directory_owner_name, directory_owner_username = (
             directory if directory else (None, "", "غير متوفر", "", "", "")
         )
+        if link_status != "join_request": invite_link = ""
         if directory_owner_name:
             telegram_owner_label = html.escape(directory_owner_name) + (f" — @{html.escape(directory_owner_username)}" if directory_owner_username else "")
         count_text = f"{int(member_count):,}" if member_count is not None else "غير متاح"
@@ -18622,7 +18599,7 @@ async def _callback_impl(update, context):
         s = get_settings(chat_id)
         new_value = 0 if s[field] else 1
         if field == "add_lock":
-            new_value = 0
+            new_value = 1
         external_link_admin = bool(ext and ext[0] and external_group_cap_enabled(chat_id, "protection") and await is_telegram_group_admin(context.bot, uid, chat_id))
         if field == "links" and new_value == 0 and not (is_owner(uid) or (is_delegated_owner(uid) and can_use_capability(uid, "protection", chat_id)) or external_link_admin):
             await safe_callback_answer(q, "فتح الروابط للأعضاء يتطلب صلاحية المالك أو مشرف القروب الخارجي المخوّل.", show_alert=True); return
@@ -18755,7 +18732,7 @@ async def _callback_impl(update, context):
                 for field, value in selection.items():
                     previous_value = int(get_settings(cid).get(field, 0))
                     if field == "add_lock":
-                        value = 0
+                        value = 1
                     set_setting(cid, field, value)
                     if field == "add_lock":
                         try:
@@ -18848,7 +18825,7 @@ async def _callback_impl(update, context):
                 for field in fields:
                     previous_value = int(get_settings(cid).get(field, 0))
                     if field == "add_lock":
-                        value = 0
+                        value = 1
                     set_setting(cid, field, value)
                     if field == "add_lock":
                         try:
@@ -18911,7 +18888,7 @@ async def _callback_impl(update, context):
                         continue
                 previous_value = int(get_settings(cid).get(field, 0))
                 if field == "add_lock":
-                    value = 0
+                    value = 1
                 set_setting(cid, field, value)
                 if field == "add_lock":
                     try:
