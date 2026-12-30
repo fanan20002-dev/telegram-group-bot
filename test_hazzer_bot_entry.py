@@ -40,7 +40,14 @@ async def scenario():
     s=h.SESSIONS[cid]
     assert s["phase"]=="waiting" and "طريقة اللعب" in bot.sent[-1]["text"]
     await b.callback(up(2,data=f"ax:hz:{s['id']}:join",mid=s["mid"]),context)
-    assert s["phase"]=="playing" and s["victim"] in (1,2)
+    assert s["phase"]=="waiting" and "deadline" not in s
+    for uid in (1,2,3):
+        private=dm_update(uid)
+        private.effective_user.username=None
+        private.effective_user.first_name=private.effective_user.full_name
+        private.effective_user.last_name=None
+        await b.start(private,NS(bot=bot,args=["hz_"+s["id"]]))
+    assert s["phase"]=="playing" and s["victim"] in (1,2,3)
     victim=s["victim"]
     private=dm_update(victim)
     private.effective_user.username=None

@@ -57,8 +57,10 @@ async def start(env,players=2):
     assert s["phase"]=="waiting"
     assert s["join_deadline"]-env.clock.now==240
     s["deck"]=[*s["deck"][:-1],("طبيعة وفضاء","بركان")]
-    for uid in range(2,players+1):
-        await h.join(s,user(uid))
+    for uid in range(1,players+1):
+        await h.launch(dm_update(uid),env.ctx,s["id"])
+    if players==2:
+        await h.callback(group_update(env.chat,1),env.ctx,["ax","hz",s["id"],"begin"])
     return s
 
 async def input_text(env,s,uid,text):
@@ -78,6 +80,10 @@ def test_bank():
     assert not single_word("هو بركان") and not single_word("123") and not single_word(" volcano")
     assert leaks("ب ر ك ا ن","بركان") and leaks("البركان","بركان")
     assert not leaks("جبل يقذف الصهارة","بركان")
+    assert not leaks("مطرقة للنجار","مطر")
+    assert leaks("في البركان","بركان") and leaks("وبركانه","بركان")
+    assert leaks("ب، ر، ك، ا، ن","بركان") and leaks("بر كان","بركان")
+    assert leaks("للبركان","بركان")
 
 @pytest.mark.asyncio
 async def test_group_lobby_and_max_players(env):
@@ -86,8 +92,8 @@ async def test_group_lobby_and_max_players(env):
     assert await h.join(s,user(5))
     assert len(s["players"])==4
     assert "طريقة اللعب" in env.bot.sent[0]["text"]
-    assert "ضحية الجولة" in env.bot.sent[-1]["text"]
-    assert "بركان" not in "\n".join(x["text"] for x in env.bot.sent+env.bot.edited)
+    assert any("ضحية الجولة" in x["text"] for x in env.bot.sent if x["chat_id"]==s["cid"])
+    assert "بركان" not in "\n".join(x["text"] for x in env.bot.sent+env.bot.edited if x["chat_id"]==s["cid"])
     assert env.db.execute("SELECT count(*) FROM tg_arcade_game_users").fetchone()[0]==4
     assert s["victim"] in s["players"]
 
@@ -120,6 +126,7 @@ async def test_three_attempts_mute_and_unmute(env):
     assert s["attempts"]==0
     await input_text(env,s,v,"جبل")
     await input_text(env,s,v,"جبل")
+    await input_text(env,s,v,"الجبل")
     assert s["attempts"]==1
     await input_text(env,s,v,"نهر")
     assert s["attempts"]==2
@@ -217,3 +224,66 @@ async def test_full_match_ten_rounds_and_rotation(env):
     assert len(set(victims[0:4]))==4 and len(set(victims[4:8]))==4
     assert s["cid"] not in h.SESSIONS and len(env.score)==10
     assert all(x[-2:]==(3,True) for x in env.score)
+
+
+@pytest.mark.asyncio
+async def test_three_ready_auto_start_and_fourth_late(env):
+    s=await h.start_match(env.bot,env.chat,user(1))
+    await h.join(s,user(2))
+    await h.join(s,user(3))
+    assert s["phase"]=="waiting" and "deadline" not in s
+    for uid in (1,2):
+        await h.launch(dm_update(uid),env.ctx,s["id"])
+        assert s["phase"]=="waiting"
+    env.clock.now+=80
+    await h.launch(dm_update(3),env.ctx,s["id"])
+    assert s["phase"]=="playing" and len(h.eligible(s))==3
+    assert s["deadline"]==env.clock.now+90
+    victim=s["victim"];stamp=s["round_token"]
+    await h.launch(dm_update(4),env.ctx,s["id"])
+    assert len(h.eligible(s))==4 and s["victim"]==victim and s["round_token"]==stamp
+    assert s["deadline"]==env.clock.now+90
+    assert await h.join(s,user(5))
+    assert env.db.execute("SELECT count(*) FROM tg_arcade_game_users").fetchone()[0]==4
+
+@pytest.mark.asyncio
+async def test_two_ready_auto_at_invite_expiry(env):
+    s=await h.start_match(env.bot,env.chat,user(1))
+    for uid in (1,2):
+        await h.launch(dm_update(uid),env.ctx,s["id"])
+    assert s["phase"]=="waiting"
+    await h.callback(group_update(env.chat,2),env.ctx,["ax","hz",s["id"],"begin"])
+    assert s["phase"]=="waiting"
+    env.clock.now+=240
+    await h.tick(env.bot)
+    assert s["phase"]=="playing" and s["deadline"]==env.clock.now+90
+    assert await h.join(s,user(3))
+
+@pytest.mark.asyncio
+async def test_three_players_continue_during_mute(env):
+    s=await start(env,3);v=s["victim"]
+    for word in ("جبل","نهر","بحر"):
+        await input_text(env,s,v,word)
+    env.clock.now+=4;env.clock.wall+=4
+    await h.tick(env.bot)
+    assert s["phase"]=="playing" and s["victim"]!=v
+    assert len(h.eligible(s))==2 and h.active_mute(s["cid"],v)>0
+
+@pytest.mark.asyncio
+async def test_round_clock_after_delivery(env,monkeypatch):
+    original=env.bot.send_message
+    async def slow_send(**kw):
+        env.clock.now+=2
+        return await original(**kw)
+    monkeypatch.setattr(env.bot,"send_message",slow_send)
+    s=await start(env,3)
+    assert s["deadline"]-env.clock.now==90
+
+@pytest.mark.asyncio
+async def test_unready_seat_never_receives_secret(env):
+    s=await start(env,3)
+    await h.join(s,user(4))
+    up=group_update(env.chat,4)
+    await h.callback(up,env.ctx,["ax","hz",s["id"],"secret"])
+    assert s["target"] not in up.callback_query.answer.await_args.args[0]
+    assert 4 not in h.eligible(s)
