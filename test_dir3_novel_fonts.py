@@ -10,8 +10,8 @@ def test_novel_fonts_and_exact_reader():
         assert "font-src 'self';" in c.get("/dir3/").headers["Content-Security-Policy"]
         assert "font-src" not in c.get("/apps/").headers["Content-Security-Policy"]
         books=c.get('/dir3/novels/catalog.json').json()
-        assert len(books)==5
-        assert sum(row['pages'] for row in books)==300
+        assert len(books)==6
+        assert sum(row['pages'] for row in books)==380
         assert all(row.get("textAvailable") is True for row in books)
         for row in books:
             if not row.get('textAvailable'):continue

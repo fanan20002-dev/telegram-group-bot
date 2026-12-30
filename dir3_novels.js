@@ -7,7 +7,7 @@
   cats=function(){
     oldCats();
     const label=$('cats').children[id]?.querySelector('.category-count');
-    if(label)label.textContent='الدفعة الأولى';
+    if(label)label.textContent='مكتبة الروايات';
   };
   render=function(){
     const active=category===id;
@@ -18,9 +18,9 @@
     $('cards').replaceChildren();
     if(!library.dataset.ready&&!library.dataset.loading)load();
   };
-  const PAGE_STORAGE='dir3-novel-page-v1', CHAPTER_STORAGE='dir3-novel-chapter-v1', SIZE_STORAGE='dir3-novel-text-size-v1';
+  const PAGE_STORAGE='dir3-novel-page-v1', CHAPTER_STORAGE='dir3-novel-chapter-v1', SIZE_STORAGE='dir3-novel-text-size-v1', MODE_STORAGE='dir3-novel-mode-v1';
   let books=[],opened=null,index=1,zoom=false,viewToken=0;
-  const textCache=new Map();
+  const textCache=new Map(), pageCache=new Map();
   const node=(tag,t)=>{const e=document.createElement(tag);if(t)e.textContent=t;return e;};
   const controls=()=>{const e=node('div');e.className='novel-controls';return e;};
   const fmt=x=>new Intl.NumberFormat('ar-SA',{maximumFractionDigits:2}).format(x);
@@ -29,14 +29,16 @@
   const save=(b)=>{try{const v=JSON.parse(localStorage.getItem(PAGE_STORAGE)||'{}');v[b.id]=index;localStorage.setItem(PAGE_STORAGE,JSON.stringify(v));}catch{}};
   function showBooks(){
     opened=null;viewToken++;
-    const intro=node('p','الدفعة الأولى: خمس روايات مترجمة كاملة. اقرأ بخط واضح، واستأنف القراءة من آخر موضع على نفس الجهاز.');
+    const intro=node('p',fmt(books.length)+' روايات مترجمة كاملة. اقرأ بخط واضح، واستأنف القراءة من آخر موضع على نفس الجهاز.');
     const list=node('div');list.className='novel-list';
     for(const b of books){
       const card=node('article'), info=node('p',b.summary);
       const score=node('p','★ '+fmt(b.score)+' من ٥ · '+fmt(b.votes)+' تقييمًا للعمل الأصلي');
       const pages=node('p',fmt(b.chapters)+' فصلًا · '+fmt(b.pages)+' صفحة قراءة');
       const hint=node('p',notices(b));hint.classList.add('novel-notice');
-      card.append(node('h3',b.title),info,score,pages,hint,button((current(b)>1||chapterPos(b.id)>0)?'تابع القراءة':'ابدأ القراءة',()=>openReading(b),'btn'));
+      card.append(node('h3',b.title),info,score,pages,hint);
+      if(b.pageLayout==='typeset-text')card.append(node('p','ترجمة عربية جديدة للنص التاريخي الكامل.'));
+      card.append(button((current(b)>1||chapterPos(b.id)>0)?'تابع القراءة':'ابدأ القراءة',()=>openReading(b),'btn'));
       list.append(card);
     }
     library.replaceChildren(intro,list);
@@ -46,9 +48,15 @@
   }
   function writeState(key,value){try{localStorage.setItem(key,JSON.stringify(value))}catch{}}
   const chapterPos=id=>Math.max(0,Math.trunc(Number(readState(CHAPTER_STORAGE,{})?.[id]))||0);
-  function openReading(b){return b.textAvailable===true?openText(b):openBook(b);}
+  function openReading(b){return b.pageLayout==='typeset-text'&&readState(MODE_STORAGE,{})?.[b.id]==='pages'?openBook(b):b.textAvailable===true?openText(b):openBook(b);}
   function makeCredits(b, isText){
     const attribution=node('details'), details=node('summary','الطبعة والترخيص');
+    if(b.pageLayout==='typeset-text'){
+      attribution.append(details,node('p','تأليف: ثورنتون دبليو برجس (١٨٧٤–١٩٦٥). صدر الأصل عام ١٩١٤. ترجمة عربية جديدة أعدتها موسوعة درع، عن النص التاريخي الكامل.'),
+        node('p','المصدر: '+b.sourceTitle+'. الأصل في الملك العام في الولايات المتحدة والسعودية. الصفحات من تنضيد الترجمة الجديدة وليست صور الطبعة الإنجليزية أو ترجمة منشورة سابقة.'),
+        node('p','التقييم للعمل الأصلي، Goodreads، بتاريخ '+b.ratingDate+'.'));
+      return attribution;
+    }
     const identities=node('p','تأليف: ثورنتون دبليو برجس · ترجمة: '+b.translator+' · مراجعة: '+b.reviewer+' · مؤسسة هنداوي، '+fmt(b.year)+'.');
     const rights=node('p',(isText?'نص الترجمة من النسخة الإلكترونية للناشر. تغيّر الخط وتنسيق العرض دون اختصار الفصول.':'عرض صفحات النص من الطبعة الأصلية بصيغة صور مضغوطة مع قصّ الهوامش وإزالة الصفحات الفارغة وتحسين التباين.')+' رخصة المشاع الإبداعي: نسب المصنّف ٤٫٠.');
     const link=node('a','نص الترخيص');link.href='https://creativecommons.org/licenses/by/4.0/';link.rel='noopener noreferrer';link.target='_blank';
@@ -57,10 +65,11 @@
     return attribution;
   }
   async function openText(b){
+    if(b.pageLayout==='typeset-text')writeState(MODE_STORAGE,{...readState(MODE_STORAGE,{}),[b.id]:'chapters'});
     opened=b;
     const turn=++viewToken;
     const back=button('رجوع للروايات',()=>{showBooks();library.scrollIntoView({block:'start'});},'btn');
-    const facsimile=button('عرض صفحات النسخة الأصلية',()=>openBook(b),'btn');
+    const facsimile=button(b.pageLayout==='typeset-text'?'عرض صفحات الترجمة':'عرض صفحات النسخة الأصلية',()=>openBook(b),'btn');
     const h=node('h3',b.title);h.className='novel-book-title';h.tabIndex=-1;
     const status=node('p','يُحمّل نص الرواية…');status.setAttribute('role','status');
     const notice=node('p',notices(b));notice.className='novel-notice';
@@ -116,11 +125,63 @@
       draw();
     }catch{
       if(viewToken!==turn)return;
-      status.textContent='ما قدرت أحمّل النص الآن. النسخة المصوّرة متاحة.';
+      status.textContent=b.pageLayout==='typeset-text'?'ما قدرت أحمّل النص الآن. جرّب عرض الصفحات.':'ما قدرت أحمّل النص الآن. النسخة المصوّرة متاحة.';
       library.append(button('أعد المحاولة',()=>openText(b),'btn'),facsimile);
     }
   }
+  async function openTypesetPages(b){
+    writeState(MODE_STORAGE,{...readState(MODE_STORAGE,{}),[b.id]:'pages'});
+    opened=b;index=current(b);const turn=++viewToken;
+    const back=button('رجوع للروايات',()=>{showBooks();library.scrollIntoView({block:'start'});},'btn');
+    const h=node('h3',b.title);h.className='novel-book-title';h.tabIndex=-1;
+    const notice=node('p','صفحات من تنضيد الترجمة العربية الجديدة.');notice.className='novel-notice';
+    const status=node('p','تُحمّل الصفحات…');status.setAttribute('role','status');
+    library.replaceChildren(back,h,notice,status);
+    library.scrollIntoView({block:'start'});h.focus({preventScroll:true});
+    try{
+      let pages=pageCache.get(b.id);
+      if(!pages){
+        const r=await fetch('/dir3/novels/pages/'+b.id+'.json?v=1');
+        if(!r.ok)throw Error('Pages unavailable');
+        pages=await r.json();
+        if(!Array.isArray(pages)||pages.length!==b.pages||pages.some(p=>!Array.isArray(p)||!p.length||p.some(t=>typeof t!=='string'||!t.trim())))throw Error('Incomplete pages');
+        pageCache.set(b.id,pages);
+      }
+      if(turn!==viewToken)return;
+      let size=Math.max(0,Math.min(2,Math.trunc(Number(readState(SIZE_STORAGE,1)))||0));
+      const nav=controls(), post=controls(), area=node('article');
+      area.className='novel-reading';area.lang='ar';area.dir='rtl';area.tabIndex=-1;
+      const counter=node('span');counter.setAttribute('aria-live','polite');
+      const field=node('input');field.type='number';field.min='1';field.max=String(b.pages);field.setAttribute('aria-label','رقم الصفحة');
+      const prev=button('السابقة',()=>go(index-1),'btn'),next=button('التالية',()=>go(index+1),'btn');
+      const smaller=button('تصغير الخط',()=>changeSize(-1),'btn'),larger=button('تكبير الخط',()=>changeSize(1),'btn');
+      const prev2=button('الصفحة السابقة',()=>go(index-1),'btn'),next2=button('الصفحة التالية',()=>go(index+1),'btn');
+      function changeSize(delta){
+        size=Math.max(0,Math.min(2,size+delta));writeState(SIZE_STORAGE,size);drawSize();
+      }
+      function drawSize(){
+        area.style.setProperty('--novel-reading-size',['1.23rem','1.45rem','1.74rem'][size]);
+        smaller.disabled=size===0;larger.disabled=size===2;
+      }
+      function draw(){
+        area.replaceChildren(...pages[index-1].map(t=>node(t.startsWith('الفصل ')&&t.includes(':')?'h4':'p',t)));
+        counter.textContent='صفحة '+fmt(index)+' من '+fmt(b.pages);
+        field.value=index;prev.disabled=prev2.disabled=index===1;next.disabled=next2.disabled=index===b.pages;drawSize();
+      }
+      function go(n){index=Math.max(1,Math.min(b.pages,Math.trunc(n)||1));save(b);draw();area.scrollIntoView({block:'start'});area.focus({preventScroll:true});}
+      field.addEventListener('keydown',e=>{if(e.key==='Enter')go(Number(field.value));});
+      nav.append(prev,counter,next,smaller,larger);
+      post.append(prev2,next2,field,button('انتقل للصفحة',()=>go(Number(field.value)),'btn'));
+      library.replaceChildren(back,h,notice,nav,area,post,button('عرض النص حسب الفصول',()=>openText(b),'btn'),makeCredits(b,false));
+      draw();
+    }catch{
+      if(turn!==viewToken)return;
+      status.textContent='تعذّر تحميل الصفحات.';
+      library.append(button('أعد المحاولة',()=>openTypesetPages(b),'btn'),button('عرض النص حسب الفصول',()=>openText(b),'btn'));
+    }
+  }
   function openBook(b){
+    if(b.pageLayout==='typeset-text')return openTypesetPages(b);
     viewToken++;
     opened=b;index=current(b);zoom=false;
     const attribution=makeCredits(b,false);
@@ -163,7 +224,7 @@
       const r=await fetch('/dir3/novels/catalog.json?v=1');
       if(!r.ok)throw Error('Catalog');
       const rows=await r.json();
-      if(!Array.isArray(rows)||!rows.length||rows.some(b=>!b||!['paddy','reddy','bob','porky','blacky'].includes(b.id)||!Number.isSafeInteger(b.pages)||b.pages<30||typeof b.title!=='string'||!/^https:\/\/downloads\.hindawi\.org\/books\/\d+\.pdf$/.test(b.source)))throw Error('Catalog');
+      if(!Array.isArray(rows)||!rows.length||rows.some(b=>!b||!['paddy','reddy','bob','porky','blacky','peter'].includes(b.id)||!Number.isSafeInteger(b.pages)||b.pages<30||typeof b.title!=='string'||(b.id==='peter'?(b.pageLayout!=='typeset-text'||b.source!=='https://www.gutenberg.org/ebooks/46866'):(!/^https:\/\/downloads\.hindawi\.org\/books\/\d+\.pdf$/.test(b.source)||b.pageLayout))))throw Error('Catalog');
       books=rows;library.dataset.ready='1';showBooks();
     }catch{library.replaceChildren(button('تعذّر التحميل؛ حاول ثانية',load,'btn'));}
     finally{delete library.dataset.loading;}
