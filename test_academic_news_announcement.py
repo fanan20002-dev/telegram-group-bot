@@ -78,3 +78,5 @@ def test_numeric_update_only_prior_confirmed_messages(monkeypatch, caplog):
     for name in ["يناير","ديسمبر","فبراير","مارس","رجب","شعبان","رمضان"]:
         assert name not in module.ANNOUNCEMENT
     assert module.ANNOUNCEMENT.count("\nميلادي:")==module.ANNOUNCEMENT.count("\nهجري:")==9
+
+    assert module.ANNOUNCEMENT.count("ميلادي: <b>")==module.ANNOUNCEMENT.count("هجري: <b>")==9
