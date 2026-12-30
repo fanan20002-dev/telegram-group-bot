@@ -4,29 +4,14 @@ const W=1000,H=540,R=45,PUCK=24,PX=54,PY=70,CW=W+2*PX,CH=H+2*PY,MAX_PADDLE_SPEED
 const canvas=$('board'),ctx=canvas.getContext('2d');
 const pageId=window.crypto?.randomUUID?.()??Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2);
 let room=new URL(location.href).searchParams.get('room'),state,frame,fromFrame,frameAt=0,target=null,pointer=null,mine=-1;
-let frameSpan=.12,inputSeq=0,inputAck=0,lastPollStart=-Infinity;
+let frameSpan=.12,inputSeq=0,inputAck=0,lastPollStart=-Infinity,lastAuthority=null,lastVisualPuck=null;
 let terminal=false,busy=false,pending=null,timer,animation,chatOpen=false,voiceOpen=false,chatSignature='',rosterSignature='',lastDetail=0;
 let portrait=matchMedia('(orientation: portrait)').matches,backdrop=null,lastPaint=0,displayMine=null;
-let ac=null,sound=true,noise=null;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const num=x=>Number(x).toLocaleString('ar-SA',{maximumFractionDigits:0});
-const audio=()=>{if(!sound)return;try{ac??=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});if(ac.state==='suspended')void ac.resume().catch(()=>{});if(!noise){noise=ac.createBuffer(1,Math.ceil(ac.sampleRate*.09),ac.sampleRate);const a=noise.getChannelData(0);for(let i=0;i<a.length;i++)a[i]=Math.random()*2-1}}catch{}};
-function clickSound(volume=.25,delay=0){
- if(!sound||!ac||ac.state!=='running'||document.hidden)return;
- const t=ac.currentTime+delay;const o=ac.createOscillator(),g=ac.createGain();
- o.type='triangle';o.frequency.setValueAtTime(660,t);o.frequency.exponentialRampToValueAtTime(180,t+.045);
- g.gain.setValueAtTime(volume,t);g.gain.exponentialRampToValueAtTime(.001,t+.075);o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+.08);
-}
-function applause(){
- if(!sound||!ac||ac.state!=='running'||document.hidden||!noise)return;
- const t=ac.currentTime;
- for(let i=0;i<28;i++){
-  const s=ac.createBufferSource(),g=ac.createGain(),f=ac.createBiquadFilter(),a=t+i*.032+Math.random()*.095;
-  s.buffer=noise;f.type='bandpass';f.frequency.value=700+Math.random()*1300;f.Q.value=.7;
-  g.gain.setValueAtTime(.001,a);g.gain.exponentialRampToValueAtTime(.08+Math.random()*.06,a+.003);g.gain.exponentialRampToValueAtTime(.001,a+.075);
-  s.connect(f);f.connect(g);g.connect(ac.destination);s.start(a);s.stop(a+.085);
- }
-}
+const audio=()=>window.HockeySound?.unlock();
+const clickSound=()=>window.HockeySound?.hit();
+const applause=()=>window.HockeySound?.clap();
 function worldTransform(g){if(portrait){g.translate(CH,0);g.rotate(Math.PI/2)}g.translate(PX,PY)}
 function screen(x,y){x+=PX;y+=PY;return portrait?[CH-y,x]:[x,y]}
 function field(g){
@@ -91,27 +76,75 @@ function predict(arr,old,t,elapsed,isPuck){
  const e=clamp(elapsed-frameSpan,0,.055);
  return [clamp(arr[0]+arr[2]*e,isPuck?-PUCK:R,isPuck?W+PUCK:W-R),clamp(arr[1]+arr[3]*e,isPuck?PUCK:R,isPuck?H-PUCK:H-R),arr[2],arr[3]];
 }
+// Visual physics must never interpolate the disc through an obstacle. The
+// server remains the only authority for rebound impulses, points and sounds.
+const VIS_CONTACT=R+PUCK, VIS_MARGIN=.18;
+function sweepVisual(a0,a1,b0,b1,radius=VIS_CONTACT){
+ const x=a0[0]-b0[0],y=a0[1]-b0[1];
+ const dx=a1[0]-a0[0]-b1[0]+b0[0],dy=a1[1]-a0[1]-b1[1]+b0[1];
+ const c=x*x+y*y-radius*radius,b=x*dx+y*dy,a=dx*dx+dy*dy;
+ if(c<=0)return b<0?0:null;
+ if(a<1e-9||b>=0)return null;
+ const d=b*b-a*c;if(d<0)return null;
+ const t=(-b-Math.sqrt(d))/a;
+ return t>=0&&t<=1?t:null;
+}
+function realScene(next,previous,t,elapsed,prior){
+ let pads=next.m.map((p,i)=>predict(p,previous?.m?.[i],t,elapsed,false));
+ let puck=predict(next.p,previous?.p,t,elapsed,true);
+ // Interpolating positions independently can make a fast puck appear to run
+ // across a stationary or moving mallet. If the relative sweep or endpoint
+ // would penetrate, use the exact collision-resolved authoritative snapshot.
+ const unsafe=pads.some((p,i)=>Math.hypot(puck[0]-p[0],puck[1]-p[1])<VIS_CONTACT-.25||
+  (prior&&prior.pads[i]&&sweepVisual(prior.puck,puck,prior.pads[i],p,VIS_CONTACT-.25)!==null));
+ if(unsafe){pads=next.m;puck=next.p}
+ return {pads,puck};
+}
+function safeMallet(previous,desired,puck,authoritative){
+ // Preserve fast response on open ice. At a predicted contact, stop the
+ // *displayed* mallet at the disc surface until the server's puck rebound
+ // arrives. Keep sending the full touch target; never fake a puck hit/score.
+ const radius=VIS_CONTACT+VIS_MARGIN;
+ let p=previous;
+ if(Math.hypot(p[0]-puck[0],p[1]-puck[1])<radius){
+  p=authoritative;
+  if(Math.hypot(p[0]-puck[0],p[1]-puck[1])<VIS_CONTACT-.25)return authoritative.slice(0,2);
+ }
+ const t=sweepVisual(p,desired,puck,puck,radius);
+ if(t!==null){
+  const dx=desired[0]-p[0],dy=desired[1]-p[1];
+  const retreat=Math.min(t,VIS_MARGIN/Math.max(1,Math.hypot(dx,dy)));
+  const safe=Math.max(0,t-retreat);
+  return [p[0]+dx*safe,p[1]+dy*safe];
+ }
+ if(Math.hypot(desired[0]-puck[0],desired[1]-puck[1])<VIS_CONTACT-.25)return p.slice(0,2);
+ return desired.slice(0,2);
+}
 function paint(now){
  if(!state||state.phase!=='playing'||document.hidden){animation=null;return}
  if(!backdrop)setup();
  ctx.drawImage(backdrop,0,0);
  if(frame){
   const elapsed=Math.max(0,(now-frameAt)/1000),t=clamp(elapsed/frameSpan,0,1);
-  const pads=frame.m.map((p,i)=>predict(p,fromFrame?.m?.[i],t,elapsed,false));
+  const authority=realScene(frame,fromFrame,t,elapsed,lastAuthority);
+  lastAuthority=authority;
+  const puck=authority.puck,pads=authority.pads.slice();
   if(target&&mine>=0&&pads[mine]){
-   // Predict only the seated player's own mallet at the authoritative speed.
-   // A slow response must not snap it back on every animation frame.
-   const p=displayMine||pads[mine],dt=clamp((now-lastPaint)/1000,.008,.05);
-   displayMine=approach(p,target,MAX_PADDLE_SPEED*dt);
-   const actual=frame.m[mine],caughtUp=inputAck>=inputSeq&&Math.hypot(actual[0]-target[0],actual[1]-target[1])<4;
+   // Only local display prediction; contact is always resolved by the server.
+   const actual=pads[mine],p=displayMine||actual,dt=clamp((now-lastPaint)/1000,.008,.05);
+   displayMine=safeMallet(p,approach(p,target,MAX_PADDLE_SPEED*dt),puck,actual);
+   // A fast authoritative puck can also cross a *previous predicted* mallet
+   // position between renders. Correct that prediction, never the real puck.
+   if(lastVisualPuck&&sweepVisual(lastVisualPuck,puck,p,displayMine,VIS_CONTACT-.25)!==null)
+    displayMine=actual.slice(0,2);
+   const settled=frame.m[mine],caughtUp=inputAck>=inputSeq&&Math.hypot(settled[0]-target[0],settled[1]-target[1])<4;
    if(!pointer&&caughtUp){
-    // Reconcile smoothly after the acknowledged final position is reached.
-    displayMine=approach(displayMine,actual,MAX_PADDLE_SPEED*dt);
+    displayMine=safeMallet(displayMine,approach(displayMine,actual,MAX_PADDLE_SPEED*dt),puck,actual);
     if(Math.hypot(displayMine[0]-actual[0],displayMine[1]-actual[1])<2){target=null;displayMine=null}
    }
    pads[mine]=displayMine||actual;
   }else displayMine=null;
-  const puck=predict(frame.p,fromFrame?.p,t,elapsed,true);
+  lastVisualPuck=puck.slice(0,2);
   disc(puck[0],puck[1],PUCK,true);
   pads.forEach((p,i)=>{disc(p[0],p[1],R,false,i===mine,i);label(state.roster?.find(r=>r.side===i),p)});
  }
@@ -206,8 +239,16 @@ window.addEventListener('blur',()=>{if(pointer){pointer=null;kickPoll()}});
 function updateFrame(next,v){
  if(!next)return;
  if(frame&&v.tick<state?.tick)return;
- if(frame){frameSpan=clamp(frameSpan*.65+(performance.now()-frameAt)/1000*.35,.075,.48);if(next.point>frame.point){applause();fromFrame=null}
-  else {if(next.hit>frame.hit)clickSound();fromFrame=frame}}
+ if(frame){
+  frameSpan=clamp(frameSpan*.65+(performance.now()-frameAt)/1000*.35,.075,.48);
+  if(next.point>frame.point){applause();lastVisualPuck=null;}
+  else if(next.hit>frame.hit)clickSound();
+  // A contact serial includes sub-threshold glancing hits/rail pinches that
+  // intentionally do not play a loud collision effect.
+  const changed=next.point!==frame.point||next.hit!==frame.hit||next.contact!==frame.contact;
+  fromFrame=changed?null:frame;
+  if(changed)lastAuthority=null;
+ }
  frame=next;frameAt=performance.now();
  $('scoreLeft').textContent=String(frame.score[0]);$('scoreRight').textContent=String(frame.score[1]);
 }
@@ -257,6 +298,7 @@ function render(){
  $('voicePanel').hidden=!hasVoice||!voiceOpen;
  $('voiceToggle').setAttribute('aria-expanded',String(voiceOpen));$('chatToggle').setAttribute('aria-expanded',String(chatOpen));
  window.CarromVoice?.render(hasVoice?s.voice:null);
+ window.HockeySound?.voice(hasVoice&&s.voice.phase==='talk');
  const signature=JSON.stringify(s.chat||[]);
  if(signature!==chatSignature){
   chatSignature=signature;
@@ -299,7 +341,7 @@ async function act(action,extra={}){
  if(terminal||busy||!room||!tg?.initData)return false;
  const old=pending;pending=null;old?.abort();busy=true;clearTimeout(timer);
  try{
-  const v=await send(action,extra);if(v.go&&v.state){room=v.go;const url=new URL(location.href);url.searchParams.set('room',room);history.replaceState(null,'',url);state=frame=fromFrame=null;target=null;pointer=null;displayMine=null;inputSeq=inputAck=0;mine=-1;apply(v.state)}else apply(v);
+  const v=await send(action,extra);if(v.go&&v.state){room=v.go;const url=new URL(location.href);url.searchParams.set('room',room);history.replaceState(null,'',url);state=frame=fromFrame=null;lastAuthority=lastVisualPuck=null;target=null;pointer=null;displayMine=null;inputSeq=inputAck=0;mine=-1;apply(v.state)}else apply(v);
   return true;
  }catch(e){$('notice').textContent=e.message;return false}
  finally{busy=false;schedule()}
@@ -313,12 +355,11 @@ $('entryToggle').onclick=()=>void act('set_entry',{open:!state.entryOpen});
 $('share').onclick=()=>{try{const u=new URL(state.shareUrl);if(u.hostname==='t.me'&&u.protocol==='https:')tg?.openTelegramLink?.('https://t.me/share/url?url='+encodeURIComponent(u.href))}catch{}};
 $('chatToggle').onclick=()=>{chatOpen=!chatOpen;render();if(chatOpen)$('message').focus()};
 $('voiceToggle').onclick=()=>{voiceOpen=!voiceOpen;render()};
-$('audioToggle').onclick=()=>{sound=!sound;if(sound)audio();$('audioToggle').textContent=sound?'🔊 الصوت':'🔇 الصوت';$('audioToggle').setAttribute('aria-pressed',String(sound))};
+window.HockeySound?.bind($('audioToggle'));
 $('messageForm').onsubmit=async e=>{e.preventDefault();const input=$('message'),text=input.value.trim();if(text&&await act('chat',{text})&&input.value.trim()===text)input.value=''};
 $('rulesOpen').onclick=()=>$('rules').showModal();$('rulesClose').onclick=()=>$('rules').close();
-document.addEventListener('pointerdown',audio,{passive:true});
 document.addEventListener('visibilitychange',()=>{
- if(document.hidden){window.CarromVoice?.leave();clearTimeout(timer);const p=pending;pending=null;p?.abort();if(animation!=null)cancelAnimationFrame(animation);animation=null;pointer=null;displayMine=null}
+ if(document.hidden){window.CarromVoice?.leave();clearTimeout(timer);const p=pending;pending=null;p?.abort();if(animation!=null)cancelAnimationFrame(animation);animation=null;pointer=null;displayMine=null;lastAuthority=lastVisualPuck=null}
  else{if(state?.phase==='playing')paintStart();void poll()}
 });
 window.addEventListener('pagehide',e=>{window.CarromVoice?.leave();if(!e.persisted&&room&&tg?.initData&&state?.member&&state.phase!=='finished')void send('close_page',{closeMatch:room},true).catch(()=>{})});
