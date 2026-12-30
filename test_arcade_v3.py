@@ -301,11 +301,11 @@ async def run():
     assert b.db.execute("SELECT 1 FROM group_mutes WHERE chat_id=? AND user_id=701",(E,)).fetchone()
     u=upd(I,301,f"ax:mod:id:{I}",778);await b.callback(u,ctx)
     u=upd(I,301,text="ID",reply=NS(from_user=user(704)))
-    assert await mod.handle_text(u,ctx) and "704" in u.effective_message.responses[0][0]
+    assert await mod.handle_text(u,ctx) and fb.sent[-1][0]==301 and "704" in fb.sent[-1][1] and not u.effective_message.responses
     u=upd(I,100,text="/start");ctx.args=[]
     await b.start(u,ctx)
     launch=u.effective_message.responses[-1][1]["reply_markup"]
-    assert any(x.callback_data==f"ax:mod:id:{I}" for row in launch.inline_keyboard for x in row)
+    assert not any(x.callback_data==f"ax:mod:id:{I}" for row in launch.inline_keyboard for x in row)
     assert any(x.callback_data=="gm:menu" for row in launch.inline_keyboard for x in row)
     assert {f"svc:open:{k}" for k in ("clock","calendar","morning","evening")} <= {x.callback_data for row in launch.inline_keyboard for x in row}
     ordinary=upd(E,709,text="/start");await b.start(ordinary,ctx)

@@ -114,6 +114,28 @@ async def release(bot,cid,uid,actor):
     db().execute("UPDATE automatic_role_suspensions SET restore_at=? WHERE chat_id=? AND user_id=? AND status='active'",(datetime.now(timezone.utc).isoformat(timespec="seconds"),cid,uid))
     db().commit()
     CORE["log_action"](cid,actor,"panel_unmute",str(uid))
+async def send_identity_private(bot,actor,target):
+    """Deliver a permission-checked member lookup only to the requesting actor."""
+    uname="@"+target.username if getattr(target,"username",None) else "غير متوفر"
+    try:
+        await bot.send_message(chat_id=actor,text=f"🆔 رقم العضو: {target.id}\n👤 الاسم: {name(target.full_name,target.id)}\n🔗 المستخدم: {uname}",
+                               reply_markup=kb([[btn("📋 نسخ ID",f"copy_user_id:{target.id}")]]))
+        return True
+    except Exception as exc:
+        log.info("Private member lookup unavailable (%s)",type(exc).__name__)
+        return False
+
+async def hide_legacy_group_id_button(q):
+    # Telegram inline keyboards are shared. Remove the obsolete button if
+    # someone clicks a previously sent bot menu; never republish the menu.
+    markup=getattr(getattr(q,"message",None),"reply_markup",None)
+    if not markup:return
+    rows=[[b for b in row if not (getattr(b,"callback_data",None) or "").startswith("ax:mod:id:")] for row in markup.inline_keyboard]
+    rows=[row for row in rows if row]
+    if sum(map(len,rows))==sum(map(len,markup.inline_keyboard)):return
+    try:await q.edit_message_reply_markup(reply_markup=kb(rows) if rows else None)
+    except Exception:pass
+
 async def callback(up,ctx,parts):
     q,user,chat=up.callback_query,up.effective_user,up.effective_chat
     if len(parts)<4 or not chat or not user:return await q.answer("زر غير صالح.")
@@ -122,15 +144,20 @@ async def callback(up,ctx,parts):
     except ValueError:return await q.answer("بيانات غير صحيحة.")
     private=chat.type==ChatType.PRIVATE
     if not private and (chat.type not in (ChatType.GROUP,ChatType.SUPERGROUP) or chat.id!=cid):return await q.answer("هذا الزر لقروب آخر.",show_alert=True)
+    if act=="id" and not private:
+        await hide_legacy_group_id_button(q)
     if not await allowed(ctx.bot,user.id,cid,"id" if act=="id" else "unmute"):return await q.answer("لا تملك الصلاحية لهذا القروب.",show_alert=True)
     if act=="id":
         # Per-user per-group request, expires; no public capture of unrelated replies.
         now=time.monotonic()
         for key,exp in list(PENDING.items()):
             if exp<now:PENDING.pop(key,None)
+        try:
+            await ctx.bot.send_message(chat_id=user.id,text="🪪 انتقل إلى القروب المطلوب، وردّ على رسالة العضو واكتب ID خلال 3 دقائق. يمكنك أيضًا استخدام /id بالرد على رسالته.")
+        except Exception:
+            return await q.answer("افتح البوت في الخاص واضغط «ابدأ»، ثم أعد المحاولة.",show_alert=True)
         PENDING[(cid,user.id)]=now+180
-        await q.answer("تم تجهيز الاستخراج.")
-        return await ctx.bot.send_message(chat_id=chat.id,text="🪪 انتقل إلى القروب المطلوب، وردّ على رسالة العضو واكتب ID خلال 3 دقائق. يمكنك أيضًا استخدام /id بالرد على رسالته.")
+        return await q.answer("تم تجهيز الاستخراج في الخاص.")
     if act=="list":
         try:page=max(0,int(parts[4])) if len(parts)>4 else 0
         except ValueError:return await q.answer("صفحة غير صالحة.")
@@ -165,6 +192,6 @@ async def handle_text(up,ctx):
     if not await allowed(ctx.bot,user.id,chat.id,"id"):
         PENDING.pop(key,None);return True
     PENDING.pop(key,None)
-    uname="@"+target.username if getattr(target,"username",None) else "غير متوفر"
-    await msg.reply_text(f"🆔 رقم العضو: {target.id}\n👤 الاسم: {name(target.full_name,target.id)}\n🔗 المستخدم: {uname}",reply_markup=kb([[btn("📋 نسخ ID",f"copy_user_id:{target.id}")]]))
+    if not await send_identity_private(ctx.bot,user.id,target):
+        await msg.reply_text("افتح البوت في الخاص واضغط «ابدأ»، ثم أعد المحاولة.")
     return True
