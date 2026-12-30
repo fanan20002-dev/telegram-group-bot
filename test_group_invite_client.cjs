@@ -16,19 +16,20 @@ const invite=window.ArcadeInvite,code='ABCDEFGH',url='https://t.me/example_bot?s
 const clock=()=>deep(panel,n=>n.tag==='time')[0];
 const buttons=()=>deep(panel,n=>n.tag==='button');
 assert.equal(invite.show(null),false);
-assert.equal(invite.show({code,url,left:120,remaining:2,waiting:true}),true);
-assert.equal(clock().textContent,'٠٢:٠٠');assert.equal(clock().attributes.role,'timer');
+assert.equal(invite.show({code,url,left:240,remaining:2,waiting:true}),true);
+assert.equal(clock().textContent,'٠٤:٠٠');assert.equal(clock().attributes.role,'timer');
 assert.equal(deep(panel,n=>n.tag==='input')[0].value,url);
 assert.equal(deep(panel,n=>n.tag==='output').length,0,'no code is exposed as an extra required step');
 buttons()[0].onclick();buttons()[1].onclick();assert.deepEqual(copied,[url]);
 assert.equal(new URL(shared[0]).searchParams.get('url'),url);
-time=3500;for(const fn of intervals.values())fn();assert.equal(clock().textContent,'٠١:٥٧');
-invite.show({code,url,left:115,remaining:1,waiting:true});assert.equal(clock().textContent,'٠١:٥٥');
-time+=115000;for(const fn of intervals.values())fn();assert.equal(clock().textContent,'٠٠:٠٠');assert.equal(buttons()[0].disabled,true);assert.equal(intervals.size,0);
+time=3500;for(const fn of intervals.values())fn();assert.equal(clock().textContent,'٠٣:٥٧');
+invite.show({code,url,left:235,remaining:1,waiting:true});assert.equal(clock().textContent,'٠٣:٥٥');
+time+=121000;for(const fn of intervals.values())fn();assert.equal(clock().textContent,'٠١:٥٤');assert.equal(buttons()[0].disabled,false);
+time+=114000;for(const fn of intervals.values())fn();assert.equal(clock().textContent,'٠٠:٠٠');assert.equal(buttons()[0].disabled,true);assert.equal(intervals.size,0);
 invite.show({code,url,left:30,remaining:null,waiting:false});assert.equal(clock().hidden,true);assert.equal(buttons()[0].disabled,false,'active join link remains usable');
 assert.equal(invite.show({code,url:'https://t.me.example.org/a?start=arena_j'+code,left:22,waiting:true}),false);assert.equal(panel.hidden,true);
 assert.equal(invite.show({code,url:'https://t.me/example_bot?start=arena_j12345678',left:22,waiting:true}),false);
-assert.equal(invite.show({code,url:'https://t.me/example_bot/game?startapp=j_'+code,left:120,waiting:true}),true);
+assert.equal(invite.show({code,url:'https://t.me/example_bot/game?startapp=j_'+code,left:240,waiting:true}),true);
 invite.show({code,url,left:90,remaining:null,waiting:true,used:true});assert.equal(buttons().length,0);assert.equal(clock().textContent,'٠١:٣٠');
 
 async function landing(path,start='j_ABCDEFGH'){

@@ -1,7 +1,7 @@
 """Shared rules and language for an initial real-time group invitation."""
 import time
 
-GROUP_WAIT_SECONDS = 120
+GROUP_WAIT_SECONDS = 240
 WAITING_TITLE = "بانتظار اللاعبين"
 
 

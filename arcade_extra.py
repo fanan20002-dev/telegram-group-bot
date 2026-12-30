@@ -147,7 +147,7 @@ async def snake_start(up,ctx):
     s=snake_state(chat.id,user.id,A.uidname(user));SNAKES[key]=s
     s["waiting"]=True
     if up.callback_query:await up.callback_query.answer()
-    text=f"🐍 الثعبان الجماعي — بانتظار مشارك لمدة دقيقتين.\nالمنضمّون: {s['name']}"
+    text=f"🐍 الثعبان الجماعي — بانتظار مشارك لمدة أربع دقائق.\nالمنضمّون: {s['name']}"
     markup=kb([[bn("✅ انضمام",f"ax:n:{s['id']}:wait:join")],[bn("⏹ إيقاف اللعبة",f"ax:n:{s['id']}:stop:end")]])
     try:msg=await ctx.bot.send_message(chat_id=chat.id,text=text,reply_markup=markup)
     except Exception:
@@ -162,7 +162,7 @@ async def snake_start(up,ctx):
         except asyncio.CancelledError:pass
         except Exception:log.debug("Snake waiting card unavailable")
     s["wait_task"]=asyncio.create_task(expiry())
-    await A.group.announce_join(ctx.bot,chat.id,msg,"الثعبان",s["name"],"اضغط «انضمام» من رسالة الانتظار خلال دقيقتين.")
+    await A.group.announce_join(ctx.bot,chat.id,msg,"الثعبان",s["name"],"اضغط «انضمام» من رسالة الانتظار خلال أربع دقائق.")
 async def snake_callback(up,ctx,parts):
     chat,user,q=up.effective_chat,up.effective_user,up.callback_query
     if not A.groupchat(chat) or not user or user.is_bot or not A.enabled(chat.id):return await q.answer("الألعاب غير متاحة.",show_alert=True)
@@ -325,7 +325,7 @@ def baloot_public(m,text=""):
     teams=" | ".join(f"الفريق {i+1}: "+(" و ".join(seat_name(m,j) for j in range(i,len(m["players"]),2))) for i in range(min(2,len(m["players"]))))
     base=f"🃏 البلوت — {len(m['players'])}/4\n{teams}\n"
     if m["phase"]=="lobby":
-        return base+"\nأربعة لاعبين، فريقان. مهلة الانضمام دقيقتان من فتح الانتظار. افتح محادثة البوت الخاصة واضغط /start أولًا، ثم انضم. الأوراق خاصة.\nنسخة ترفيهية: صن أو حكم، احتساب الأكلات، الوصول إلى 152، دون مشاريع أو مضاعفات عدا البلوت.",kb([[bn("✅ انضمام",baloot_key(m,"join"))],[bn("↩️ مغادرة الانتظار",baloot_key(m,"quit")),bn("⏹ إيقاف اللعبة",baloot_key(m,"stop"))]])
+        return base+"\nأربعة لاعبين، فريقان. مهلة الانضمام أربع دقائق من فتح الانتظار. افتح محادثة البوت الخاصة واضغط /start أولًا، ثم انضم. الأوراق خاصة.\nنسخة ترفيهية: صن أو حكم، احتساب الأكلات، الوصول إلى 152، دون مشاريع أو مضاعفات عدا البلوت.",kb([[bn("✅ انضمام",baloot_key(m,"join"))],[bn("↩️ مغادرة الانتظار",baloot_key(m,"quit")),bn("⏹ إيقاف اللعبة",baloot_key(m,"stop"))]])
     base+=f"الجولة {m['round_no']} | {m['scores'][0]} — {m['scores'][1]}\n"
     if text:base+=text+"\n"
     if m["phase"]=="bid":
@@ -376,7 +376,7 @@ async def baloot_start(up,ctx):
         text,markup=baloot_public(m);msg=await ctx.bot.send_message(chat_id=chat.id,text=text,reply_markup=markup);m["mid"]=msg.message_id
         m["join_deadline"]=time.monotonic()+A.group.GROUP_JOIN_SECONDS
         baloot_arm(m,A.group.GROUP_JOIN_SECONDS)
-        await A.group.announce_join(ctx.bot,chat.id,msg,"البلوت",A.uidname(user),"افتح البوت في الخاص واضغط /start، ثم اضغط «انضمام» خلال دقيقتين.")
+        await A.group.announce_join(ctx.bot,chat.id,msg,"البلوت",A.uidname(user),"افتح البوت في الخاص واضغط /start، ثم اضغط «انضمام» خلال أربع دقائق.")
     except Exception:baloot_remove(m);raise
 async def baloot_callback(up,ctx,parts):
     q,user,chat=up.callback_query,up.effective_user,up.effective_chat

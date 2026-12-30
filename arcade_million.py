@@ -209,7 +209,7 @@ async def start(up,ctx):
             try:await up.callback_query.answer()
             except BadRequest:pass
         # Only the invitation and result are public; consent and play are in the app.
-        sent=await send_card(s,"lobby",f"💰 مسابقة المليون · {waiting.WAITING_TITLE}\nمواجهة بين لاعبين | ٢٥ سؤالًا. وافق خلال دقيقتين؛ تبدأ عند انضمام اللاعبين. الجوائز افتراضية فقط.",live.invitation(s,"million"));s["mid"]=sent.message_id
+        sent=await send_card(s,"lobby",f"💰 مسابقة المليون · {waiting.WAITING_TITLE}\nمواجهة بين لاعبين | ٢٥ سؤالًا. وافق خلال أربع دقائق؛ تبدأ عند انضمام اللاعبين. الجوائز افتراضية فقط.",live.invitation(s,"million"));s["mid"]=sent.message_id
         delay=waiting.duration(s,60);s["deadline"]=time.monotonic()+delay
         arm(s,delay,begin)
     except Exception:drop(cid);raise

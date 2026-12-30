@@ -30,7 +30,7 @@ window.ArcadeInvite=(()=>{
  function duration(invite){
   if(invite.waiting!==true)return null;
   const raw=invite.left;
-  return Number.isFinite(raw)?Math.max(0,Math.min(120,raw)):null;
+  return Number.isFinite(raw)?Math.max(0,Math.min(240,raw)):null;
  }
  function expired(){return deadline!==null&&deadline<=performance.now()}
  function tick(){

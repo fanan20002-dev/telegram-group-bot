@@ -360,9 +360,9 @@ class BankTests(unittest.IsolatedAsyncioTestCase):
         await self.play(1)
         self.assertEqual(self.recorded,[])
 
-    async def test_group_waits_two_minutes_and_auto_starts_at_two_players(self):
+    async def test_group_waits_four_minutes_and_auto_starts_at_two_players(self):
         await self.begin()
-        self.assertAlmostEqual(self.s["deadline"]-time.monotonic(),120,delta=1)
+        self.assertAlmostEqual(self.s["deadline"]-time.monotonic(),240,delta=1)
         self.assertEqual((await self.play(1))["phase"],"lobby")
         self.assertIn("بانتظار اللاعبين",self.bot.last_message["text"])
         self.assertEqual((await self.play(2,"join"))["phase"],"reading")

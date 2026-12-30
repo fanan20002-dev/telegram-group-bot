@@ -37,12 +37,13 @@ class SealGroupTest(unittest.TestCase):
         room=self.run_action(1,"create")["sealRoom"]
         self.assertEqual(self.run_action(1,"create")["sealRoom"],room)
         host=self.run_action(1,"state",room=room)["sealState"]
-        self.assertEqual(host["left"],120)
+        self.assertEqual(host["left"],240)
         self.assertEqual(host["invite"]["url"],"https://t.me/TestSealBot?start=lounge_seal_"+room)
         with self.assertRaises(Denied):
             self.run_action(2,"state",cid=-6,room=room)
         with self.assertRaises(Denied):
             self.run_action(2,"chat",room=room,text="Guest")
+        self.now+=121  # invitation must remain valid after the old two-minute cutoff
         hunter=self.run_action(2,"state",room=room)["sealState"]
         self.assertEqual(hunter["phase"],"playing")
         self.assertEqual(hunter["role"],"hunter")
@@ -71,7 +72,7 @@ class SealGroupTest(unittest.TestCase):
 
     def test_expired_and_cancelled_never_score(self):
         room=self.run_action(1,"create")["sealRoom"]
-        self.now+=120
+        self.now+=240
         with self.assertRaises(Denied):
             self.run_action(2,"state",room=room)
         state=self.run_action(1,"state",room=room)["sealState"]
