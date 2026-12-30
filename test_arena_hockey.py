@@ -58,6 +58,72 @@ class Physics(unittest.TestCase):
         for _ in range(3):phys.step(world)
         self.assertGreater(world["puck"][2],0.)
 
+    def test_moving_puck_grazes_stationary_mallet_continuously(self):
+        world=phys.new(2);world["serve"]=0
+        # Both endpoints are outside the stationary circle, but the puck
+        # crosses the near-tangent chord at full speed within a tick.
+        world["paddles"][0]=[200.,200.,0.,0.]
+        world["targets"][0]=[200.,200.]
+        world["puck"]=[190.,268.5,2400.,0.]
+        phys.step(world)
+        self.assertGreater(world["contact"],0)
+        self.assertGreater(world["puck"][3],0.)
+        self.assertGreaterEqual(math.dist(world["puck"][:2],world["paddles"][0][:2]),phys.CONTACT-.1)
+
+    def test_moving_mallet_grazes_stationary_disc_continuously(self):
+        world=phys.new(2);world["serve"]=0
+        world["paddles"][0]=[200.,200.,0.,0.]
+        world["targets"][0]=[400.,200.]
+        world["puck"]=[210.,268.5,0.,0.]
+        phys.step(world)
+        self.assertGreater(world["hit"],0)
+        self.assertGreater(math.hypot(*world["puck"][2:]),100.)
+        self.assertGreaterEqual(math.dist(world["puck"][:2],world["paddles"][0][:2]),phys.CONTACT-.1)
+
+    def test_high_speed_puck_repeated_head_on_blocks(self):
+        for px,py,direction in [(180,270,-1),(820,270,1)]:
+            world=phys.new(2);world["serve"]=0
+            world["puck"]=[px-direction*175.,py,direction*phys.MAX_PUCK_SPEED,0.]
+            for _ in range(8):phys.step(world)
+            self.assertGreater(world["hit"],0)
+            self.assertLess(world["puck"][2]*direction,0.)
+            self.assertEqual(world["score"],[0,0])
+            for pad in world["paddles"]:
+                self.assertGreaterEqual(math.dist(world["puck"][:2],pad[:2]),phys.CONTACT-.1)
+
+    def test_fast_mallet_pressing_disc_against_closed_rail_never_overlaps(self):
+        world=phys.new(2);world["serve"]=0
+        world["paddles"][0]=[110.,100.,0.,0.]
+        world["targets"][0]=[45.,100.]
+        world["puck"]=[24.,100.,0.,0.]
+        for _ in range(30):
+            phys.step(world)
+            self.assertGreaterEqual(math.dist(world["puck"][:2],world["paddles"][0][:2]),phys.CONTACT-.1)
+            self.assertEqual(world["score"],[0,0])
+
+    def test_serve_pause_does_not_allow_mallet_covering_centre(self):
+        world=phys.new(2)
+        phys.control(world,0,phys.W/2,phys.H/2)
+        phys.control(world,1,phys.W/2,phys.H/2)
+        for _ in range(90):
+            phys.step(world)
+            for pad in world["paddles"]:
+                self.assertGreaterEqual(math.dist(world["puck"][:2],pad[:2]),phys.CONTACT-.1)
+        self.assertGreater(world["serve"],0)
+        self.assertEqual(world["score"],[0,0])
+
+    def test_random_four_player_sweeps_no_interpenetration(self):
+        import random
+        rng=random.Random(349)
+        world=phys.new(4)
+        for tick in range(12000):
+            if tick%8==0:
+                for slot in range(4):phys.control(world,slot,rng.uniform(0,phys.W),rng.uniform(0,phys.H))
+            phys.step(world)
+            self.assertFalse(phys.overlaps(*world["puck"][:2],world["paddles"],margin=phys.CONTACT-.1))
+        self.assertGreater(world["hit"],100)
+        self.assertGreater(sum(world["score"]),0)
+
     def test_four_disjoint_areas_and_finite_only(self):
         world=phys.new(4)
         for slot in range(4):
