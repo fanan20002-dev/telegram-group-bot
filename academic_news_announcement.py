@@ -21,11 +21,11 @@ ANNOUNCEMENT = """🔴 <b>خبر | إعلان صدور التقويم الجام
 ━━━━━━━━━━━━━━━
 🟢 <b>المواعيد المتاحة حاليًا</b>
 
-▪️ <b>طلب نقطة الخروج (الدبلوم المشارك)</b>
+🎓 <b>طلب نقطة الخروج (الدبلوم المشارك)</b>
 ميلادي: <b>٢٠٢٦/١٢/٢٠م إلى ٢٠٢٧/٠١/٢٠م</b>
 هجري: <b>١٤٤٨/٠٧/١١هـ إلى ١٤٤٨/٠٨/١٢هـ</b>
 
-▪️ <b>طلبات العودة للدراسة</b>
+🔄 <b>طلبات العودة للدراسة</b>
 للمؤجلين والمعتذرين والمنقطعين.
 ميلادي: <b>٢٠٢٦/١٢/٢٧م إلى ٢٠٢٧/٠١/١٤م</b>
 هجري: <b>١٤٤٨/٠٧/١٨هـ إلى ١٤٤٨/٠٨/٠٦هـ</b>
@@ -33,16 +33,16 @@ ANNOUNCEMENT = """🔴 <b>خبر | إعلان صدور التقويم الجام
 ━━━━━━━━━━━━━━━
 📅 <b>المواعيد القادمة</b>
 
-▪️ <b>تغيير التخصص، وتأجيل الدراسة، وطلب فرصة إضافية لمن لديه ٣ إنذارات أكاديمية</b>
+📝 <b>تغيير التخصص، وتأجيل الدراسة، وطلب فرصة إضافية لمن لديه ٣ إنذارات أكاديمية</b>
 ميلادي: <b>٢٠٢٧/٠١/٠٣م إلى ٢٠٢٧/٠١/١٤م</b>
 هجري: <b>١٤٤٨/٠٧/٢٥هـ إلى ١٤٤٨/٠٨/٠٦هـ</b>
 
-▪️ <b>تسجيل المقررات الدراسية</b>
+📋 <b>تسجيل المقررات الدراسية</b>
 ميلادي: <b>٢٠٢٧/٠١/١٠م إلى ٢٠٢٧/٠١/١٤م</b>
 هجري: <b>١٤٤٨/٠٨/٠٢هـ إلى ١٤٤٨/٠٨/٠٦هـ</b>
 ⏰ يبدأ الأحد الساعة ٦ مساءً وينتهي الخميس الساعة ٦ مساءً.
 
-▪️ <b>طلب الإعفاء من الرسوم للمشمولين بالضمان الاجتماعي</b>
+💳 <b>طلب الإعفاء من الرسوم للمشمولين بالضمان الاجتماعي</b>
 ميلادي: <b>٢٠٢٧/٠١/١٠م إلى ٢٠٢٧/٠١/١٤م</b>
 هجري: <b>١٤٤٨/٠٨/٠٢هـ إلى ١٤٤٨/٠٨/٠٦هـ</b>
 
@@ -51,15 +51,15 @@ ANNOUNCEMENT = """🔴 <b>خبر | إعلان صدور التقويم الجام
 ميلادي: <b>٢٠٢٧/٠١/١٧م</b>
 هجري: <b>١٤٤٨/٠٨/٠٩هـ</b>
 
-▪️ <b>طلبات الانسحاب والاعتذار مع استرداد ١٠٠٪ من الرسوم</b>
+🔙 <b>طلبات الانسحاب والاعتذار مع استرداد ١٠٠٪ من الرسوم</b>
 ميلادي: <b>٢٠٢٧/٠١/١٧م إلى ٢٠٢٧/٠٢/٠٤م</b>
 هجري: <b>١٤٤٨/٠٨/٠٩هـ إلى ١٤٤٨/٠٨/٢٧هـ</b>
 
-▪️ <b>اختيار مراكز الاختبارات النهائية</b>
+🏫 <b>اختيار مراكز الاختبارات النهائية</b>
 ميلادي: <b>٢٠٢٧/٠١/١٧م إلى ٢٠٢٧/٠٢/٠٧م</b>
 هجري: <b>١٤٤٨/٠٨/٠٩هـ إلى ١٤٤٨/٠٨/٣٠هـ</b>
 
-▪️ <b>تعبئة نماذج الخريجين المتوقع تخرجهم</b>
+🎓 <b>تعبئة نماذج الخريجين المتوقع تخرجهم</b>
 ميلادي: <b>٢٠٢٧/٠١/١٧م إلى ٢٠٢٧/٠٣/٠٤م</b>
 هجري: <b>١٤٤٨/٠٨/٠٩هـ إلى ١٤٤٨/٠٩/٢٥هـ</b>
 
@@ -201,7 +201,7 @@ async def _edit_published_news(bot, db):
         db.execute("""CREATE TABLE IF NOT EXISTS academic_news_edit_receipts(
             edit_id TEXT NOT NULL, chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL,
             status TEXT NOT NULL, PRIMARY KEY(edit_id,chat_id,message_id)) WITHOUT ROWID""")
-    edit_id = "bold-dates-20261230"
+    edit_id = "title-icons-20261230"
     rows = db.execute("""SELECT a.chat_id,a.message_id,COALESCE(e.is_external,0)
         FROM academic_news_receipts a LEFT JOIN external_group_control e ON e.chat_id=a.chat_id
         WHERE a.run_key=? AND a.status='sent' AND a.message_id IS NOT NULL ORDER BY a.chat_id""",
@@ -232,5 +232,5 @@ async def _edit_published_news(bot, db):
                        (edit_id,cid,mid,status))
         counts[("outside" if external else "inside") if status=="updated" else status]+=1
         await asyncio.sleep(.7)
-    LOG.info("Academic news bold dates complete intended=%d inside=%d outside=%d failed=%d unknown=%d pending=%d",
+    LOG.info("Academic news title icons complete intended=%d inside=%d outside=%d failed=%d unknown=%d pending=%d",
              len(rows),counts["inside"],counts["outside"],counts["failed"],counts["unknown"],counts["pending"])
