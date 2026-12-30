@@ -7,7 +7,7 @@ import logging
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import BadRequest, Forbidden, RetryAfter
 
-RUN_KEY = "academic-news-approved-20261230T122040Z"
+CAMPAIGN_ID = "academic-news-approved-20261230T122040Z"
 EXPIRES = datetime(2026, 12, 30, 13, 30, tzinfo=timezone.utc)
 LOG = logging.getLogger("groupbot.academic_news")
 
@@ -105,7 +105,7 @@ async def publish(bot, db):
     try:
         await _publish(bot, db)
     except Exception as exc:
-        LOG.error("Academic news delivery run=%s stopped error_type=%s", RUN_KEY, type(exc).__name__)
+        LOG.error("Academic news delivery run=%s stopped error_type=%s", CAMPAIGN_ID, type(exc).__name__)
 
 
 async def _publish(bot, db):
@@ -113,7 +113,7 @@ async def _publish(bot, db):
         return
     me = await bot.get_me()
     if (me.username or "").lower() != "khaled211_bot":
-        LOG.error("Academic news delivery run=%s identity_mismatch", RUN_KEY)
+        LOG.error("Academic news delivery run=%s identity_mismatch", CAMPAIGN_ID)
         return
     # Match the existing recurring announcement's active group scope, excluding channels.
     candidates = {
@@ -126,33 +126,33 @@ async def _publish(bot, db):
         ).fetchall() if int(cid) < 0
     }
     if not candidates:
-        LOG.info("Academic news delivery run=%s empty", RUN_KEY)
+        LOG.info("Academic news delivery run=%s empty", CAMPAIGN_ID)
         return
     # Durable campaign-level claim ensures a restart never resends a possibly received post.
     with _transaction(db):
         db.execute("CREATE TABLE IF NOT EXISTS bot_ad_manual_runs(ad_date TEXT PRIMARY KEY, claimed_at TEXT NOT NULL)")
         claim = db.execute(
             "INSERT OR IGNORE INTO bot_ad_manual_runs(ad_date,claimed_at) VALUES(?,?)",
-            (RUN_KEY, _utc().isoformat()),
+            (CAMPAIGN_ID, _utc().isoformat()),
         )
         if claim.rowcount != 1:
             prior = {}
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='academic_news_receipts'").fetchone():
                 prior = {int(cid): (status, mid) for cid, status, mid in db.execute(
-                    "SELECT chat_id,status,message_id FROM academic_news_receipts WHERE run_key=?", (RUN_KEY,)
+                    "SELECT chat_id,status,message_id FROM academic_news_receipts WHERE run_key=?", (CAMPAIGN_ID,)
                 ).fetchall()}
             inside = sum(1 for cid, (status, mid) in prior.items() if cid in candidates and not candidates[cid] and status == "sent" and mid is not None)
             outside = sum(1 for cid, (status, mid) in prior.items() if cid in candidates and candidates[cid] and status == "sent" and mid is not None)
             LOG.info(
                 "Academic news delivery run=%s prior_receipts intended=%d inside=%d outside=%d failed=%d unknown=%d unreconciled=%d",
-                RUN_KEY, len(candidates), inside, outside, sum(x[0]=="failed" for x in prior.values()),
+                CAMPAIGN_ID, len(candidates), inside, outside, sum(x[0]=="failed" for x in prior.values()),
                 sum(x[0]=="unknown" for x in prior.values()), len(set(candidates)-set(prior)),
             )
             return
         db.execute("""CREATE TABLE IF NOT EXISTS academic_news_receipts(
             run_key TEXT NOT NULL, chat_id INTEGER NOT NULL, status TEXT NOT NULL, message_id INTEGER,
             PRIMARY KEY(run_key,chat_id)) WITHOUT ROWID""")
-    LOG.info("Academic news delivery run=%s claimed intended=%d", RUN_KEY, len(candidates))
+    LOG.info("Academic news delivery run=%s claimed intended=%d", CAMPAIGN_ID, len(candidates))
     counts = {"inside": 0, "outside": 0, "failed": 0, "unknown": 0, "skipped": 0}
     for chat_id, outside in sorted(candidates.items()):
         if _utc() >= EXPIRES:
@@ -185,9 +185,9 @@ async def _publish(bot, db):
             counts["unknown"] += 1
         with _transaction(db):
             db.execute("INSERT INTO academic_news_receipts VALUES(?,?,?,?)",
-                       (RUN_KEY, chat_id, status, result_id))
+                       (CAMPAIGN_ID, chat_id, status, result_id))
         await asyncio.sleep(.7)
     LOG.info(
         "Academic news delivery run=%s complete intended=%d inside=%d outside=%d failed=%d unknown=%d skipped=%d",
-        RUN_KEY,len(candidates),counts["inside"], counts["outside"], counts["failed"], counts["unknown"], counts["skipped"],
+        CAMPAIGN_ID,len(candidates),counts["inside"], counts["outside"], counts["failed"], counts["unknown"], counts["skipped"],
     )
