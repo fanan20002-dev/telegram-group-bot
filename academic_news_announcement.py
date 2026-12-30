@@ -1,0 +1,193 @@
+"""One academic news publication explicitly requested on 30 Dec 2026."""
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import asyncio
+import logging
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.error import BadRequest, Forbidden, RetryAfter
+
+RUN_KEY = "academic-news-approved-20261230T122040Z"
+EXPIRES = datetime(2026, 12, 30, 13, 30, tzinfo=timezone.utc)
+LOG = logging.getLogger("groupbot.academic_news")
+
+ANNOUNCEMENT = """🔴 <b>خبر | إعلان صدور التقويم الجامعي</b>
+
+🎓 <b>جامعة الملك فيصل</b>
+التعليم عن بُعد – الفصل الدراسي الثاني لعام ١٤٤٨هـ
+
+أُعلن التقويم الجامعي للفصل القادم. إليكم أبرز المواعيد الأكاديمية خلال الشهر المقبل، مرتبة بالتاريخ الهجري والميلادي:
+
+━━━━━━━━━━━━━━━
+🟢 <b>المواعيد المتاحة حاليًا</b>
+
+▪️ <b>طلب نقطة الخروج (الدبلوم المشارك)</b>
+١١ رجب – ١٢ شعبان ١٤٤٨هـ
+٢٠ ديسمبر ٢٠٢٦ – ٢٠ يناير ٢٠٢٧م.
+
+▪️ <b>طلبات العودة للدراسة</b>
+للمؤجلين والمعتذرين والمنقطعين.
+١٨ رجب – ٦ شعبان ١٤٤٨هـ
+٢٧ ديسمبر ٢٠٢٦ – ١٤ يناير ٢٠٢٧م.
+
+━━━━━━━━━━━━━━━
+📅 <b>المواعيد القادمة</b>
+
+▪️ <b>تغيير التخصص، وتأجيل الدراسة، وطلب فرصة إضافية لمن لديه ٣ إنذارات أكاديمية</b>
+٢٥ رجب – ٦ شعبان ١٤٤٨هـ
+٣ – ١٤ يناير ٢٠٢٧م.
+
+▪️ <b>تسجيل المقررات الدراسية</b>
+٢ – ٦ شعبان ١٤٤٨هـ
+١٠ – ١٤ يناير ٢٠٢٧م.
+⏰ يبدأ الأحد الساعة ٦ مساءً وينتهي الخميس الساعة ٦ مساءً.
+
+▪️ <b>طلب الإعفاء من الرسوم للمشمولين بالضمان الاجتماعي</b>
+٢ – ٦ شعبان ١٤٤٨هـ
+١٠ – ١٤ يناير ٢٠٢٧م.
+
+📚 <b>بداية الدراسة للفصل الثاني</b>
+الأحد ٩ شعبان ١٤٤٨هـ
+الموافق ١٧ يناير ٢٠٢٧م.
+
+▪️ <b>طلبات الانسحاب والاعتذار مع استرداد ١٠٠٪ من الرسوم</b>
+٩ – ٢٧ شعبان ١٤٤٨هـ
+١٧ يناير – ٤ فبراير ٢٠٢٧م.
+
+▪️ <b>اختيار مراكز الاختبارات النهائية</b>
+٩ – ٣٠ شعبان ١٤٤٨هـ
+١٧ يناير – ٧ فبراير ٢٠٢٧م.
+
+▪️ <b>تعبئة نماذج الخريجين المتوقع تخرجهم</b>
+٩ شعبان – ٢٥ رمضان ١٤٤٨هـ
+١٧ يناير – ٤ مارس ٢٠٢٧م.
+
+━━━━━━━━━━━━━━━
+نتمنى للجميع فصلًا دراسيًا موفقًا ومليئًا بالنجاح 🌷
+
+المصدر: التقويم الرسمي لجامعة الملك فيصل.
+يمكن متابعة المواعيد والتحديثات مباشرة من التقويم الجامعي داخل التطبيقات التفاعلية لبوت درع القروبات."""
+BUTTONS = InlineKeyboardMarkup([
+    [InlineKeyboardButton("📅 التقويم الجامعي الرسمي", url="https://www.kfu.edu.sa/ar/Deans/E-Learning/Documents/Interactive_Calender/calander_1448_term.html")],
+    [InlineKeyboardButton("📱 التطبيقات التفاعلية", url="https://t.me/khaled211_bot?start=apps")],
+])
+
+
+@contextmanager
+def _transaction(db):
+    # The production SQLite facade forwards methods, not magic methods.
+    try:
+        yield
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+
+
+def _utc():
+    return datetime.now(timezone.utc)
+
+
+async def _rate_limited(call, **kwargs):
+    for attempt in range(3):
+        try:
+            return await call(**kwargs)
+        except RetryAfter as exc:
+            delay = exc.retry_after
+            if hasattr(delay, "total_seconds"):
+                delay = delay.total_seconds()
+            if attempt == 2 or delay > 60 or _utc().timestamp() + delay + 1 >= EXPIRES.timestamp():
+                raise
+            await asyncio.sleep(float(delay) + 1)
+
+
+async def publish(bot, db):
+    try:
+        await _publish(bot, db)
+    except Exception as exc:
+        LOG.error("Academic news delivery run=%s stopped error_type=%s", RUN_KEY, type(exc).__name__)
+
+
+async def _publish(bot, db):
+    if _utc() >= EXPIRES:
+        return
+    me = await bot.get_me()
+    if (me.username or "").lower() != "khaled211_bot":
+        LOG.error("Academic news delivery run=%s identity_mismatch", RUN_KEY)
+        return
+    # Match the existing recurring announcement's active group scope, excluding channels.
+    candidates = {
+        int(cid): int(ext) for cid, ext in db.execute(
+            """SELECT e.chat_id, e.is_external
+               FROM external_group_control e
+               LEFT JOIN watched_groups w ON w.chat_id=e.chat_id
+               WHERE e.is_external IN (0,1) AND e.is_member=1 AND e.enabled=1
+                 AND (e.is_external=1 OR w.chat_id IS NOT NULL)"""
+        ).fetchall() if int(cid) < 0
+    }
+    if not candidates:
+        LOG.info("Academic news delivery run=%s empty", RUN_KEY)
+        return
+    # Durable campaign-level claim ensures a restart never resends a possibly received post.
+    with _transaction(db):
+        db.execute("CREATE TABLE IF NOT EXISTS bot_ad_manual_runs(ad_date TEXT PRIMARY KEY, claimed_at TEXT NOT NULL)")
+        claim = db.execute(
+            "INSERT OR IGNORE INTO bot_ad_manual_runs(ad_date,claimed_at) VALUES(?,?)",
+            (RUN_KEY, _utc().isoformat()),
+        )
+        if claim.rowcount != 1:
+            prior = {}
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='academic_news_receipts'").fetchone():
+                prior = {int(cid): (status, mid) for cid, status, mid in db.execute(
+                    "SELECT chat_id,status,message_id FROM academic_news_receipts WHERE run_key=?", (RUN_KEY,)
+                ).fetchall()}
+            inside = sum(1 for cid, (status, mid) in prior.items() if cid in candidates and not candidates[cid] and status == "sent" and mid is not None)
+            outside = sum(1 for cid, (status, mid) in prior.items() if cid in candidates and candidates[cid] and status == "sent" and mid is not None)
+            LOG.info(
+                "Academic news delivery run=%s prior_receipts intended=%d inside=%d outside=%d failed=%d unknown=%d unreconciled=%d",
+                RUN_KEY, len(candidates), inside, outside, sum(x[0]=="failed" for x in prior.values()),
+                sum(x[0]=="unknown" for x in prior.values()), len(set(candidates)-set(prior)),
+            )
+            return
+        db.execute("""CREATE TABLE IF NOT EXISTS academic_news_receipts(
+            run_key TEXT NOT NULL, chat_id INTEGER NOT NULL, status TEXT NOT NULL, message_id INTEGER,
+            PRIMARY KEY(run_key,chat_id)) WITHOUT ROWID""")
+    LOG.info("Academic news delivery run=%s claimed intended=%d", RUN_KEY, len(candidates))
+    counts = {"inside": 0, "outside": 0, "failed": 0, "unknown": 0, "skipped": 0}
+    for chat_id, outside in sorted(candidates.items()):
+        if _utc() >= EXPIRES:
+            counts["skipped"] += 1
+            continue
+        # Actual Telegram posting permission is checked in each selected group.
+        try:
+            member = await _rate_limited(bot.get_chat_member, chat_id=chat_id, user_id=me.id)
+            if member.status not in ("administrator", "creator"):
+                counts["skipped"] += 1
+                continue
+        except Exception:
+            counts["skipped"] += 1
+            continue
+        result_id = None
+        try:
+            result = await _rate_limited(bot.send_message,
+                chat_id=chat_id, text=ANNOUNCEMENT, parse_mode="HTML",
+                disable_web_page_preview=True, reply_markup=BUTTONS,
+            )
+            result_id = result.message_id
+            status = "sent"
+            counts["outside" if outside else "inside"] += 1
+        except (BadRequest, Forbidden, RetryAfter):
+            status = "failed"
+            counts["failed"] += 1
+        except Exception:
+            # No retry if transport/result was ambiguous.
+            status = "unknown"
+            counts["unknown"] += 1
+        with _transaction(db):
+            db.execute("INSERT INTO academic_news_receipts VALUES(?,?,?,?)",
+                       (RUN_KEY, chat_id, status, result_id))
+        await asyncio.sleep(.7)
+    LOG.info(
+        "Academic news delivery run=%s complete intended=%d inside=%d outside=%d failed=%d unknown=%d skipped=%d",
+        RUN_KEY,len(candidates),counts["inside"], counts["outside"], counts["failed"], counts["unknown"], counts["skipped"],
+    )
