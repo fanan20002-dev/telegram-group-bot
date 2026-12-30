@@ -20338,11 +20338,15 @@ async def global_ban_enforcement_worker(app):
             for target_id, scope in bans:
                 if scope == "selected":
                     group_ids = [int(r[0]) for r in db.execute("SELECT chat_id FROM global_ban_groups WHERE user_id=?", (target_id,)).fetchall()]
+                elif scope == "internal":
+                    group_ids = internal_group_ids()
                 else:
                     group_ids = [int(r[0]) for r in db.execute("""SELECT chat_id FROM watched_groups
                         UNION SELECT chat_id FROM external_group_control WHERE is_external=1 AND is_member=1
                         ORDER BY chat_id""").fetchall()]
                 for cid in group_ids:
+                    if not global_ban_applies(target_id, cid):
+                        continue
                     attempt = db.execute("SELECT status,attempted_at FROM global_ban_attempts WHERE user_id=? AND chat_id=?", (target_id,cid)).fetchone()
                     if attempt and attempt[0] == "success":
                         continue
@@ -20373,7 +20377,11 @@ async def global_ban_enforcement_worker(app):
                         elif target_status in ("creator", "administrator"):
                             raise RuntimeError("العضو مالك أو مشرف ولا يمكن حظره")
                         else:
-                            await app.bot.ban_chat_member(chat_id=cid, user_id=int(target_id))
+                            if not global_ban_applies(target_id, cid):
+                                continue
+                            banned = await app.bot.ban_chat_member(chat_id=cid, user_id=int(target_id))
+                            if not banned:
+                                raise RuntimeError("لم يؤكد تيليجرام الحظر")
                             status_value, error_value = "success", ""
                             log_action(cid, int(target_id), "global_ban_retry_success", "reapplied active global ban")
                     except asyncio.CancelledError:
@@ -20381,9 +20389,17 @@ async def global_ban_enforcement_worker(app):
                     except Exception as exc:
                         error_value = str(exc).replace("\n", " ")[:180] or type(exc).__name__
                         log.debug("Global ban retry pending chat=%s target=%s: %s", cid, target_id, exc)
+                    if status_value == "success" and scope == "internal":
+                        db.execute("""UPDATE join_request_events SET status='blocked_global_ban',
+                            decided_at=?,decided_by=? WHERE chat_id=? AND user_id=? AND status='pending'""",
+                            (now(),OWNER_ID,cid,target_id))
                     db.execute("INSERT OR REPLACE INTO global_ban_attempts(user_id,chat_id,status,error,attempted_at) VALUES(?,?,?,?,?)", (target_id,cid,status_value,error_value,now()))
                     db.commit()
                     await asyncio.sleep(0.15)
+            token=app.bot_data.get("_internal_join_block_operation")
+            if token:
+                from internal_join_block import report
+                report(db, token, internal_group_ids())
             await asyncio.sleep(300)
         except asyncio.CancelledError:
             raise
@@ -20877,9 +20893,16 @@ async def post_init(app):
     arcade_v3.live.bind(arcade_v3, app.bot)
     arcade_v3.extra.bind_bot(app.bot)
     try:
-        await app.bot.get_me()
+        identity = await app.bot.get_me()
         db.execute("SELECT 1").fetchone()
         HEALTH_RUNTIME_READY = bool(OWNER_ID)
+        if HEALTH_RUNTIME_READY and (identity.username or "").lower() == "khaled211_bot":
+            from internal_join_block import register_request
+            try:
+                app.bot_data["_internal_join_block_operation"] = register_request(
+                    db, int(OWNER_ID), int(identity.id), os.environ.get("INTERNAL_JOIN_BLOCK_REQUEST", ""), internal_group_ids())
+            except Exception:
+                log.exception("Internal join block registration failed")
         if not OWNER_ID:
             log.error("Health check is not ready: OWNER_ID is not configured.")
     except Exception:
