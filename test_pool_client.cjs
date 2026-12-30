@@ -41,6 +41,14 @@ const idle=()=>new Promise(r=>setImmediate(r))
  el('computer').onclick();await idle();test.equal(el('game').hidden,false);test.equal(el('theirName').textContent,'الكمبيوتر');test.equal(el('gamePlayerCount').textContent,'عدد اللاعبين: ١')
  jobs.shift()(now);test.ok(painted.includes('arc'));const paints=painted.length; test.equal(jobs.length,0,'do not schedule an idle animation loop')
  test.equal(el('viewAngle').value,'90')
+ x.compactFixture={encoding:'delta1',frames:[[[0,2,3],[8,4,5]],[[0,7,8]],[[8]],[]]};
+ test.deepEqual(JSON.parse(JSON.stringify(vm.runInContext('expandMotion(compactFixture).frames',x))),[[[0,2,3],[8,4,5]],[[0,7,8],[8,4,5]],[[0,7,8]],[[0,7,8]]]);
+ test.equal(vm.runInContext("pollDelay({phase:'ready',turn:false})",x),500);
+ const [ax,ay]=vm.runInContext('projected(getCamera(),340,195)',x);
+ el('table').onpointerdown({clientX:ax,clientY:ay,pointerId:99});
+ test.ok(Number(el('angle').value)<0,'aim reacts on down, not only release');
+ el('table').onpointerup({clientX:ax,clientY:ay,pointerId:99});
+
  for(const [degrees,zoom] of [[0,1],[90,1],[135,1.6],[180,2.2]]){
   const check=vm.runInContext(`(()=>{const m=cameraMatrix(380,500,${degrees},${zoom},18,-60);return cameraWorld(m,...projected(m,310,220))})()`,x)
   test.ok(Math.abs(check[0]-310)<1e-7&&Math.abs(check[1]-220)<1e-7)
@@ -64,7 +72,7 @@ const idle=()=>new Promise(r=>setImmediate(r))
  el('shoot').onclick();test.equal(el('shoot').textContent,'جارٍ التسديد…');test.equal(stalledSignal.aborted,true);await idle();
  releaseRead();await idle();stalled=false;
  test.equal(el('myPots').textContent,'٢ كرة');test.equal(el('theirPots').textContent,'١ كرة');
- test.equal(hits.length,1);test.equal(hits[0].rev,2);test.ok(Math.abs(hits[0].angle-angleChosen*Math.PI/180)<1e-8);test.ok(hits[0].power>=.08)
+ test.equal(hits.length,1);test.equal(hits[0].rev,2);test.equal(hits[0].motionEncoding,'delta1');test.ok(Math.abs(hits[0].angle-angleChosen*Math.PI/180)<1e-8);test.ok(hits[0].power>=.08)
  test.ok(el('hint').textContent.includes('حدّد'));test.ok(el('ball').children.some(o=>o.value==='8'))
  const tap=(px,py,id)=>{const [x0,y0]=vm.runInContext('projected(getCamera(),'+px+','+py+')',x);el('table').onpointerdown({clientX:x0,clientY:y0,pointerId:id});el('table').onpointerup({clientX:x0,clientY:y0,pointerId:id})}
  tap(615,210,8);test.equal(el('ball').value,'8');tap(834,414,9);test.equal(el('pocket').value,'5');

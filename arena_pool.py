@@ -163,7 +163,7 @@ def begin(A,s):
 
 def ready(A,s,remaining=None):
     s["phase"]="ready";s["rev"]+=1;s["autoShot"]=False
-    if s["turn"]==CPU:arm(A,s,1.10,computer_turn)
+    if s["turn"]==CPU:arm(A,s,.5,computer_turn)
     else:arm(A,s,TURN_SECONDS if remaining is None else max(0,remaining),timeout_turn)
 
 

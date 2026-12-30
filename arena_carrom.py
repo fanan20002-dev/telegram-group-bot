@@ -229,7 +229,7 @@ def ready(A,s,remaining=None):
     s["phase"]="ready"
     s["rev"]+=1
     if s["turn"]==CPU:
-        arm(A,s,1,computer_turn)
+        arm(A,s,.45,computer_turn)
     else:
         arm(A,s,TURN if remaining is None else remaining,timeout)
 

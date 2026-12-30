@@ -741,6 +741,24 @@ async def dispatch_round(uid, body):
     return await A.million.play(s,user,action,body.get("stamp"))
 
 
+def compact_motion_view(view):
+    """Lossless frame deltas for clients that explicitly support them.
+    Keep legacy frames and server-authoritative scoring intact.
+    """
+    motion=view.get("motion")
+    if not isinstance(motion,dict) or not motion.get("frames"):
+        return view
+    previous={}
+    deltas=[]
+    for frame in motion["frames"]:
+        current={row[0]:row for row in frame}
+        delta=[row for row in frame if previous.get(row[0])!=row]
+        delta.extend([n] for n in previous if n not in current)
+        deltas.append(delta)
+        previous=current
+    return {**view,"motion":{**motion,"frames":deltas,"encoding":"delta1"}}
+
+
 async def dispatch_with_counts(uid,body,token,lounge):
     if lounge:
         if body.get("group")=="private":
@@ -765,6 +783,8 @@ async def dispatch_with_counts(uid,body,token,lounge):
             arcade_usage.add_room(A.db(),ROOMS.get(data["go"]),data["state"])
         elif data.get("phase"):
             arcade_usage.add_room(A.db(),ROOMS.get(body.get("room")),data)
+            if data.get("kind") in ("carrom","pool") and body.get("motionEncoding")=="delta1":
+                data=compact_motion_view(data)
     return data
 
 
