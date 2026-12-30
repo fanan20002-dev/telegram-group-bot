@@ -16,51 +16,52 @@ ANNOUNCEMENT = """🔴 <b>خبر | إعلان صدور التقويم الجام
 🎓 <b>جامعة الملك فيصل</b>
 التعليم عن بُعد – الفصل الدراسي الثاني لعام ١٤٤٨هـ
 
-أُعلن التقويم الجامعي للفصل القادم. إليكم أبرز المواعيد الأكاديمية خلال الشهر المقبل، مرتبة بالتاريخ الهجري والميلادي:
+أُعلن التقويم الجامعي للفصل القادم. إليكم أبرز المواعيد الأكاديمية خلال الشهر المقبل، مرتبة بالتاريخ الميلادي والهجري:
 
 ━━━━━━━━━━━━━━━
 🟢 <b>المواعيد المتاحة حاليًا</b>
 
 ▪️ <b>طلب نقطة الخروج (الدبلوم المشارك)</b>
-١١ رجب – ١٢ شعبان ١٤٤٨هـ
-٢٠ ديسمبر ٢٠٢٦ – ٢٠ يناير ٢٠٢٧م.
+ميلادي: ٢٠٢٦/١٢/٢٠م إلى ٢٠٢٧/٠١/٢٠م
+هجري: ١٤٤٨/٠٧/١١هـ إلى ١٤٤٨/٠٨/١٢هـ
 
 ▪️ <b>طلبات العودة للدراسة</b>
 للمؤجلين والمعتذرين والمنقطعين.
-١٨ رجب – ٦ شعبان ١٤٤٨هـ
-٢٧ ديسمبر ٢٠٢٦ – ١٤ يناير ٢٠٢٧م.
+ميلادي: ٢٠٢٦/١٢/٢٧م إلى ٢٠٢٧/٠١/١٤م
+هجري: ١٤٤٨/٠٧/١٨هـ إلى ١٤٤٨/٠٨/٠٦هـ
 
 ━━━━━━━━━━━━━━━
 📅 <b>المواعيد القادمة</b>
 
 ▪️ <b>تغيير التخصص، وتأجيل الدراسة، وطلب فرصة إضافية لمن لديه ٣ إنذارات أكاديمية</b>
-٢٥ رجب – ٦ شعبان ١٤٤٨هـ
-٣ – ١٤ يناير ٢٠٢٧م.
+ميلادي: ٢٠٢٧/٠١/٠٣م إلى ٢٠٢٧/٠١/١٤م
+هجري: ١٤٤٨/٠٧/٢٥هـ إلى ١٤٤٨/٠٨/٠٦هـ
 
 ▪️ <b>تسجيل المقررات الدراسية</b>
-٢ – ٦ شعبان ١٤٤٨هـ
-١٠ – ١٤ يناير ٢٠٢٧م.
+ميلادي: ٢٠٢٧/٠١/١٠م إلى ٢٠٢٧/٠١/١٤م
+هجري: ١٤٤٨/٠٨/٠٢هـ إلى ١٤٤٨/٠٨/٠٦هـ
 ⏰ يبدأ الأحد الساعة ٦ مساءً وينتهي الخميس الساعة ٦ مساءً.
 
 ▪️ <b>طلب الإعفاء من الرسوم للمشمولين بالضمان الاجتماعي</b>
-٢ – ٦ شعبان ١٤٤٨هـ
-١٠ – ١٤ يناير ٢٠٢٧م.
+ميلادي: ٢٠٢٧/٠١/١٠م إلى ٢٠٢٧/٠١/١٤م
+هجري: ١٤٤٨/٠٨/٠٢هـ إلى ١٤٤٨/٠٨/٠٦هـ
 
 📚 <b>بداية الدراسة للفصل الثاني</b>
-الأحد ٩ شعبان ١٤٤٨هـ
-الموافق ١٧ يناير ٢٠٢٧م.
+الأحد
+ميلادي: ٢٠٢٧/٠١/١٧م
+هجري: ١٤٤٨/٠٨/٠٩هـ
 
 ▪️ <b>طلبات الانسحاب والاعتذار مع استرداد ١٠٠٪ من الرسوم</b>
-٩ – ٢٧ شعبان ١٤٤٨هـ
-١٧ يناير – ٤ فبراير ٢٠٢٧م.
+ميلادي: ٢٠٢٧/٠١/١٧م إلى ٢٠٢٧/٠٢/٠٤م
+هجري: ١٤٤٨/٠٨/٠٩هـ إلى ١٤٤٨/٠٨/٢٧هـ
 
 ▪️ <b>اختيار مراكز الاختبارات النهائية</b>
-٩ – ٣٠ شعبان ١٤٤٨هـ
-١٧ يناير – ٧ فبراير ٢٠٢٧م.
+ميلادي: ٢٠٢٧/٠١/١٧م إلى ٢٠٢٧/٠٢/٠٧م
+هجري: ١٤٤٨/٠٨/٠٩هـ إلى ١٤٤٨/٠٨/٣٠هـ
 
 ▪️ <b>تعبئة نماذج الخريجين المتوقع تخرجهم</b>
-٩ شعبان – ٢٥ رمضان ١٤٤٨هـ
-١٧ يناير – ٤ مارس ٢٠٢٧م.
+ميلادي: ٢٠٢٧/٠١/١٧م إلى ٢٠٢٧/٠٣/٠٤م
+هجري: ١٤٤٨/٠٨/٠٩هـ إلى ١٤٤٨/٠٩/٢٥هـ
 
 ━━━━━━━━━━━━━━━
 نتمنى للجميع فصلًا دراسيًا موفقًا ومليئًا بالنجاح 🌷
@@ -104,6 +105,8 @@ async def _rate_limited(call, **kwargs):
 async def publish(bot, db):
     try:
         await _publish(bot, db)
+        if datetime(2026,12,30,12,28,tzinfo=timezone.utc) <= _utc() < EXPIRES:
+            await _edit_published_news(bot, db)
     except Exception as exc:
         LOG.error("Academic news delivery run=%s stopped error_type=%s", CAMPAIGN_ID, type(exc).__name__)
 
@@ -191,3 +194,43 @@ async def _publish(bot, db):
         "Academic news delivery run=%s complete intended=%d inside=%d outside=%d failed=%d unknown=%d skipped=%d",
         CAMPAIGN_ID,len(candidates),counts["inside"], counts["outside"], counts["failed"], counts["unknown"], counts["skipped"],
     )
+
+async def _edit_published_news(bot, db):
+    """Edit only confirmed messages from the authorized news campaign, once per message."""
+    with _transaction(db):
+        db.execute("""CREATE TABLE IF NOT EXISTS academic_news_edit_receipts(
+            edit_id TEXT NOT NULL, chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL,
+            status TEXT NOT NULL, PRIMARY KEY(edit_id,chat_id,message_id)) WITHOUT ROWID""")
+    edit_id = "numeric-dates-20261230"
+    rows = db.execute("""SELECT a.chat_id,a.message_id,COALESCE(e.is_external,0)
+        FROM academic_news_receipts a LEFT JOIN external_group_control e ON e.chat_id=a.chat_id
+        WHERE a.run_key=? AND a.status='sent' AND a.message_id IS NOT NULL ORDER BY a.chat_id""",
+        (CAMPAIGN_ID,)).fetchall()
+    counts = {"inside":0,"outside":0,"failed":0,"unknown":0,"pending":0}
+    for cid,mid,external in rows:
+        prior = db.execute("SELECT status FROM academic_news_edit_receipts WHERE edit_id=? AND chat_id=? AND message_id=?",
+                           (edit_id,cid,mid)).fetchone()
+        if prior:
+            counts[("outside" if external else "inside") if prior[0]=="updated" else prior[0]] += 1
+            continue
+        if _utc() >= EXPIRES:
+            counts["pending"]+=1
+            continue
+        status="updated"
+        try:
+            await _rate_limited(bot.edit_message_text,chat_id=cid,message_id=mid,text=ANNOUNCEMENT,
+                                parse_mode="HTML",disable_web_page_preview=True,reply_markup=BUTTONS)
+        except BadRequest as exc:
+            if "message is not modified" not in str(exc).lower():
+                status="failed"
+        except (Forbidden, RetryAfter):
+            status="failed"
+        except Exception:
+            status="unknown"
+        with _transaction(db):
+            db.execute("INSERT OR IGNORE INTO academic_news_edit_receipts VALUES(?,?,?,?)",
+                       (edit_id,cid,mid,status))
+        counts[("outside" if external else "inside") if status=="updated" else status]+=1
+        await asyncio.sleep(.7)
+    LOG.info("Academic news numeric dates complete intended=%d inside=%d outside=%d failed=%d unknown=%d pending=%d",
+             len(rows),counts["inside"],counts["outside"],counts["failed"],counts["unknown"],counts["pending"])
