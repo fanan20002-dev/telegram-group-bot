@@ -147,6 +147,7 @@ def room_view(s,uid,*,compact=False):
     if s.get("world"):
         view["frame"]=phys.compact(s["world"])
         view["tick"]=s["tick"]
+        if uid in s["players"]:view["inputAck"]=s.get("inputAck",{}).get(uid,0)
     if compact and s["phase"]=="playing":return view
     view.update(mode=s["mode"],capacity=s["size"],count=len(s["players"]),level=s["level"],
         roster=[dict(name=s["players"][p],side=slot,team=team(s,p),mine=p==uid)
@@ -195,7 +196,7 @@ def begin(A,s):
     cancel_timer(s)
     now=time.monotonic()
     s.update(phase="playing",rev=s["rev"]+1,world=phys.new(s["size"]),tick=0,begun=now,
-             lastSeen={p:now for p in s["players"] if p>0},lastControl={},note="حرّك المضرب بإصبعك داخل منطقتك.")
+             lastSeen={p:now for p in s["players"] if p>0},lastControl={},inputAck={},note="حرّك المضرب بإصبعك داخل منطقتك.")
     s["timer"]=asyncio.create_task(simulation(A,s))
 
 
@@ -296,13 +297,21 @@ async def play(A,s,user,action,body):
     if action=="sync":
         if uid in s["players"]:
             now=time.monotonic();s["lastSeen"][uid]=now
-            if "x" in body or "y" in body:
-                if not phys.finite(body.get("x")) or not phys.finite(body.get("y")):
+            if any(k in body for k in ("x","y","inputSeq")):
+                seq=body.get("inputSeq")
+                if (not phys.finite(body.get("x")) or not phys.finite(body.get("y")) or
+                    ("inputSeq" in body and (type(seq) is not int or not 0<seq<2**53))):
                     raise live.Denied("حركة غير صالحة.")
-                if now-s["lastControl"].get(uid,-10)>=.035:
+                ack=s["inputAck"].get(uid,0)
+                # Old clients remain compatible until a numbered command is received.
+                # A delayed/aborted request must never undo a newer movement.
+                newer=(seq is None and ack==0) or (seq is not None and seq>ack)
+                if newer and now-s["lastControl"].get(uid,-10)>=.035:
                     phys.control(s["world"],s["seats"][uid],body["x"],body["y"])
                     s["lastControl"][uid]=now
-        elif "x" in body or "y" in body:raise live.Denied("المشاهد لا يتحكم بالمضرب.")
+                    if seq is not None:s["inputAck"][uid]=seq
+                # If throttled, leave the ack unchanged: the client retries the newest target.
+        elif any(k in body for k in ("x","y","inputSeq")):raise live.Denied("المشاهد لا يتحكم بالمضرب.")
         return room_view(s,uid,compact=body.get("detail") is not True)
     if uid not in s["players"]:raise live.Denied("المشاهد لا يتحكم بالمضرب.")
     if action=="resign":await leave(A,s,uid,"انسحب أحد اللاعبين.")

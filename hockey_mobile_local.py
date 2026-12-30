@@ -3,6 +3,7 @@ Run PYTHONPATH=/tmp/air-hockey-deps CHROMIUM=/tmp/chromium python hockey_mobile_
 No real bot, group, external network or microphone capture.
 """
 import asyncio
+import math
 import hashlib
 import hmac
 import json
@@ -63,10 +64,15 @@ def loop_main(loop,ready):
         await asyncio.sleep(0)
     loop.run_until_complete(cleanup());db.close()
 class Handler(BaseHTTPRequestHandler):
+    lag_uid=None
+    lag_seconds=.45
     def log_message(self,*a):pass
     def do_GET(self):
         if not student_web.handle_get(self,urlparse(self.path).path):self.send_error(404)
     def do_POST(self):
+        if (self.path=="/api/arena" and self.lag_uid is not None and
+            student_web.verify_init_data(self.headers.get("X-Telegram-Init-Data",""),TOKEN)==self.lag_uid):
+            time.sleep(self.lag_seconds)
         if self.path in ("/api/arena","/api/lounge"):live.handle(self,TOKEN,student_web,lounge=self.path=="/api/lounge")
         else:self.send_error(404)
 def signed(uid):
@@ -89,6 +95,52 @@ def api(page,token,body):
     return response.status,response.json()
 def waiter(page,selector,timeout=8000):
     page.locator(selector).wait_for(state="visible",timeout=timeout)
+def width_check(page,selector,mode=None):
+    box=page.locator(selector).bounding_box()
+    width=page.viewport_size["width"]
+    assert box["width"]>=width*.94,(selector,box["width"],width)
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+    if mode:
+        button=page.locator(mode).bounding_box()
+        assert button["y"]+button["height"]<=box["y"],(button,box)
+    return round(box["width"]/width*100,1)
+
+def world_touch(page,world):
+    # Independent map from physics coordinates to rendered letterboxed bitmap.
+    box=page.locator("#board").bounding_box()
+    bw,bh=page.locator("#board").evaluate("(c)=>[c.width,c.height]")
+    scale=min(box["width"]/bw,box["height"]/bh)
+    x,y=world[0]+54,world[1]+70
+    if bh>bw:x,y=680-y,x
+    return {"x":box["x"]+(box["width"]-bw*scale)/2+x*scale,
+            "y":box["y"]+(box["height"]-bh*scale)/2+y*scale,"id":0}
+
+def touch_move(page,start,end,*,lagged=False):
+    page.bring_to_front()
+    page.locator("#board").scroll_into_view_if_needed()
+    cdp=page.context.new_cdp_session(page)
+    cdp.send("Input.dispatchTouchEvent",{"type":"touchStart","touchPoints":[world_touch(page,start)]})
+    for i in range(1,4):
+        p=[start[k]+(end[k]-start[k])*i/3 for k in (0,1)]
+        cdp.send("Input.dispatchTouchEvent",{"type":"touchMove","touchPoints":[world_touch(page,p)]})
+        page.wait_for_timeout(12)
+    if lagged:
+        # While the response is deliberately delayed, the paddle must already
+        # follow the touch without snapping back to the old server snapshot.
+        page.wait_for_timeout(160)
+        drawn=page.evaluate("displayMine")
+        assert drawn and math.dist(drawn,start)>125,(drawn,start,end)
+        assert math.dist(drawn,end)<75,(drawn,end)
+    cdp.send("Input.dispatchTouchEvent",{"type":"touchEnd","touchPoints":[]})
+    cdp.detach()
+
+def wait_target(page,cid,slot,target,timeout=5):
+    until=time.monotonic()+timeout
+    while time.monotonic()<until:
+        actual=hockey.SESSIONS[cid]["world"]["targets"][slot]
+        if math.dist(actual,target)<6:return
+        page.wait_for_timeout(80)
+    raise AssertionError((actual,target))
 loop=asyncio.new_event_loop();ready=threading.Event()
 worker=threading.Thread(target=loop_main,args=(loop,ready),daemon=True);worker.start();ready.wait(10)
 http=ThreadingHTTPServer(("127.0.0.1",0),Handler);base=f"http://127.0.0.1:{http.server_port}"
@@ -105,6 +157,11 @@ try:
         host.locator('#groupCards [data-game="hockey"]').click()
         host.wait_for_url("**/hockey/?room=*")
         waiter(host,"#lobby")
+        widths=[]
+        for w,h in [(390,844),(375,812),(375,680)]:
+            host.set_viewport_size({"width":w,"height":h});host.wait_for_timeout(180)
+            widths.append((w,h,width_check(host,"#lobbyBoard","#human")))
+        host.set_viewport_size({"width":390,"height":844});host.wait_for_timeout(160)
         host.locator("#human").click()
         code=hockey.SESSIONS[CID]["invite_code"]
         status,body=api(rival,t2,{"action":"invite_link","code":code})
@@ -125,15 +182,31 @@ try:
         spectator.locator("#messageForm button").click()
         host.locator("#chatToggle").click()
         host.locator("#messages").get_by_text("مشاهدة جميلة",exact=False).wait_for(timeout=5000)
-        # Close chat and bring the canvas fully into the viewport before pointer interaction.
         host.locator("#chatToggle").click()
-        host.locator("#board").scroll_into_view_if_needed()
-        box=host.locator("#board").bounding_box()
-        host.mouse.move(box["x"]+box["width"]*.5,box["y"]+box["height"]*.19)
-        host.mouse.down();host.mouse.move(box["x"]+box["width"]*.38,box["y"]+box["height"]*.35,steps=5);host.wait_for_timeout(700);host.mouse.up()
-        host.wait_for_timeout(300)
-        assert hockey.SESSIONS[CID]["world"]["targets"][0]!=[180.,270.]
+        for w,h in [(390,844),(375,812),(375,680)]:
+            host.set_viewport_size({"width":w,"height":h});host.wait_for_timeout(170)
+            widths.append((w,h,width_check(host,"#board")))
+        host.set_viewport_size({"width":390,"height":844});host.wait_for_timeout(160)
+        Handler.lag_uid=1
+        # Give the fixture time to start a delayed state request before the swipe.
+        host.wait_for_timeout(180)
+        touch_move(host,[180,270],[430,420],lagged=True)
+        wait_target(host,CID,0,[430,420])
+        Handler.lag_uid=None
         assert hockey.SESSIONS[CID]["world"]["targets"][1]==[820.,270.]
+        # Real mobile touch after rotating the opposing client's viewport.
+        touch_move(rival,[820,270],[650,140])
+        wait_target(rival,CID,1,[650,140])
+        rival.set_viewport_size({"width":390,"height":844});rival.wait_for_timeout(220)
+        touch_move(rival,[650,140],[900,410])
+        wait_target(rival,CID,1,[900,410])
+        # A spectator's touch must not move either server-side paddle.
+        before=[p[:] for p in hockey.SESSIONS[CID]["world"]["targets"]]
+        touch_move(spectator,[180,270],[250,390])
+        spectator.wait_for_timeout(420)
+        assert hockey.SESSIONS[CID]["world"]["targets"]==before
+        assert spectator.evaluate("displayMine") is None
+        rival.set_viewport_size({"width":844,"height":390});rival.wait_for_timeout(170)
         # Verify real scoring via the simulation, not client-side fabrication.
         async def score():
             s=hockey.SESSIONS[CID];s["world"]["serve"]=0.;s["world"]["puck"]=[phys.W-4,phys.H/2,1800.,0.]
@@ -179,8 +252,11 @@ try:
         assert "الكمبيوتر" in solo.locator("#rightNames").inner_text()
         assert solo.locator("#voiceToggle").is_hidden()
         assert solo.locator("#chatToggle").is_hidden()
+        touch_move(solo,[180,270],[407,112])
+        wait_target(solo,6,0,[407,112])
+        print("CANVAS_WIDTH_PERCENT:",widths)
         assert not errors,errors
         browser.close()
-    print("PASS: authenticated HTTP entry, two live player browsers + spectator, chat, paddle, real scoring, portrait and landscape, voice decline, usage, resignation, solo")
+    print("PASS: signed HTTP, two live players + spectator, genuine mobile CDP touch and delayed response prediction, final position acknowledged, rotated touch coordinates, static lobby and full-width active canvas at 3 viewports, chat, score, voice decline, four players and solo touch")
 finally:
     http.shutdown();http.server_close();loop.call_soon_threadsafe(loop.stop);worker.join(3)

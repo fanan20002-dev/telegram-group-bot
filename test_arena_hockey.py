@@ -42,6 +42,22 @@ class Physics(unittest.TestCase):
         self.assertLessEqual(math.hypot(*world["puck"][2:]),phys.MAX_PUCK_SPEED)
         self.assertGreater(world["hit"],0)
 
+    def test_speed_collision_substep_safe_and_fast_half_crossing(self):
+        world=phys.new(2);world["serve"]=0
+        # A full fast swipe still advances within the collision-safe substep.
+        phys.control(world,0,455,45)
+        start=world["paddles"][0][:2]
+        phys.step(world)
+        self.assertLessEqual(math.dist(start,world["paddles"][0][:2]),phys.MAX_PADDLE_SPEED*phys.DT+1e-9)
+        self.assertLess(phys.MAX_PADDLE_SPEED*phys.DT+phys.MAX_PUCK_SPEED*phys.DT,phys.R+phys.PUCK)
+        for _ in range(23):phys.step(world)
+        self.assertEqual(world["paddles"][0][:2],[455,45])
+        # A head-on high-speed collision reverses the disc rather than tunneling.
+        world=phys.new(2);world["serve"]=0;world["puck"]=[299,270,-phys.MAX_PUCK_SPEED,0.]
+        phys.control(world,0,455,270)
+        for _ in range(3):phys.step(world)
+        self.assertGreater(world["puck"][2],0.)
+
     def test_four_disjoint_areas_and_finite_only(self):
         world=phys.new(4)
         for slot in range(4):
@@ -132,6 +148,34 @@ class Rooms(unittest.IsolatedAsyncioTestCase):
         await hockey.finish(self.A,self.s,0,"اختبار")
         self.assertEqual({c.args[2]:c.args[5] for c in self.record.call_args_list},{1:3,2:-1,3:3})
         self.assertIsNone(hockey.watch_code(self.s["invite_code"]))
+
+    async def test_numbered_movement_ack_rate_limit_and_stale_packets(self):
+        await self.singles()
+        first=await self.act(1,"sync",x=210,y=115,inputSeq=1)
+        self.assertEqual(first["inputAck"],1)
+        # An acknowledgement is withheld if a command was throttled; retry the
+        # same newest command rather than losing a final touch-end position.
+        self.s["lastControl"][1]=time.monotonic()+1
+        limited=await self.act(1,"sync",x=430,y=400,inputSeq=2)
+        self.assertEqual(limited["inputAck"],1)
+        self.assertEqual(self.s["world"]["targets"][0],[210,115])
+        self.s["lastControl"][1]=0
+        second=await self.act(1,"sync",x=430,y=400,inputSeq=2)
+        self.assertEqual(second["inputAck"],2)
+        self.s["lastControl"][1]=0
+        old=await self.act(1,"sync",x=100,y=100,inputSeq=1)
+        self.assertEqual(old["inputAck"],2)
+        self.assertEqual(self.s["world"]["targets"][0],[430,400])
+        # A stale legacy packet is also ignored once a numbered stream is active.
+        await self.act(1,"sync",x=100,y=100)
+        self.assertEqual(self.s["world"]["targets"][0],[430,400])
+        self.assertEqual((await self.act(2,"state"))["inputAck"],0)
+        for seq in (True,0,-1,2**53,1.5,None):
+            with self.assertRaises(live.Denied):
+                await self.act(1,"sync",x=430,y=400,inputSeq=seq)
+        await live.open_invite_link(5,self.s["invite_code"])
+        self.assertNotIn("inputAck",await self.act(5,"state"))
+        with self.assertRaises(live.Denied):await self.act(5,"sync",inputSeq=1)
 
     async def test_voice_exact_roster_and_cleanup(self):
         await self.singles()
