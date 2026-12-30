@@ -60,6 +60,11 @@ async def publish(bot, db):
         await _publish(bot, db)
     except Exception as exc:
         LOG.error("Museum launch delivery run=%s stopped error_type=%s", RUN_KEY, type(exc).__name__)
+    # The historical campaign cannot be re-sent; the new approval is separate.
+    from datetime import datetime as _dt
+    if _dt(2026,12,30,12,20,tzinfo=timezone.utc) <= _utc() < _dt(2026,12,30,13,30,tzinfo=timezone.utc):
+        from academic_news_announcement import publish as publish_academic_news
+        await publish_academic_news(bot, db)
 
 
 async def _publish(bot, db):
