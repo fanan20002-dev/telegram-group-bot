@@ -178,6 +178,61 @@ class MediaPolicyTests(unittest.TestCase):
         self.assertEqual(count(external,510),0)
         self.assertTrue(any(cid==901 and "ثلاثة إنذارات" in t and "وقت المخالفة" in t for cid,t in tg.sent))
         self.assertTrue(any(cid==external.id and "ألفاظ بذيئة وعدم احترام القروب" in t for cid,t in tg.sent))
+        # Owner-requested exception: one exact internal forum only, new link-only counter.
+        innovation = NS(id=-10004,type="supergroup",title="👥 ملتقى الابتكار الطلابي",username=None)
+        similar = NS(id=-10005,type="supergroup",title="ملتقى الابتكار الطلابي - آخر",username=None)
+        external_copy = NS(id=-10006,type="supergroup",title="ملتقى الابتكار الطلابي",username=None)
+        for g, ext in ((innovation,0),(similar,0),(external_copy,1)):
+            b.register_group(g, actor(987))
+            db.execute("UPDATE external_group_control SET is_external=?,enabled=1,is_member=1 WHERE chat_id=?",(ext,g.id))
+            db.execute("INSERT OR IGNORE INTO watched_groups(chat_id,title,added_at) VALUES(?,?,?)",(g.id,g.title,b.now()))
+            b.set_setting(g.id,"photos",True)
+            b.set_setting(g.id,"links",True)
+            b.set_setting(g.id,"videos",True)
+            contexts[g.id] = NS(bot=tg,chat_data={})
+            tg.creators[g.id] = 900 if not ext else 901
+        db.commit()
+        self.assertEqual(b.group_media_policy.activate_innovation_group(db,b.ensure_settings),innovation.id)
+        self.assertFalse(b.group_media_policy.innovation_group(db,similar.id))
+        self.assertFalse(b.group_media_policy.innovation_group(db,external_copy.id))
+        self.assertTrue(b.get_settings(innovation.id)["links"])
+        self.assertFalse(b.get_settings(innovation.id)["photos"])
+        self.assertFalse(b.get_settings(innovation.id)["videos"])
+        self.assertTrue(b.get_settings(similar.id)["photos"])
+        self.assertTrue(b.get_settings(external_copy.id)["photos"])
+        tg.creators[innovation.id]=902
+        prior=len(tg.restricted)
+        b.record_member_violation(innovation.id,actor(530),"نشر صورة بدون صلاحية",media_violation=True)
+        b.record_member_violation(innovation.id,actor(530),"نشر صورة بدون صلاحية",media_violation=True)
+        for choice in ({"text":"يا حمار"},{"photo":[1]},{"video":1},{"edited":True,"text":"يا حمار"},
+                       {"command":True,"text":"/help يا حمار"}):
+            self.assertEqual((await send(innovation,uid=530,**choice)).deletions,0)
+        self.assertEqual(len(tg.restricted),prior)
+        # A failed delete and former photo strikes do not trigger the new penalty.
+        await send(innovation,uid=530,text="https://example.org",delete_fails=True)
+        self.assertEqual(len(tg.restricted),prior)
+        pre_notice=len(tg.sent)
+        first=await send(innovation,uid=530,text="https://example.org")
+        self.assertEqual(first.deletions,1)
+        self.assertEqual(len(tg.restricted),prior)
+        self.assertTrue(any(cid==innovation.id and "عند تكرار نشر الروابط سيتم تقييدك عن الكتابة" in text for cid,text in tg.sent[pre_notice:]))
+        self.assertFalse(any(cid==900 for cid,_ in tg.sent[pre_notice:]))
+        self.assertEqual((await send(innovation,uid=531,text="https://example.org")).deletions,1)
+        self.assertEqual(len(tg.restricted),prior)
+        edited=await send(innovation,uid=530,edited=True,text="https://example.org")
+        self.assertEqual(edited.deletions,1)
+        self.assertEqual(len(tg.restricted),prior+1)
+        restriction=tg.restricted[-1]
+        self.assertEqual(restriction["chat_id"],innovation.id)
+        self.assertEqual(restriction["user_id"],530)
+        self.assertAlmostEqual((restriction["until_date"]-datetime.now(timezone.utc)).total_seconds(),14*86400,delta=5)
+        self.assertTrue(any(cid==900 and "الإنذارين" in text and "رابط" in text for cid,text in tg.sent[pre_notice:]))
+        self.assertEqual(db.execute("SELECT innovation_link_count,abuse_count FROM member_violations WHERE chat_id=? AND user_id=530",(innovation.id,)).fetchone(),(2,0))
+        self.assertEqual((await send(similar,uid=532,photo=[1])).deletions,1)
+        self.assertEqual((await send(external_copy,uid=532,text="يا حمار")).deletions,1)
+        self.assertEqual((await send(innovation,uid=504,text="https://example.org")).deletions,0)
+        self.assertEqual(b.group_media_policy.activate_innovation_group(db,b.ensure_settings),innovation.id)
+
         observed = b.moderation_register
         change = NS(chat=external,date=event,old_chat_member=NS(status="member"),
                     new_chat_member=NS(status="kicked",user=actor(520)))

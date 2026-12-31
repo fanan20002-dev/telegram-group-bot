@@ -453,6 +453,8 @@ if "abuse_count" not in _violation_cols:
     db.execute("ALTER TABLE member_violations ADD COLUMN abuse_count INTEGER NOT NULL DEFAULT 0")
 if "media_violation_count" not in _violation_cols:
     db.execute("ALTER TABLE member_violations ADD COLUMN media_violation_count INTEGER NOT NULL DEFAULT 0")
+if "innovation_link_count" not in _violation_cols:
+    db.execute("ALTER TABLE member_violations ADD COLUMN innovation_link_count INTEGER NOT NULL DEFAULT 0")
 db.commit()
 db.execute("""CREATE TABLE IF NOT EXISTS global_bans(
     user_id INTEGER PRIMARY KEY, display_name TEXT DEFAULT '', username TEXT DEFAULT '',
@@ -1288,6 +1290,8 @@ if not db.execute("SELECT 1 FROM bot_migrations WHERE migration_key=?", ("defaul
 _media_activation = group_media_policy.activate_existing_groups(db, ensure_settings, now())
 if _media_activation is not None:
     log.info("Media and link warning policy activated: internal=%s external=%s", *_media_activation)
+_innovation_chat_id = group_media_policy.activate_innovation_group(db, ensure_settings)
+log.info("Innovation link-only policy: %s", "bound to one active internal group" if _innovation_chat_id else "not bound (no unique active internal group)")
 
 def get_settings(chat_id):
     ensure_settings(chat_id)
@@ -1795,7 +1799,7 @@ def external_group_cap_enabled(chat_id, capability):
     return bool(cap[0]) if cap else True
 
 
-def record_member_violation(chat_id, user, reason, abusive=False, media_violation=False, occurred_at=None):
+def record_member_violation(chat_id, user, reason, abusive=False, media_violation=False, occurred_at=None, innovation_link=False):
     """Keep separate group-local strike counters for abusive language and prohibited media."""
     uid = int(getattr(user, "id", 0) or 0)
     if not uid:
@@ -1812,7 +1816,7 @@ def record_member_violation(chat_id, user, reason, abusive=False, media_violatio
     except Exception:
         reasons = []
     violation_at = occurred_at or now()
-    reasons.append({"reason": reason[:120], "at": violation_at, "type": "abusive" if abusive else ("media" if media_violation else "other")})
+    reasons.append({"reason": reason[:120], "at": violation_at, "type": "innovation_link" if innovation_link else ("abusive" if abusive else ("media" if media_violation else "other"))})
     reasons = reasons[-50:]
     db.execute("""INSERT INTO member_violations(chat_id,user_id,display_name,username,warning_count,abuse_count,media_violation_count,last_reason,reasons_json,last_at)
         VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(chat_id,user_id) DO UPDATE SET
@@ -1821,6 +1825,9 @@ def record_member_violation(chat_id, user, reason, abusive=False, media_violatio
         last_reason=excluded.last_reason, reasons_json=excluded.reasons_json, last_at=excluded.last_at""",
         (chat_id, uid, getattr(user, "full_name", "") or "عضو", getattr(user, "username", "") or "",
          count, abuse_count, media_count, reason[:120], json.dumps(reasons, ensure_ascii=False), violation_at))
+    if innovation_link:
+        db.execute("UPDATE member_violations SET innovation_link_count=innovation_link_count+1 WHERE chat_id=? AND user_id=?", (chat_id,uid))
+        media_count = db.execute("SELECT innovation_link_count FROM member_violations WHERE chat_id=? AND user_id=?", (chat_id,uid)).fetchone()[0]
     db.commit()
     return count, abuse_count, media_count
 
@@ -1881,6 +1888,15 @@ async def can_manage_warning_records(bot, uid, chat_id):
 async def notify_media_policy_creator(context, chat, user, message):
     """Notify the current Telegram creator, never the unverified bot installer."""
     try:
+        # The owner requested the notice privately for this internal group.
+        if group_media_policy.innovation_group(db, chat.id):
+            if not OWNER_ID:
+                return False
+            await context.bot.send_message(chat_id=OWNER_ID,
+                text=(f"⚠️ إشعار حماية القروب\nالقروب: {chat.title or chat.id}\n"
+                      f"العضو: {user.full_name} (ID: {user.id})\n{message}"),
+                disable_web_page_preview=True)
+            return True
         admins = await context.bot.get_chat_administrators(chat.id)
         creator = next((entry.user for entry in admins if entry.status == "creator"), None)
         if not creator or getattr(creator, "is_bot", False):
@@ -1907,10 +1923,10 @@ async def notify_media_policy_creator(context, chat, user, message):
 
 _media_penalties_in_flight = set()
 
-async def register_warning_and_enforce(context, chat, user, reason, abusive=False, media_violation=False, delivery=None, occurred_at=None):
+async def register_warning_and_enforce(context, chat, user, reason, abusive=False, media_violation=False, delivery=None, occurred_at=None, innovation_link=False):
     """Keep separate group-local counts; restrict on the second media/link strike."""
     warning_count, abuse_count, media_count = record_member_violation(
-        chat.id, user, reason, abusive=abusive, media_violation=media_violation, occurred_at=occurred_at
+        chat.id, user, reason, abusive=abusive, media_violation=media_violation, occurred_at=occurred_at, innovation_link=innovation_link
     )
     muted_until = None
     already_active = db.execute("SELECT muted_until,status FROM automatic_mutes WHERE chat_id=? AND user_id=?", (chat.id, user.id)).fetchone()
@@ -1986,9 +2002,15 @@ async def register_warning_and_enforce(context, chat, user, reason, abusive=Fals
     ]
     if is_owner(getattr(user, 'id', 0)):
         buttons = []
+    if innovation_link:
+        counter_line = f"🔗 مخالفات الروابط في الملتقى: <b>{media_count}/{limit}</b>\n"
+    else:
+        counter_line = f"🗂️ إنذارات الألفاظ: <b>{abuse_count}/3</b> | الصور والمقاطع والروابط: <b>{media_count}/{limit}</b>\n"
     body = (f"⚠️ <b>كرت إنذار رسمي</b>\n\n👤 العضو: {format_public_user(user)}\n"
             f"📝 السبب: {html.escape(reason[:250])}\n🔢 إجمالي الإنذارات: <b>{warning_count}</b>\n"
-            f"🗂️ إنذارات الألفاظ: <b>{abuse_count}/3</b> | الصور والمقاطع والروابط: <b>{media_count}/{limit}</b>\n")
+            + counter_line)
+    if innovation_link and not penalty_due:
+        body += "\n⚠️ <b>عند تكرار نشر الروابط سيتم تقييدك عن الكتابة لمدة 14 يومًا.</b>"
     if penalty_due:
         if penalty_applied:
             body += "\n🔒 <b>تم إيقاف العضو عن الكتابة وقفل صلاحياته لمدة 14 يومًا.</b>"
@@ -2252,6 +2274,8 @@ def detect_abusive_language(text):
 async def enforce_abusive_language(context, chat, msg):
     user = msg.from_user
     if not user or user.is_bot or getattr(msg, "sender_chat", None):
+        return False
+    if group_media_policy.innovation_group(db, chat.id):
         return False
     if not detect_abusive_language(msg.text or msg.caption or ""):
         return False
@@ -5990,7 +6014,11 @@ async def enforce_member_media_policy(context, chat, msg, settings, *, edited=Fa
     user = msg.from_user
     if not user or user.is_bot or getattr(msg, "sender_chat", None) is not None:
         return False
-    reasons = group_media_policy.content_reasons(msg, settings, message_has_link)
+    link_only = group_media_policy.innovation_group(db, chat.id)
+    if link_only:
+        reasons = ["رابط"] if settings.get("links") and message_has_link(msg) else []
+    else:
+        reasons = group_media_policy.content_reasons(msg, settings, message_has_link)
     if not reasons:
         return False
     description = "، ".join(reasons)
@@ -6025,7 +6053,7 @@ async def enforce_member_media_policy(context, chat, msg, settings, *, edited=Fa
     reason = f"{'تعديل رسالة لإضافة' if edited else 'نشر'} {description} بدون صلاحية"
     log_action(chat.id, user.id, "media_policy_deleted", reason)
     await register_warning_and_enforce(context, chat, user, reason, media_violation=True,
-        occurred_at=moderation_register.stamp(getattr(msg, "edit_date", None) or getattr(msg, "date", None)) or None)
+        occurred_at=moderation_register.stamp(getattr(msg, "edit_date", None) or getattr(msg, "date", None)) or None, innovation_link=link_only)
     return True
 
 
@@ -6743,7 +6771,7 @@ async def message_filter(update, context):
         return
     if await enforce_abusive_language(context, chat, msg):
         return
-    if media_allowed or not external_group_cap_enabled(chat.id, "protection"):
+    if group_media_policy.innovation_group(db, chat.id) or media_allowed or not external_group_cap_enabled(chat.id, "protection"):
         return
 
     if s.get("flood", 0) and msg.from_user and not msg.from_user.is_bot:
@@ -6841,6 +6869,9 @@ async def edited_filter(update, context):
         return
 
     if not exempt and await enforce_abusive_language(context, chat, msg):
+        return
+
+    if group_media_policy.innovation_group(db, chat.id):
         return
 
     # Preserve the existing edit-lock behavior for non-exempt users.
@@ -16780,7 +16811,9 @@ async def _callback_impl(update, context):
         removed_reason=str(removed.get("reason","") if isinstance(removed,dict) else removed)
         removed_type=removed.get("type") if isinstance(removed,dict) else None
         if (removed_type=="abusive" or (not removed_type and "لفظ مسيء" in removed_reason)) and int(abuse or 0)>0: abuse=int(abuse)-1
-        if removed_type=="media" and int(media or 0)>0: media=int(media)-1
+        if removed_type in {"media","innovation_link"} and int(media or 0)>0: media=int(media)-1
+        if removed_type=="innovation_link":
+            db.execute("UPDATE member_violations SET innovation_link_count=MAX(0,innovation_link_count-1) WHERE chat_id=? AND user_id=?", (target_chat,target_user))
         new_count=max(0,int(count)-1)
         new_last=(reasons[-1].get("reason","") if reasons and isinstance(reasons[-1],dict) else "تم إلغاء آخر إنذار إداريًا")
         db.execute("UPDATE member_violations SET warning_count=?,abuse_count=?,media_violation_count=?,last_reason=?,reasons_json=?,last_at=? WHERE chat_id=? AND user_id=?",(new_count,abuse,media,new_last,json.dumps(reasons,ensure_ascii=False),now(),target_chat,target_user))
@@ -16800,7 +16833,7 @@ async def _callback_impl(update, context):
         authorized = await can_manage_warning_records(context.bot, uid, target_chat)
         if not authorized:
             await safe_callback_answer(q, "إزالة الإنذارات متاحة لمالك القروب أو الإدارة المخوّلة فيه فقط.", show_alert=True); return
-        db.execute("UPDATE member_violations SET warning_count=0,abuse_count=0,media_violation_count=0,last_reason='تمت تصفير الإنذارات إداريًا',reasons_json='[]',last_at=? WHERE chat_id=? AND user_id=?", (now(),target_chat,target_user))
+        db.execute("UPDATE member_violations SET warning_count=0,abuse_count=0,media_violation_count=0,innovation_link_count=0,last_reason='تمت تصفير الإنذارات إداريًا',reasons_json='[]',last_at=? WHERE chat_id=? AND user_id=?", (now(),target_chat,target_user))
         db.commit()
         log_action(target_chat, uid, "member_warnings_cleared", f"target={target_user}")
         await safe_callback_answer(q, "تم تصفير سجل الإنذارات.", show_alert=True)
@@ -20924,6 +20957,16 @@ async def post_init(app):
         db.execute("SELECT 1").fetchone()
         HEALTH_RUNTIME_READY = bool(OWNER_ID)
         if HEALTH_RUNTIME_READY and (identity.username or "").lower() == "khaled211_bot":
+            if _innovation_chat_id:
+                try:
+                    info = await app.bot.get_chat(_innovation_chat_id)
+                    member = await app.bot.get_chat_member(_innovation_chat_id, identity.id)
+                    log.info("Innovation link policy verification: title_match=%s delete=%s restrict=%s",
+                             group_media_policy._title_key(info.title) == "ملتقى الابتكار الطلابي",
+                             bool(getattr(member, "can_delete_messages", False)),
+                             bool(getattr(member, "can_restrict_members", False)))
+                except Exception as exc:
+                    log.warning("Innovation link policy verification unavailable: %s", type(exc).__name__)
             from internal_join_block import register_request
             try:
                 app.bot_data["_internal_join_block_operation"] = register_request(

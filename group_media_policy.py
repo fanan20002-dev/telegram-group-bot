@@ -1,5 +1,7 @@
 """Shared moderation rule for photos, video and links (new or edited posts)."""
 
+import unicodedata
+
 PHOTO_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".gif", ".bmp", ".tiff", ".avif"}
 VIDEO_EXTENSIONS = {".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".3gp", ".mpeg", ".mpg", ".wmv"}
 MEDIA_WARNING_LIMIT = 2
@@ -50,3 +52,41 @@ def activate_existing_groups(db, ensure_settings, timestamp):
         raise
 
     return (sum(not external for _, external in groups), sum(bool(external) for _, external in groups))
+
+
+def _title_key(title):
+    # Match the precise name with optional decorative emoji/punctuation.
+    return " ".join("".join(c if unicodedata.category(c)[0] in ("L", "N") else " "
+                            for c in str(title or "")).split())
+
+
+def activate_innovation_group(db, ensure_settings):
+    """Bind the one named, active internal group. Never select by partial name."""
+    db.execute("""CREATE TABLE IF NOT EXISTS innovation_link_policy (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1), chat_id INTEGER NOT NULL UNIQUE
+    )""")
+    row = db.execute("SELECT chat_id FROM innovation_link_policy WHERE singleton=1").fetchone()
+    if row:
+        return row[0] if innovation_group(db, row[0]) else None
+    candidates = db.execute("""SELECT w.chat_id, COALESCE(NULLIF(e.title,''),w.title)
+        FROM watched_groups w LEFT JOIN external_group_control e ON e.chat_id=w.chat_id
+        WHERE w.chat_id<0 AND COALESCE(e.is_external,0)=0
+        AND COALESCE(e.is_member,1)=1 AND COALESCE(e.enabled,1)=1""").fetchall()
+    matches = [cid for cid,title in candidates if _title_key(title) == "ملتقى الابتكار الطلابي"]
+    if len(matches) != 1:
+        return None
+    cid = matches[0]
+    ensure_settings(cid)
+    db.execute("INSERT INTO innovation_link_policy VALUES(1,?)", (cid,))
+    db.execute("UPDATE settings SET links=1,photos=0,videos=0 WHERE chat_id=?", (cid,))
+    db.commit()
+    return cid
+
+
+def innovation_group(db, chat_id):
+    """Bound chat ID, still internal and active; a changed title cannot affect another group."""
+    return bool(db.execute("""SELECT 1 FROM innovation_link_policy p
+        JOIN watched_groups w ON w.chat_id=p.chat_id
+        LEFT JOIN external_group_control e ON e.chat_id=p.chat_id
+        WHERE p.chat_id=? AND COALESCE(e.is_external,0)=0
+        AND COALESCE(e.is_member,1)=1 AND COALESCE(e.enabled,1)=1""", (chat_id,)).fetchone())
