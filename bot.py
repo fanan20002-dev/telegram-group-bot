@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ChatPermissions
 from telegram.constants import ChatType
-from telegram.error import BadRequest, Forbidden
+from telegram.error import BadRequest, Forbidden, RetryAfter
 from telegram.ext import (
     Application, CommandHandler, MessageHandler, CallbackQueryHandler,
     ContextTypes, filters, ChatMemberHandler, ChatJoinRequestHandler, ApplicationHandlerStop
@@ -1051,9 +1051,25 @@ def normalize_auto_reply(text):
     text = re.sub(r"[^\w\s]", " ", text, flags=re.UNICODE)
     return re.sub(r"\s+", " ", text).strip()
 
-def is_direct_bot_call(message_text, bot_username=""):
+def prepared_auto_reply_rules(chat_id):
+    """Normalize stored phrases once per short cache window, not per message."""
+    current = time.monotonic()
+    cached = _auto_reply_rules_cache.get(int(chat_id))
+    if cached and current - cached[0] < _AUTO_REPLY_RULES_TTL:
+        return cached[1]
+    rows = db.execute(
+        "SELECT trigger_text,reply_text FROM auto_replies WHERE chat_id=? AND enabled=1 ORDER BY LENGTH(trigger_text) DESC",
+        (chat_id,),
+    ).fetchall()
+    rules = tuple((trigger, reply, normalize_auto_reply(trigger)) for trigger, reply in rows)
+    _auto_reply_rules_cache[int(chat_id)] = (current, rules)
+    return rules
+
+
+def is_direct_bot_call(message_text, bot_username="", *, normalized=None):
     """Only treat the nickname as a trigger when a member is addressing the bot."""
-    normalized = normalize_auto_reply(message_text)
+    if normalized is None:
+        normalized = normalize_auto_reply(message_text)
     if normalized in {"بوت", "يا بوت", "يا بوت بتم", "بوت بتم", "يا بوت حماية", "بوت حماية"}:
         return True
     if normalized.startswith(("يا بوت ", "بوت ")):
@@ -1124,6 +1140,7 @@ def ensure_auto_replies(chat_id):
 
     if changed:
         db.commit()
+        _auto_reply_rules_cache.pop(chat_id, None)
     _auto_replies_initialized.add(chat_id)
     _auto_replies_scope_cache[chat_id] = scope
 
@@ -2199,35 +2216,59 @@ async def automatic_unmute_due(bot, chat_id, user_id, muted_until, original_perm
     if result is False:raise RuntimeError("Telegram did not confirm restriction release")
     if complete("restored"):
         try:
+            display=html.escape(str(getattr(getattr(member,"user",None),"full_name","") or "عضو")[:150])
             await bot.send_message(chat_id=chat_id,
-                text=f"🔊 <b>إشعار إداري | انتهاء مدة الإيقاف</b>\n\nانتهت مدة إيقاف الكتابة عن العضو <a href=\"tg://user?id={user_id}\">{user_id}</a>، وتمت إعادة صلاحياته السابقة.\n\nنأمل الالتزام بتعليمات المجموعة.",parse_mode='HTML')
+                text=f"🔊 <b>إشعار إداري | انتهاء مدة الإيقاف</b>\n\nانتهت مدة إيقاف الكتابة عن العضو {display}، وتمت إعادة صلاحياته السابقة.\n\nنأمل الالتزام بتعليمات المجموعة.",parse_mode='HTML')
         except Exception as exc:
             log.info("Unmute announcement failed chat=%s user=%s (%s)",chat_id,user_id,type(exc).__name__)
     return "restored"
 
 
+def telegram_retry_seconds(exc):
+    value = getattr(exc, "retry_after", 1)
+    if hasattr(value, "total_seconds"):
+        value = value.total_seconds()
+    try:
+        return max(1.0, float(value)) + 1.0
+    except (TypeError, ValueError):
+        return 2.0
+
+
 async def automatic_unmute_worker(app):
     """Unmute due members after restarts using persisted UTC deadlines."""
     retry_after={}
+    failures={}
+    api_paused_until=0.0
     while True:
         try:
             due = db.execute("SELECT chat_id,user_id,muted_until,original_permissions_json FROM automatic_mutes WHERE status='active' AND muted_until<=? ORDER BY muted_until",
                              (datetime.now(timezone.utc).isoformat(timespec='seconds'),)).fetchall()
             now_m=time.monotonic()
             # Avoid repeatedly hammering Telegram when the bot lacks permission.
+            active_keys={(cid,uid,deadline) for cid,uid,deadline,_ in due}
             for key,deadline in list(retry_after.items()):
-                if deadline<=now_m:retry_after.pop(key,None)
+                if deadline<=now_m or key not in active_keys:retry_after.pop(key,None)
+            for key in list(failures):
+                if key not in active_keys:failures.pop(key,None)
             attempted=0
             for chat_id,user_id,muted_until,original_permissions_json in due:
-                if attempted>=100:break
+                if attempted>=100 or time.monotonic()<api_paused_until:break
                 key=(chat_id,user_id,muted_until)
                 if retry_after.get(key,0)>now_m:continue
                 attempted+=1
                 try:
                     await automatic_unmute_due(app.bot,chat_id,user_id,muted_until,original_permissions_json)
+                    failures.pop(key,None)
+                except RetryAfter as exc:
+                    api_paused_until=time.monotonic()+telegram_retry_seconds(exc)
+                    log.warning("Automatic unmute paused by Telegram rate limit; retry remains pending")
+                    break
                 except Exception as exc:
-                    retry_after[key]=time.monotonic()+300
-                    log.warning("Automatic unmute pending (rights or member state) chat=%s user=%s (%s); will retry in 5 minutes",chat_id,user_id,type(exc).__name__)
+                    failures[key]=failures.get(key,0)+1
+                    delay=min(900,300*2**min(2,failures[key]-1)) if isinstance(exc,(BadRequest,Forbidden)) else 300
+                    retry_after[key]=time.monotonic()+delay
+                    log.warning("Automatic unmute pending (rights or member state) chat=%s user=%s (%s); retry in %s seconds",chat_id,user_id,type(exc).__name__,delay)
+                await asyncio.sleep(0.12)
             role_due = db.execute("SELECT chat_id,user_id,source,payload_json FROM automatic_role_suspensions WHERE status='active' AND restore_at<=? ORDER BY restore_at LIMIT 100",
                 (datetime.now(timezone.utc).isoformat(timespec='seconds'),)).fetchall()
             for role_chat_id, role_user_id, source, payload_json in role_due:
@@ -2561,10 +2602,15 @@ async def refresh_external_group_membership(bot):
     return checked, removed, uncertain
 
 
+_directory_retry_until=0.0
+
 async def sync_group_link_record(bot, chat_id, *, member_event=False):
     """Refresh title, member count, invite URL and actual Telegram creator.
     External metadata changes are reported privately to the bot owner only.
     """
+    global _directory_retry_until
+    if time.monotonic() < _directory_retry_until:
+        return False
     chat_id = int(chat_id)
     try:
         chat = await bot.get_chat(chat_id)
@@ -2572,6 +2618,8 @@ async def sync_group_link_record(bot, chat_id, *, member_event=False):
         if external_group_active(chat_id) and getattr(getattr(chat, "permissions", None), "can_invite_users", None) is True:
             try:
                 await enable_all_member_invites(bot, chat_id, chat=chat)
+            except RetryAfter:
+                raise
             except Exception:
                 log.debug("Could not reconcile member invite permissions chat=%s", chat_id)
         link = current_managed_request_link(chat_id)
@@ -2586,6 +2634,8 @@ async def sync_group_link_record(bot, chat_id, *, member_event=False):
                 owner_id = int(creator.id)
                 owner_name = getattr(creator, "full_name", "") or ""
                 owner_username = getattr(creator, "username", "") or ""
+        except RetryAfter:
+            raise
         except Exception as owner_exc:
             log.debug("Could not resolve creator for group %s: %s", chat_id, owner_exc)
 
@@ -2600,11 +2650,15 @@ async def sync_group_link_record(bot, chat_id, *, member_event=False):
             try:
                 link = await create_managed_join_request_link(bot, chat_id)
                 link_status = "join_request"
+            except RetryAfter:
+                raise
             except Exception:
                 log.debug("Request-only invite unavailable for %s", chat_id)
 
         try:
             member_count = await bot.get_chat_member_count(chat_id)
+        except RetryAfter:
+            raise
         except Exception as count_exc:
             log.debug("Member count unavailable for %s: %s", chat_id, count_exc)
             member_count = old_count
@@ -2657,13 +2711,18 @@ async def sync_group_link_record(bot, chat_id, *, member_event=False):
                                (timestamp, chat_id))
                     db.commit()
         return True
+    except RetryAfter as exc:
+        _directory_retry_until=max(_directory_retry_until,time.monotonic()+telegram_retry_seconds(exc))
+        log.warning("Group link directory paused by Telegram rate limit")
+        return False
     except Exception as exc:
         log.warning("Could not sync group link directory for %s: %s", chat_id, exc)
         return False
 
 async def group_link_directory_worker(app):
     """Periodic safety sync for counts/titles/links missed by Telegram update delivery."""
-    await asyncio.sleep(45)
+    # Stagger with the membership and invite-policy startup jobs.
+    await asyncio.sleep(90)
     while True:
         try:
             updated, failed = await refresh_group_link_directory(app.bot)
@@ -2683,15 +2742,21 @@ async def refresh_group_link_directory(bot):
         ORDER BY e.is_external,e.title""").fetchall()
     known = {int(r[0]) for r in rows}
     known.update(int(cid) for (cid,) in db.execute("SELECT chat_id FROM watched_groups").fetchall())
-    semaphore = asyncio.Semaphore(8)
+    last_sync = dict(db.execute("SELECT chat_id,last_updated_at FROM group_link_directory").fetchall())
+    # Oldest data first so a temporary limit never starves the same groups.
+    ordered = sorted(known,key=lambda cid:(last_sync.get(cid) or "",cid))
+    semaphore = asyncio.Semaphore(2)
     async def _sync(cid):
         async with semaphore:
+            if time.monotonic() < _directory_retry_until:return False
             try:
                 return bool(await sync_group_link_record(bot, cid))
             except Exception:
                 log.exception("Directory refresh failed for chat_id=%s", cid)
                 return False
-    results = await asyncio.gather(*(_sync(cid) for cid in sorted(known)), return_exceptions=True)
+            finally:
+                await asyncio.sleep(0.25)
+    results = await asyncio.gather(*(_sync(cid) for cid in ordered), return_exceptions=True)
     updated = sum(result is True for result in results)
     failed = len(results) - updated
     return updated, failed
@@ -6550,16 +6615,8 @@ async def message_filter(update, context):
         if enabled_row and enabled_row[0] and owner_global_control_enabled(chat.id, "auto_replies"):
             normalized = normalize_auto_reply(msg.text)
             bot_username = getattr(context.bot, "username", "") or ""
-            direct_call = is_direct_bot_call(msg.text, bot_username)
-            _rules_cached = _auto_reply_rules_cache.get(chat.id)
-            _cache_now = time.monotonic()
-            if _rules_cached and _cache_now - _rules_cached[0] < _AUTO_REPLY_RULES_TTL:
-                rules = _rules_cached[1]
-            else:
-                rules = db.execute("SELECT trigger_text,reply_text FROM auto_replies WHERE chat_id=? AND enabled=1 ORDER BY LENGTH(trigger_text) DESC", (chat.id,)).fetchall()
-                _auto_reply_rules_cache[chat.id] = (_cache_now, rules)
-            for trigger, reply in rules:
-                needle = normalize_auto_reply(trigger)
+            direct_call = is_direct_bot_call(msg.text, bot_username, normalized=normalized)
+            for trigger, reply, needle in prepared_auto_reply_rules(chat.id):
                 if not needle:
                     continue
                 # The short nickname must only fire when the bot is directly addressed.
@@ -7079,12 +7136,19 @@ async def enable_member_invites_existing_groups_worker(app):
             chat_id = int(chat_id)
             if not group_setting_was_explicitly_changed(chat_id, "entry"):
                 set_setting(chat_id, "entry", 1)
-            await enable_all_member_invites(app.bot, chat_id)
+            try:
+                await enable_all_member_invites(app.bot, chat_id)
+            except RetryAfter as exc:
+                await asyncio.sleep(telegram_retry_seconds(exc))
+                await enable_all_member_invites(app.bot, chat_id)
             applied += 1
+        except RetryAfter as exc:
+            failed += 1
+            await asyncio.sleep(telegram_retry_seconds(exc))
         except Exception as exc:
             failed += 1
             log.warning("Could not apply default member-invite setting chat=%s: %s", chat_id, exc)
-        await asyncio.sleep(0.15)
+        await asyncio.sleep(0.35)
     log.info("Join policy permission sync: applied=%s failed=%s", applied, failed)
 
 
@@ -17062,8 +17126,7 @@ async def _callback_impl(update, context):
             await safe_callback_answer(q, "جارٍ تحديث بيانات القروبات…")
             updated, failed = await refresh_group_link_directory(context.bot)
             await safe_callback_answer(q, f"تم تحديث {updated} قروب؛ تعذر تحديث {failed}.")
-        else:
-            # Opening the panel also reconciles stale metadata.
+        elif not db.execute("SELECT 1 FROM group_link_directory WHERE group_type='internal' LIMIT 1").fetchone():
             await refresh_group_link_directory(context.bot)
         await q.edit_message_text("🔗 دليل روابط القروبات الداخلية\n\nتُعرض هنا القروبات الداخلية فقط. بيانات القروبات الخارجية معزولة عن لوحة المالك الأساسي.", reply_markup=group_links_markup()); return
     if data.startswith("group_link_detail:"):
@@ -17100,10 +17163,12 @@ async def _callback_impl(update, context):
         if data.startswith("external_group_links_page:"):
             try: page = int(data.split(":", 1)[1])
             except ValueError: page = 0
-        if data in {"external_group_links", "external_group_links_refresh"}:
+        if data == "external_group_links_refresh":
+            await safe_callback_answer(q, "جارٍ تحديث بيانات القروبات…")
             updated, failed = await refresh_group_link_directory(context.bot)
-            if data == "external_group_links_refresh":
-                await safe_callback_answer(q, f"تم تحديث {updated} قروب؛ تعذر تحديث {failed}.")
+            await safe_callback_answer(q, f"تم تحديث {updated} قروب؛ تعذر تحديث {failed}.")
+        elif data == "external_group_links" and not db.execute("SELECT 1 FROM group_link_directory WHERE group_type='external' LIMIT 1").fetchone():
+            await refresh_group_link_directory(context.bot)
         await q.edit_message_text(
             "🔗 دليل روابط ومعلومات القروبات الخارجية\n\n"
             "هذه القائمة خاصة بمالك البوت فقط، وتعرض اسم القروب وصاحبه وعدد أعضائه والرابط الحالي. "
@@ -20124,7 +20189,7 @@ async def active_group_refresh_worker(app):
     Transient Telegram/API failures never change membership or ownership classification.
     """
     await asyncio.sleep(30)
-    semaphore = asyncio.Semaphore(8)
+    semaphore = asyncio.Semaphore(3)
 
     async def _telegram_call(awaitable):
         async with semaphore:
@@ -20217,7 +20282,7 @@ async def active_group_refresh_worker(app):
                             "تم إيقاف الخدمة لهذا القروب مع الاحتفاظ بسجله التاريخي."
                         )
                         try:
-                            if int(was_external or 1) == 1:
+                            if int(was_external if was_external is not None else 1) == 1:
                                 await notify_external_group_owner(app, cid, notice)
                             else:
                                 await notify_owners(app, notice, "groups")
@@ -20231,7 +20296,7 @@ async def active_group_refresh_worker(app):
                     continue
 
                 bot_status, fresh_title, owner_is_creator = details
-                current_external = int(was_external or 1)
+                current_external = int(was_external if was_external is not None else 1)
                 if owner_is_creator is True:
                     current_external = 0
                 elif owner_is_creator is False:
