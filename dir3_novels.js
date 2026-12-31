@@ -21,7 +21,23 @@
   const PAGE_STORAGE='dir3-novel-page-v1', CHAPTER_STORAGE='dir3-novel-chapter-v1', SIZE_STORAGE='dir3-novel-text-size-v1', MODE_STORAGE='dir3-novel-mode-v1';
   let books=[],opened=null,index=1,zoom=false,viewToken=0;
   const textCache=new Map(), pageCache=new Map();
-  const nativeSources={peter:'https://www.gutenberg.org/ebooks/46866',alice:'https://www.gutenberg.org/ebooks/11',danny:'https://www.gutenberg.org/ebooks/25301',littleprincess:'https://www.gutenberg.org/ebooks/146',pollyanna:'https://www.gutenberg.org/ebooks/1450',jerry:'https://www.gutenberg.org/ebooks/5110',persuasion:'https://www.gutenberg.org/ebooks/105'};
+  // The server exposes only published, allowlisted files. Validate each record
+  // independently so one new or malformed entry cannot hide the whole library.
+  function validBook(b){
+    if(!b||typeof b.id!=='string'||!(/^[a-z][a-z0-9-]{0,39}$/).test(b.id)
+      ||typeof b.title!=='string'||!b.title.trim()||typeof b.summary!=='string'
+      ||!Number.isSafeInteger(b.pages)||b.pages<30||b.pages>10000
+      ||!Number.isSafeInteger(b.chapters)||b.chapters<1||b.chapters>10000
+      ||!Number.isFinite(b.score)||b.score<0||b.score>5||!Number.isSafeInteger(b.votes)||b.votes<0
+      ||typeof b.source!=='string')return false;
+    if(b.pageLayout==='typeset-text'){
+      return b.textAvailable===true&&/^https:\/\/www\.gutenberg\.org\/ebooks\/[1-9]\d*$/.test(b.source)
+        &&['author','authorLife','sourceTitle'].every(k=>typeof b[k]==='string'&&b[k].trim());
+    }
+    return !b.pageLayout&&/^https:\/\/downloads\.hindawi\.org\/books\/\d+\.pdf$/.test(b.source)
+      &&['translator','reviewer'].every(k=>typeof b[k]==='string');
+  }
+
   const node=(tag,t)=>{const e=document.createElement(tag);if(t)e.textContent=t;return e;};
   const controls=()=>{const e=node('div');e.className='novel-controls';return e;};
   const fmt=x=>new Intl.NumberFormat('ar-SA',{maximumFractionDigits:2}).format(x);
@@ -222,11 +238,14 @@
   async function load(){
     library.dataset.loading='1';library.textContent='نجهّز قائمة الروايات…';
     try {
-      const r=await fetch('/dir3/novels/catalog.json?v=20270101-persuasion');
+      const r=await fetch('/dir3/novels/catalog.json?v=2',{cache:'no-cache'});
       if(!r.ok)throw Error('Catalog');
       const rows=await r.json();
-      if(!Array.isArray(rows)||!rows.length||rows.some(b=>!b||!['paddy','reddy','bob','porky','blacky','peter','alice','danny','littleprincess','pollyanna','jerry','persuasion'].includes(b.id)||!Number.isSafeInteger(b.pages)||b.pages<30||typeof b.title!=='string'||(Object.prototype.hasOwnProperty.call(nativeSources,b.id)?(b.pageLayout!=='typeset-text'||b.source!==nativeSources[b.id]||typeof b.author!=='string'||typeof b.authorLife!=='string'||typeof b.sourceTitle!=='string'):(!/^https:\/\/downloads\.hindawi\.org\/books\/\d+\.pdf$/.test(b.source)||b.pageLayout))))throw Error('Catalog');
-      books=rows;library.dataset.ready='1';showBooks();
+      if(!Array.isArray(rows))throw Error('Catalog');
+      const seen=new Set();
+      const accepted=rows.filter(b=>validBook(b)&&!seen.has(b.id)&&!!seen.add(b.id));
+      if(!accepted.length)throw Error('Catalog');
+      books=accepted;library.dataset.ready='1';showBooks();
     }catch{library.replaceChildren(button('تعذّر التحميل؛ حاول ثانية',load,'btn'));}
     finally{delete library.dataset.loading;}
   }
