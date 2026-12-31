@@ -3,7 +3,7 @@ let navigationAction=null;
 const tg = window.Telegram?.WebApp;
 const pageId=window.crypto?.randomUUID?.()??(Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2));
 const query=new URLSearchParams(location.search);
-const telegramHash=()=>location.hash.startsWith('#tgWebApp')?location.hash:'';
+const telegramHash=()=>location.hash?.startsWith('#tgWebApp')?location.hash:'';
 const solo=query.get('mode')==='solo';
 const group=solo?'private':query.get('group');
 const $ = (id) => document.getElementById(id);
@@ -249,10 +249,10 @@ async function request(action='state', data={}) {
       notice('');return;
     }
     if(value.sealRoom&&/^[a-f0-9]{24}$/.test(value.sealRoom)){location.assign('/seal/?group='+encodeURIComponent(group)+'&room='+value.sealRoom+telegramHash());return;}
-    if(value.farm){location.assign("/farm/?group="+encodeURIComponent(group));return;}
+    if(value.farm){location.assign("/farm/?group="+encodeURIComponent(group)+telegramHash());return;}
     if (value.arena) {
       notice(value.joinedByCode?'جارٍ فتح الجلسة…':value.practice?'بدأت الجولة الفردية.':value.game==='bank'?'جارٍ فتح بنك الأسئلة…':'أُرسلت الدعوة في القروب.');
-      location.assign((value.game==='colors'?'/colors/':value.game==='pool'?'/pool/':value.game==='carrom'?'/carrom/':value.game==='ludo'?'/ludo/':value.game==='bank'?'/bank/':'/arena/')+'?room='+encodeURIComponent(value.arena)+(value.game==='ludo'?telegramHash():''));
+      location.assign((value.game==='colors'?'/colors/':value.game==='pool'?'/pool/':value.game==='carrom'?'/carrom/':value.game==='ludo'?'/ludo/':value.game==='bank'?'/bank/':'/arena/')+'?room='+encodeURIComponent(value.arena)+telegramHash());
       return;
     }
     if (action === 'memory_flip'&&screen!=='memory')return;
