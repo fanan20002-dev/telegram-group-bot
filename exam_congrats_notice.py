@@ -8,7 +8,7 @@ import logging
 from telegram import InputFile
 from telegram.error import BadRequest, Forbidden, RetryAfter
 
-RUN_KEY = "exam-congrats-internal-approved-20261231T144156Z"
+RUN_ID = "exam-congrats-internal-approved-20261231T144156Z"
 START = datetime(2026, 12, 31, 14, 41, 56, tzinfo=timezone.utc)
 EXPIRES = datetime(2026, 12, 31, 15, 40, tzinfo=timezone.utc)
 ASSET = Path(__file__).with_name("exam-congrats-approved-20261231.jpg")
@@ -45,13 +45,13 @@ async def _call(call, **kw):
 def _report(db):
     rows=db.execute(
         "SELECT is_external,send_status,pin_status FROM exam_congrats_notice_receipts WHERE run_key=?",
-        (RUN_KEY,)).fetchall()
+        (RUN_ID,)).fetchall()
     sent_in=sum(ext==0 and send=="sent" for ext,send,pin in rows)
     sent_out=sum(ext==1 and send=="sent" for ext,send,pin in rows)
     pin_in=sum(ext==0 and pin=="pinned" for ext,send,pin in rows)
     pin_out=sum(ext==1 and pin=="pinned" for ext,send,pin in rows)
     LOG.info("Exam congratulations notice run=%s complete intended=%d internal_sent=%d external_sent=%d internal_pinned=%d external_pinned=%d send_failed=%d send_unknown=%d skipped=%d pin_failed=%d pin_unknown=%d pin_no_permission=%d pending=%d",
-             RUN_KEY,len(rows),sent_in,sent_out,pin_in,pin_out,
+             RUN_ID,len(rows),sent_in,sent_out,pin_in,pin_out,
              sum(s=="failed" for _,s,p in rows),sum(s in ("unknown","sending") for _,s,p in rows),
              sum(s=="skipped" for _,s,p in rows),sum(p=="failed" for _,s,p in rows),
              sum(p in ("unknown","pinning") for _,s,p in rows),sum(p=="no_permission" for _,s,p in rows),
@@ -63,18 +63,18 @@ async def publish(bot, db):
     try:
         await _publish(bot,db)
     except Exception as exc:
-        LOG.error("Exam congratulations notice run=%s stopped error_type=%s",RUN_KEY,type(exc).__name__)
+        LOG.error("Exam congratulations notice run=%s stopped error_type=%s",RUN_ID,type(exc).__name__)
 
 async def _publish(bot, db):
     if not _active():
         return
     data=ASSET.read_bytes()
     if hashlib.sha256(data).hexdigest()!=ASSET_SHA256:
-        LOG.error("Exam congratulations notice run=%s asset_mismatch",RUN_KEY)
+        LOG.error("Exam congratulations notice run=%s asset_mismatch",RUN_ID)
         return
     me=await bot.get_me()
     if (me.username or "").lower()!="khaled211_bot":
-        LOG.error("Exam congratulations notice run=%s identity_mismatch",RUN_KEY)
+        LOG.error("Exam congratulations notice run=%s identity_mismatch",RUN_ID)
         return
     # This approval is internal groups only. Snapshot the intersection of active internal and watched groups.
     candidates={int(cid):int(ext) for cid,ext in db.execute("""
@@ -88,15 +88,15 @@ async def _publish(bot, db):
             run_key TEXT NOT NULL,chat_id INTEGER NOT NULL,is_external INTEGER NOT NULL CHECK(is_external=0),
             send_status TEXT NOT NULL,pin_status TEXT NOT NULL,message_id INTEGER,
             PRIMARY KEY(run_key,chat_id)) WITHOUT ROWID""")
-        claim=db.execute("INSERT OR IGNORE INTO bot_ad_manual_runs VALUES(?,?)",(RUN_KEY,_utc().isoformat()))
+        claim=db.execute("INSERT OR IGNORE INTO bot_ad_manual_runs VALUES(?,?)",(RUN_ID,_utc().isoformat()))
         if claim.rowcount==1:
             db.executemany("INSERT INTO exam_congrats_notice_receipts VALUES(?,?,?,'pending','not_sent',NULL)",
-                           [(RUN_KEY,cid,ext) for cid,ext in candidates.items()])
+                           [(RUN_ID,cid,ext) for cid,ext in candidates.items()])
         # A previously interrupted API request may have succeeded; never send it again.
-        db.execute("UPDATE exam_congrats_notice_receipts SET send_status='unknown' WHERE run_key=? AND send_status='sending'", (RUN_KEY,))
+        db.execute("UPDATE exam_congrats_notice_receipts SET send_status='unknown' WHERE run_key=? AND send_status='sending'", (RUN_ID,))
         # pin is idempotent for exact message id; use no repeat after ambiguous transport.
-        db.execute("UPDATE exam_congrats_notice_receipts SET pin_status='unknown' WHERE run_key=? AND pin_status='pinning'", (RUN_KEY,))
-    rows=db.execute("SELECT chat_id,send_status,pin_status,message_id FROM exam_congrats_notice_receipts WHERE run_key=? AND is_external=0 ORDER BY chat_id",(RUN_KEY,)).fetchall()
+        db.execute("UPDATE exam_congrats_notice_receipts SET pin_status='unknown' WHERE run_key=? AND pin_status='pinning'", (RUN_ID,))
+    rows=db.execute("SELECT chat_id,send_status,pin_status,message_id FROM exam_congrats_notice_receipts WHERE run_key=? AND is_external=0 ORDER BY chat_id",(RUN_ID,)).fetchall()
     for cid,send,pin,mid in rows:
         if not _active():
             break
@@ -116,16 +116,16 @@ async def _publish(bot, db):
         if member is None:
             with _transaction(db):
                 if send=="pending":
-                    db.execute("UPDATE exam_congrats_notice_receipts SET send_status='skipped' WHERE run_key=? AND chat_id=? AND send_status='pending'",(RUN_KEY,cid))
+                    db.execute("UPDATE exam_congrats_notice_receipts SET send_status='skipped' WHERE run_key=? AND chat_id=? AND send_status='pending'",(RUN_ID,cid))
                 else:
-                    db.execute("UPDATE exam_congrats_notice_receipts SET pin_status='no_permission' WHERE run_key=? AND chat_id=? AND pin_status='pending'",(RUN_KEY,cid))
+                    db.execute("UPDATE exam_congrats_notice_receipts SET pin_status='no_permission' WHERE run_key=? AND chat_id=? AND pin_status='pending'",(RUN_ID,cid))
             continue
         if send=="pending":
             with _transaction(db):
                 if not db.execute("""SELECT 1 FROM external_group_control e JOIN watched_groups w ON w.chat_id=e.chat_id WHERE e.chat_id=? AND e.is_external=0 AND e.enabled=1 AND e.is_member=1""", (cid,)).fetchone():
-                    db.execute("UPDATE exam_congrats_notice_receipts SET send_status='skipped' WHERE run_key=? AND chat_id=?", (RUN_KEY,cid))
+                    db.execute("UPDATE exam_congrats_notice_receipts SET send_status='skipped' WHERE run_key=? AND chat_id=?", (RUN_ID,cid))
                     continue
-                claimed=db.execute("UPDATE exam_congrats_notice_receipts SET send_status='sending' WHERE run_key=? AND chat_id=? AND send_status='pending'",(RUN_KEY,cid)).rowcount
+                claimed=db.execute("UPDATE exam_congrats_notice_receipts SET send_status='sending' WHERE run_key=? AND chat_id=? AND send_status='pending'",(RUN_ID,cid)).rowcount
             if claimed!=1:
                 continue
             try:
@@ -138,18 +138,18 @@ async def _publish(bot, db):
                 send,mid="unknown",None
             pin="pending" if send=="sent" else "not_sent"
             with _transaction(db):
-                db.execute("UPDATE exam_congrats_notice_receipts SET send_status=?,pin_status=?,message_id=? WHERE run_key=? AND chat_id=?",(send,pin,mid,RUN_KEY,cid))
+                db.execute("UPDATE exam_congrats_notice_receipts SET send_status=?,pin_status=?,message_id=? WHERE run_key=? AND chat_id=?",(send,pin,mid,RUN_ID,cid))
         if send=="sent" and pin=="pending" and mid and _active():
             if not db.execute("""SELECT 1 FROM external_group_control e JOIN watched_groups w ON w.chat_id=e.chat_id WHERE e.chat_id=? AND e.is_external=0 AND e.enabled=1 AND e.is_member=1""", (cid,)).fetchone():
                 with _transaction(db):
-                    db.execute("UPDATE exam_congrats_notice_receipts SET pin_status='no_permission' WHERE run_key=? AND chat_id=?", (RUN_KEY,cid))
+                    db.execute("UPDATE exam_congrats_notice_receipts SET pin_status='no_permission' WHERE run_key=? AND chat_id=?", (RUN_ID,cid))
                 continue
             if member.status!="creator" and not getattr(member,"can_pin_messages",False):
                 with _transaction(db):
-                    db.execute("UPDATE exam_congrats_notice_receipts SET pin_status='no_permission' WHERE run_key=? AND chat_id=? AND pin_status='pending'",(RUN_KEY,cid))
+                    db.execute("UPDATE exam_congrats_notice_receipts SET pin_status='no_permission' WHERE run_key=? AND chat_id=? AND pin_status='pending'",(RUN_ID,cid))
             else:
                 with _transaction(db):
-                    claimed=db.execute("UPDATE exam_congrats_notice_receipts SET pin_status='pinning' WHERE run_key=? AND chat_id=? AND pin_status='pending'",(RUN_KEY,cid)).rowcount
+                    claimed=db.execute("UPDATE exam_congrats_notice_receipts SET pin_status='pinning' WHERE run_key=? AND chat_id=? AND pin_status='pending'",(RUN_ID,cid)).rowcount
                 if claimed!=1:
                     continue
                 try:
@@ -160,6 +160,6 @@ async def _publish(bot, db):
                 except Exception:
                     status="unknown"
                 with _transaction(db):
-                    db.execute("UPDATE exam_congrats_notice_receipts SET pin_status=? WHERE run_key=? AND chat_id=?",(status,RUN_KEY,cid))
+                    db.execute("UPDATE exam_congrats_notice_receipts SET pin_status=? WHERE run_key=? AND chat_id=?",(status,RUN_ID,cid))
         await asyncio.sleep(.7)
     _report(db)
