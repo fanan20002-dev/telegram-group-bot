@@ -70,9 +70,10 @@ async def publish(bot, db):
         await publish_exam_results_notice(bot, db)
     # The internal congratulations campaign was completed; do not run it again.
     # External congratulations were completed; do not rerun.
-    if _dt(2026,12,31,15,40,38,tzinfo=timezone.utc) <= _utc() < _dt(2026,12,31,16,30,tzinfo=timezone.utc):
-        from grade_table_notice import publish as publish_grade_table
-        await publish_grade_table(bot, db)
+    # Grade table delivery already completed; never rerun it.
+    if _dt(2026,12,31,20,28,17,tzinfo=timezone.utc) <= _utc() < _dt(2026,12,31,21,30,tzinfo=timezone.utc):
+        from staff_thanks_notice import publish as publish_staff_thanks
+        await publish_staff_thanks(bot, db)
 
 
 async def _publish(bot, db):
