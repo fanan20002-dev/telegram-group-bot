@@ -2070,7 +2070,7 @@ async def warn_cmd(update, context):
             target = member.user
         except Exception:
             from telegram import User
-            target = User(id=target_id, first_name=f"ID {target_id}", is_bot=False)
+            target = User(id=target_id, first_name="عضو", is_bot=False)
         if target.is_bot or is_owner(target.id) or is_delegated_owner(target.id) or is_deputy_owner(target.id) or is_general_manager(target.id) or is_protection_manager(target.id):
             await msg.reply_text("لا يمكن منح إنذار لحساب بوت أو للمالك/الإدارة العليا.")
             return
@@ -2115,7 +2115,7 @@ async def warn_cmd(update, context):
         except Exception:
             # A valid numeric ID can be warned even if Telegram cannot return the member profile.
             from telegram import User
-            target = User(id=target_id, first_name=f"ID {target_id}", is_bot=False)
+            target = User(id=target_id, first_name="عضو", is_bot=False)
     else:
         await msg.reply_text("⚠️ لمنح إنذار: رد على رسالة العضو واكتب /warn السبب، أو استخدم /warn ID السبب.")
         return
@@ -2129,7 +2129,7 @@ async def warn_cmd(update, context):
     try:
         count,_,_=await register_warning_and_enforce(context,chat,target,reason,abusive=False,delivery=delivery)
         log_action(chat.id,actor.id,"manual_warning",f"target={target.id}; count={count}; reason={reason[:150]}")
-        await msg.reply_text(f"✅ تم تسجيل الإنذار رقم {count} للعضو ID {target.id}." if delivery.get("sent") else f"⚠️ سُجل الإنذار رقم {count} لكن تعذر إرسال الكرت. لا تكرر الإنذار.")
+        await msg.reply_text(f"✅ تم تسجيل الإنذار رقم {count} للعضو." if delivery.get("sent") else f"⚠️ سُجل الإنذار رقم {count} لكن تعذر إرسال الكرت. لا تكرر الإنذار.")
     except Exception as exc:
         log.warning("Group warning failed (%s)",type(exc).__name__)
         await msg.reply_text("تعذر إكمال الإنذار. راجع سجل الإنذارات والصلاحيات قبل إعادة المحاولة.")
@@ -15355,11 +15355,36 @@ async def demote_member_in_telegram(bot, chat_id, user_id):
         return False, str(exc)[:180]
 
 
+async def send_warning_result_private(q, context, uid, text, *, reply_markup=None, applied=False):
+    """Only the authorized clicking account receives warning details, including from old group cards."""
+    try:
+        await context.bot.send_message(chat_id=uid, text=text, reply_markup=reply_markup,
+                                       disable_web_page_preview=True)
+    except Exception as exc:
+        log.info("Private warning result delivery failed (%s)", type(exc).__name__)
+        # No group fallback and no raw ID or history in the callback alert.
+        message = ("تم إلغاء آخر إنذار، لكن تعذر إرسال التفاصيل. افتح الخاص مع البوت."
+                   if applied else "تعذر إرسال التفاصيل. افتح الخاص مع البوت ثم أعد المحاولة.")
+        await safe_callback_answer(q, message, show_alert=True)
+        return
+    message = ("تم إلغاء آخر إنذار وإرسال التفاصيل إلى الخاص."
+               if applied else "تم إرسال التفاصيل إلى الخاص.")
+    await safe_callback_answer(q, message, show_alert=True)
+
+
 async def _callback_impl(update, context):
     q = update.callback_query
-    await safe_callback_answer(q)
     uid = q.from_user.id
     data = q.data or ""
+    # Administrative warning panels must not be opened as public group messages.
+    if data.startswith("warnings_") and (
+            not update.effective_chat or update.effective_chat.type != ChatType.PRIVATE
+            or update.effective_chat.id != uid):
+        await safe_callback_answer(q, "افتح مركز الإنذارات في الخاص مع البوت.", show_alert=True)
+        return
+    # These existing group-card actions answer once, after authorization and private delivery.
+    if not data.startswith(("warnreview:", "warnlog:", "warnremove_last:")):
+        await safe_callback_answer(q)
 
     # Central AI controls are exclusively available to the primary bot owner.
     if data == "owner_ai_center" or data == "owner_ai_refresh":
@@ -16795,7 +16820,8 @@ async def _callback_impl(update, context):
         except Exception: reasons=[]
         lines=[f"🔎 مراجعة مخالفة العضو {name or target_user}",f"ID: {target_user} | القروب: {target_chat}",f"عدد الإنذارات: {count} | الألفاظ المسيئة: {abuse}",f"آخر سبب: {last_reason or 'غير محدد'}",f"آخر تحديث: {last_at or 'غير محدد'}","", "تفاصيل المخالفات المسجلة:"]
         lines.extend([f"• {item.get('at','')}: {item.get('reason','')}" for item in reasons[-10:]])
-        await q.message.reply_text("\n".join(lines)[:3900],reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("↩️ إلغاء آخر إنذار",callback_data=f"warnremove_last:{target_chat}:{target_user}")],[InlineKeyboardButton("📋 سجل الإنذارات",callback_data=f"warnlog:{target_chat}:{target_user}")]])); return
+        await send_warning_result_private(q, context, uid, "\n".join(lines)[:3900],
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("↩️ إلغاء آخر إنذار",callback_data=f"warnremove_last:{target_chat}:{target_user}")],[InlineKeyboardButton("📋 سجل الإنذارات",callback_data=f"warnlog:{target_chat}:{target_user}")]])); return
 
     if data.startswith("warnremove_last:"):
         try: _, raw_chat, raw_user = data.split(":", 2); target_chat=int(raw_chat); target_user=int(raw_user)
@@ -16820,8 +16846,8 @@ async def _callback_impl(update, context):
         db.commit(); log_action(target_chat,uid,"warning_removed",f"target={target_user}; removed_reason={removed_reason[:150]}; remaining={new_count}")
         active=db.execute("SELECT status FROM automatic_mutes WHERE chat_id=? AND user_id=?",(target_chat,target_user)).fetchone()
         extra="\nتنبيه: إذا كان العضو مكتومًا بالفعل، فلن يُفك الكتم تلقائيًا بهذا الإجراء؛ راجع حالة الكتم يدويًا." if active and active[0]=="active" else ""
-        await safe_callback_answer(q,"تم إلغاء آخر إنذار.",show_alert=True)
-        await q.message.reply_text(f"↩️ تم إلغاء آخر إنذار للعضو {target_user}. المتبقي: {new_count}.{extra}")
+        await send_warning_result_private(q, context, uid,
+            f"↩️ تم إلغاء آخر إنذار للعضو {target_user}. المتبقي: {new_count}.{extra}", applied=True)
         return
 
     if data.startswith("warnclear:"):
@@ -16858,8 +16884,7 @@ async def _callback_impl(update, context):
         except Exception: reasons = []
         lines = [f"📋 سجل الإنذارات — {name or target_user} (ID: {target_user})", f"إجمالي الإنذارات: {count} | الألفاظ المسيئة: {abuse}", f"آخر سبب: {reason or 'غير محدد'}", f"آخر تحديث: {last_at or 'غير محدد'}", "", "آخر المخالفات:"]
         for item in reasons[-8:]: lines.append(f"• {item.get('at','')}: {item.get('reason','')}")
-        await safe_callback_answer(q, "تم فتح السجل.")
-        await context.bot.send_message(chat_id=q.message.chat_id, text="\n".join(lines)[:3900])
+        await send_warning_result_private(q, context, uid, "\n".join(lines)[:3900])
         return
 
     if data.startswith("copy_user_id:"):
