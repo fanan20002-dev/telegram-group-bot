@@ -20,7 +20,14 @@
   };
   const PAGE_STORAGE='dir3-novel-page-v1', CHAPTER_STORAGE='dir3-novel-chapter-v1', SIZE_STORAGE='dir3-novel-text-size-v1', MODE_STORAGE='dir3-novel-mode-v1';
   let books=[],opened=null,index=1,zoom=false,viewToken=0;
-  const textCache=new Map(), pageCache=new Map();
+  const partCache=new Map();
+  async function readPart(url,valid){
+    if(partCache.has(url)){const item=partCache.get(url);partCache.delete(url);partCache.set(url,item);return item;}
+    const response=await fetch(url,{cache:"no-cache"});if(!response.ok)throw Error("Part unavailable");
+    const item=await response.json();if(!valid(item))throw Error("Incomplete part");
+    partCache.set(url,item);if(partCache.size>32)partCache.delete(partCache.keys().next().value);return item;
+  }
+  const textArray=(item,min=1)=>Array.isArray(item)&&item.length>=min&&item.every(t=>typeof t==="string"&&t.trim());
   // The server exposes only published, allowlisted files. Validate each record
   // independently so one new or malformed entry cannot hide the whole library.
   function validBook(b){
@@ -93,21 +100,15 @@
     library.replaceChildren(back,h,notice,status);
     library.scrollIntoView({block:'start'});h.focus({preventScroll:true});
     try{
-      let chapters=textCache.get(b.id);
-      if(!chapters){
-        const r=await fetch('/dir3/novels/text/'+b.id+'.json?v=1');
-        if(!r.ok)throw Error('Text unavailable');
-        chapters=await r.json();
-        if(!Array.isArray(chapters)||chapters.length!==b.chapters||chapters.some(x=>!Array.isArray(x)||x.length<2||x.some(s=>typeof s!=='string'||!s.trim())))throw Error('Incomplete text');
-        textCache.set(b.id,chapters);
-      }
+      const prefix='/dir3/novels/text/'+b.id+'/';
+      const chapters=await readPart(prefix+'index.json',x=>textArray(x)&&x.length===b.chapters);
       if(viewToken!==turn)return;
       let pos=Math.min(chapters.length-1,chapterPos(b.id));
       let size=Math.max(0,Math.min(2,Math.trunc(Number(readState(SIZE_STORAGE,1)))||0));
       const controls1=controls(), controls2=controls(), area=node('article');
       area.className='novel-reading';area.lang='ar';area.dir='rtl';area.tabIndex=-1;
       let select=node('select');select.setAttribute('aria-label','اختيار فصل القراءة');
-      chapters.forEach(([name],i)=>{const o=node('option',fmt(i+1)+' · '+name);o.value=i;select.append(o);});
+      chapters.forEach((name,i)=>{const o=node('option',fmt(i+1)+' · '+name);o.value=i;select.append(o);});
       select.onchange=()=>go(Number(select.value));
       const counter=node('span');counter.setAttribute('aria-live','polite');
       const previous=button('الفصل السابق',()=>go(pos-1),'btn');
@@ -122,24 +123,31 @@
         area.style.setProperty('--novel-reading-size',['1.23rem','1.45rem','1.74rem'][size]);
         smaller.disabled=size===0;larger.disabled=size===2;
       }
-      function draw(){
-        const [title,...paragraphs]=chapters[pos];
-        area.replaceChildren(node('h4',title),...paragraphs.map(t=>node('p',t)));
-        select.value=String(pos);
-        counter.textContent='الفصل '+fmt(pos+1)+' من '+fmt(chapters.length);
-        previous.disabled=pos===0;next.disabled=pos===chapters.length-1;
-        drawSize();
-      }
-      function go(n){
-        pos=Math.max(0,Math.min(chapters.length-1,n));
-        const old=readState(CHAPTER_STORAGE,{});
-        writeState(CHAPTER_STORAGE,{...old,[b.id]:pos});draw();
-        area.scrollIntoView({block:'start'});area.focus({preventScroll:true});
+      let pending=0;
+      async function go(n,scroll=true){
+        const target=Math.max(0,Math.min(chapters.length-1,n));
+        const token=++pending;
+        select.disabled=previous.disabled=next.disabled=true;
+        counter.textContent='جارٍ تحميل الفصل '+fmt(target+1)+'…';
+        try{
+          const [title,...paragraphs]=await readPart(prefix+(target+1)+'.json',x=>textArray(x,2)&&x[0]===chapters[target]);
+          if(viewToken!==turn||token!==pending)return;
+          pos=target;area.replaceChildren(node('h4',title),...paragraphs.map(t=>node('p',t)));
+          writeState(CHAPTER_STORAGE,{...readState(CHAPTER_STORAGE,{}),[b.id]:pos});
+          counter.textContent='الفصل '+fmt(pos+1)+' من '+fmt(chapters.length);
+          if(scroll){area.scrollIntoView({block:'start'});area.focus({preventScroll:true});}
+        }catch{
+          if(viewToken!==turn||token!==pending)return;
+          counter.textContent='تعذّر تحميل الفصل.';
+          area.replaceChildren(node('p','تأكد من الاتصال ثم حاول مجددًا.'),button('أعد المحاولة',()=>go(target),'btn'));
+        }finally{
+          if(viewToken===turn&&token===pending){select.value=String(pos);select.disabled=false;previous.disabled=pos===0;next.disabled=pos===chapters.length-1;drawSize();}
+        }
       }
       controls1.append(select,smaller,larger);
       controls2.append(previous,counter,next);
       library.replaceChildren(back,h,notice,controls1,area,controls2,facsimile,makeCredits(b,true));
-      draw();
+      drawSize();void go(pos,false);
     }catch{
       if(viewToken!==turn)return;
       status.textContent=b.pageLayout==='typeset-text'?'ما قدرت أحمّل النص الآن. جرّب عرض الصفحات.':'ما قدرت أحمّل النص الآن. النسخة المصوّرة متاحة.';
@@ -156,15 +164,7 @@
     library.replaceChildren(back,h,notice,status);
     library.scrollIntoView({block:'start'});h.focus({preventScroll:true});
     try{
-      let pages=pageCache.get(b.id);
-      if(!pages){
-        const r=await fetch('/dir3/novels/pages/'+b.id+'.json?v=1');
-        if(!r.ok)throw Error('Pages unavailable');
-        pages=await r.json();
-        if(!Array.isArray(pages)||pages.length!==b.pages||pages.some(p=>!Array.isArray(p)||!p.length||p.some(t=>typeof t!=='string'||!t.trim())))throw Error('Incomplete pages');
-        pageCache.set(b.id,pages);
-      }
-      if(turn!==viewToken)return;
+      const prefix='/dir3/novels/pages/'+b.id+'/';
       let size=Math.max(0,Math.min(2,Math.trunc(Number(readState(SIZE_STORAGE,1)))||0));
       const nav=controls(), post=controls(), area=node('article');
       area.className='novel-reading';area.lang='ar';area.dir='rtl';area.tabIndex=-1;
@@ -180,17 +180,32 @@
         area.style.setProperty('--novel-reading-size',['1.23rem','1.45rem','1.74rem'][size]);
         smaller.disabled=size===0;larger.disabled=size===2;
       }
-      function draw(){
-        area.replaceChildren(...pages[index-1].map(t=>node(t.startsWith('الفصل ')&&t.includes(':')?'h4':'p',t)));
-        counter.textContent='صفحة '+fmt(index)+' من '+fmt(b.pages);
-        field.value=index;prev.disabled=prev2.disabled=index===1;next.disabled=next2.disabled=index===b.pages;drawSize();
+      let pending=0;
+      async function go(n,scroll=true){
+        const target=Math.max(1,Math.min(b.pages,Math.trunc(n)||1));
+        const token=++pending;
+        prev.disabled=prev2.disabled=next.disabled=next2.disabled=true;
+        counter.textContent='جارٍ تحميل صفحة '+fmt(target)+'…';
+        try{
+          const page=await readPart(prefix+target+'.json',textArray);
+          if(turn!==viewToken||token!==pending)return;
+          index=target;save(b);
+          area.replaceChildren(...page.map(t=>node(t.startsWith('الفصل ')&&t.includes(':')?'h4':'p',t)));
+          counter.textContent='صفحة '+fmt(index)+' من '+fmt(b.pages);
+          if(scroll){area.scrollIntoView({block:'start'});area.focus({preventScroll:true});}
+        }catch{
+          if(turn!==viewToken||token!==pending)return;
+          counter.textContent='تعذّر تحميل الصفحة.';
+          area.replaceChildren(node('p','تأكد من الاتصال ثم حاول مجددًا.'),button('أعد المحاولة',()=>go(target),'btn'));
+        }finally{
+          if(turn===viewToken&&token===pending){field.value=index;prev.disabled=prev2.disabled=index===1;next.disabled=next2.disabled=index===b.pages;drawSize();}
+        }
       }
-      function go(n){index=Math.max(1,Math.min(b.pages,Math.trunc(n)||1));save(b);draw();area.scrollIntoView({block:'start'});area.focus({preventScroll:true});}
       field.addEventListener('keydown',e=>{if(e.key==='Enter')go(Number(field.value));});
       nav.append(prev,counter,next,smaller,larger);
       post.append(prev2,next2,field,button('انتقل للصفحة',()=>go(Number(field.value)),'btn'));
       library.replaceChildren(back,h,notice,nav,area,post,button('عرض النص حسب الفصول',()=>openText(b),'btn'),makeCredits(b,false));
-      draw();
+      drawSize();void go(index,false);
     }catch{
       if(turn!==viewToken)return;
       status.textContent='تعذّر تحميل الصفحات.';

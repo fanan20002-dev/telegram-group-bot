@@ -1,6 +1,8 @@
 import ast
 import asyncio
 import sqlite3
+import time
+from telegram.error import RetryAfter
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -28,7 +30,7 @@ def test_external_directory_saves_counts_without_notices():
         get_chat_member_count=AsyncMock(return_value=10519),
         send_message=AsyncMock(),
     )
-    scope = dict(db=db, OWNER_ID=25, now=lambda: "2026-12-27T22:16:00",
+    scope = dict(db=db, OWNER_ID=25, time=time, RetryAfter=RetryAfter, _directory_retry_until=0.0, telegram_retry_seconds=lambda exc:float(exc.retry_after)+1, now=lambda: "2026-12-27T22:16:00",
                  membership_notification_recipients=lambda: [25],
                  external_group_active=lambda cid: True,
                  current_managed_request_link=lambda cid: "https://t.me/+request_one",

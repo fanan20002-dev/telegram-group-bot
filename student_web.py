@@ -406,6 +406,47 @@ def _legacy_novel_catalog(version, _mtime_ns, _size):
     rows = json.loads((BASE / "dir3_novel_catalog.json").read_text(encoding="utf-8"))
     return _public_payload(encode([row for row in rows if row["id"] in allowed]).encode("utf-8"))
 
+# Fetch only the chosen chapter or typeset page. Keep the original whole-book
+# URLs for older readers. The route always resolves through the static ASSETS
+# allowlist, never through an arbitrary client-supplied filename.
+@lru_cache(maxsize=4)
+def _novel_parts(name, _mtime_ns, _size):
+    return json.loads((BASE / name).read_text(encoding="utf-8"))
+
+@lru_cache(maxsize=128)
+def _novel_part_payload(name, mtime_ns, size, part):
+    rows = _novel_parts(name, mtime_ns, size)
+    if part == "index":
+        value = [row[0] for row in rows]
+    else:
+        number = int(part)
+        if not 1 <= number <= len(rows):
+            return None
+        value = rows[number - 1]
+    return _public_payload(encode(value).encode("utf-8"))
+
+def _serve_novel_part(handler, path):
+    matched = re.fullmatch(r"/dir3/novels/(text|pages)/([a-z][a-z0-9-]{0,39})/(index|[1-9][0-9]{0,4})[.]json", path)
+    if not matched:
+        return False
+    kind, book, part = matched.groups()
+    if kind == "pages" and part == "index":
+        return False
+    spec = ASSETS.get(f"/dir3/novels/{kind}/{book}.json")
+    if not spec:
+        return False
+    name, ctype = spec
+    try:
+        stat = (BASE / name).stat()
+        payload = _novel_part_payload(name, stat.st_mtime_ns, stat.st_size, part)
+    except (OSError, ValueError, IndexError, TypeError):
+        response(handler, 503, {"error": "تعذّر تحميل هذا الجزء مؤقتًا."})
+        return True
+    if payload is None:
+        return False
+    _serve_public(handler, ctype, payload)
+    return True
+
 def _accepts_gzip(header):
     values = {}
     for field in header.split(","):
@@ -485,6 +526,8 @@ def handle_get(handler,path):
         handler.send_header("Cache-Control", "no-store")
         handler.send_header("Content-Length", "0")
         handler.end_headers()
+        return True
+    if path.startswith("/dir3/novels/") and _serve_novel_part(handler, path):
         return True
     if path.startswith("/dir3/novels/pages/") and path not in ("/dir3/novels/pages/peter.json", "/dir3/novels/pages/alice.json", "/dir3/novels/pages/danny.json", "/dir3/novels/pages/littleprincess.json", "/dir3/novels/pages/pollyanna.json", "/dir3/novels/pages/jerry.json", "/dir3/novels/pages/persuasion.json"):
         match = re.fullmatch(r"/dir3/novels/pages/([a-z]{3,6})/([1-9][0-9]?)[.]webp", path)
