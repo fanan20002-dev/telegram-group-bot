@@ -32,7 +32,7 @@ class UsageTests(unittest.IsolatedAsyncioTestCase):
 
     def test_seed_existing_confirmed_participation_and_rerun(self):
         self.assertEqual(usage.totals(self.db,-1),{
-            "farm":1,"xo":0,"million":1,"pool":1,"carrom":0,"memory":1,"color_control":0,"question_bank":0,"seal":0,"hazzer":0})
+            "farm":1,"xo":0,"million":1,"pool":1,"carrom":0,"ludo":0,"memory":1,"color_control":0,"question_bank":0,"seal":0,"hazzer":0})
         usage.install(self.db)
         self.assertEqual(usage.total(self.db,-1,"pool"),1)
         self.assertEqual(usage.total(self.db,-9,"pool"),1)

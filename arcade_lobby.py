@@ -217,7 +217,7 @@ async def dispatch(A, bot, uid, body, token, denied):
     shared=farm_share_group(body.get("group"),token) if farming else None
     cid=shared if shared is not None else group_id(body.get("group"),token)
     guest=False
-    if cid is None or not A.enabled(cid) or not (farming or sealing or action in ("state","memory_start","memory_flip","memory_close","join_code","xo","million","color_control","pool","carrom","question_bank","hazzer")):
+    if cid is None or not A.enabled(cid) or not (farming or sealing or action in ("state","memory_start","memory_flip","memory_close","join_code","xo","million","color_control","pool","carrom","ludo","question_bank","hazzer")):
         raise denied("صالة الألعاب غير متاحة. افتحها من قروب مفعّل.")
     # A signed group URL alone never authorizes a player. Cache only a recent
     # Telegram membership check for the farm's periodic reads; controls and mutes
@@ -279,11 +279,16 @@ async def dispatch(A, bot, uid, body, token, denied):
         raise denied("أعد فتح صالة الألعاب من القروب.")
     if action=="join_code":
         room=A.live.lookup_code(body.get("code"),cid)
+        if not room and getattr(A,"ludo",None):
+            room=A.ludo.watch_code(body.get("code"))
+            if room and room["cid"]==cid and A.ludo.admit_watch(room,user,False):
+                return {"arena":room["id"],"game":"ludo","joinedByCode":True}
+            room=None
         if not room or not A.live.claim_code(room,user,auto=True):
             raise denied("الكود غير صحيح أو استُخدم أو انتهت الجولة.")
-        game="colors" if room["kind"]=="color_control" else room["kind"] if room["kind"] in ("pool","carrom") else "bank" if room["kind"]=="question_bank" else "arena"
+        game="colors" if room["kind"]=="color_control" else room["kind"] if room["kind"] in ("pool","carrom","ludo") else "bank" if room["kind"]=="question_bank" else "arena"
         return {"arena":room.get("room",room["id"]),"game":game,"joinedByCode":True}
-    if action in ("xo","million","pool","carrom","color_control"):
+    if action in ("xo","million","pool","carrom","ludo","color_control"):
         await A.live.new_from_lounge(action,cid,uid,body.get("size"))
     if action == "hazzer":
         try:
@@ -301,7 +306,7 @@ async def dispatch(A, bot, uid, body, token, denied):
     if action == "color_control":
         arena = await A.live.color.create(A,bot,cid,user,body.get("size"),denied)
         return {"arena":arena,"game":"colors","practice":body.get("size")==1}
-    if action in ("xo", "million", "pool","carrom"):
+    if action in ("xo", "million", "pool","carrom","ludo"):
         # Reuse existing session checks, consent, invitations and scoring.
         async def feedback(text, **kwargs):
             raise denied(text)
@@ -313,8 +318,8 @@ async def dispatch(A, bot, uid, body, token, denied):
             room = A.MATCHES.get(cid)
             if not room or room.get("a") != uid:
                 raise denied("لم تُفتح الدعوة.")
-        elif action in ("pool","carrom"):
-            room=await getattr(A,action).start(A,up,SimpleNamespace(bot=bot))
+        elif action in ("pool","carrom","ludo"):
+            room=await A.ludo.start(A,up,SimpleNamespace(bot=bot),size=body.get("size",2)) if action=="ludo" else await getattr(A,action).start(A,up,SimpleNamespace(bot=bot))
             if not room or not A.enabled(cid):raise denied("لم تُفتح طاولة اللعب.")
             return {"arena":room["id"],"game":action}
         else:
