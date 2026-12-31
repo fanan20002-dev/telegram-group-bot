@@ -90,6 +90,7 @@ ASSETS={
  "/hockey/":("hockey.html","text/html; charset=utf-8"),
  "/hockey/style.css":("hockey.css","text/css; charset=utf-8"),
  "/hockey/main.js":("hockey.js","application/javascript; charset=utf-8"),
+ "/hockey/sim.js":("hockey_sim.js","application/javascript; charset=utf-8"),
  "/hockey/audio.js":("hockey_audio.js","application/javascript; charset=utf-8"),
  "/hockey/hit-v1.mp3":("hockey_hit_v1.mp3","audio/mpeg"),
  "/hockey/clap-v1.mp3":("hockey_clap_v1.mp3","audio/mpeg"),

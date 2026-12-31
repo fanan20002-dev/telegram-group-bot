@@ -147,6 +147,7 @@ def room_view(s,uid,*,compact=False):
     if s.get("world"):
         view["frame"]=phys.compact(s["world"])
         view["tick"]=s["tick"]
+        if s.get("localPractice"):view["localPractice"]=True
         if uid in s["players"]:view["inputAck"]=s.get("inputAck",{}).get(uid,0)
     if compact and s["phase"]=="playing":return view
     view.update(mode=s["mode"],capacity=s["size"],count=len(s["players"]),level=s["level"],
@@ -180,6 +181,12 @@ async def simulation(A,s):
                 winner=None if len({team(s,p) for p in stale})>1 else 1-team(s,stale[0])
                 await finish(A,s,winner,"انقطع اتصال أحد اللاعبين.");return
             carry=min(.08,carry+max(0.,now-last));last=now
+            if s.get("localPractice"):
+                # Private practice has no group points, voice, spectators or
+                # multiplayer authority. Keep only the authenticated lease.
+                carry=0.
+                await asyncio.sleep(1./2)
+                continue
             if s["mode"]=="computer":phys.computer(s["world"],s["level"])
             while carry>=phys.DT:
                 point=phys.step(s["world"]);carry-=phys.DT;s["tick"]+=1
@@ -192,11 +199,13 @@ async def simulation(A,s):
         LOG.exception("Air hockey room worker failed");drop(A,s["cid"])
 
 
-def begin(A,s):
+def begin(A,s,local_practice=False):
     cancel_timer(s)
     now=time.monotonic()
     s.update(phase="playing",rev=s["rev"]+1,world=phys.new(s["size"]),tick=0,begun=now,
-             lastSeen={p:now for p in s["players"] if p>0},lastControl={},inputAck={},note="حرّك المضرب بإصبعك داخل منطقتك.")
+             lastSeen={p:now for p in s["players"] if p>0},lastControl={},inputAck={},
+             localPractice=bool(local_practice and s["cid"]>0 and s["mode"]=="computer"),
+             note="حرّك المضرب بإصبعك داخل منطقتك.")
     s["timer"]=asyncio.create_task(simulation(A,s))
 
 
@@ -257,7 +266,7 @@ async def play(A,s,user,action,body):
     if s["phase"]=="lobby" and waiting.remaining(s)<=0:
         await finish(A,s,None,"انتهت مهلة الانضمام.")
     if action=="replay":return await replay(A,s,user)
-    if action=="state" or (action=="sync" and s["phase"]=="finished"):
+    if action=="state" or (action=="sync" and s["phase"]=="finished") or (action=="practice_finish" and s["phase"]=="finished" and s.get("localPractice") and uid==s["host"]):
         if s["phase"]=="playing" and uid in s["players"]:s["lastSeen"][uid]=time.monotonic()
         return room_view(s,uid)
     if not is_live(A,s):raise live.Denied("انتهت المباراة.")
@@ -289,14 +298,28 @@ async def play(A,s,user,action,body):
             if action=="computer":
                 level=body.get("level",4)
                 s["level"]=level if type(level) is int and 1<=level<=5 else 4
-                add_player(s,CPU,"الكمبيوتر");begin(A,s)
+                add_player(s,CPU,"الكمبيوتر");begin(A,s,body.get("localPractice") is True)
         elif action=="cancel":await finish(A,s,None,"ألغيت المباراة.")
         else:raise live.Denied("اختر طريقة اللعب.")
         return room_view(s,uid)
     if s["phase"]!="playing":return room_view(s,uid)
+    if action=="practice_finish":
+        # Only an explicitly negotiated private CPU practice can report its
+        # unranked local result. Group/guest/spectator scores stay server-owned.
+        score=body.get("score")
+        if (not s.get("localPractice") or s["cid"]<=0 or uid!=s["host"] or
+            not isinstance(score,list) or len(score)!=2 or any(type(n) is not int or not 0<=n<=phys.TARGET for n in score)
+            or score.count(phys.TARGET)!=1):
+            raise live.Denied("نتيجة التدريب الفردي غير صالحة.")
+        s["world"]["score"]=score[:]
+        await finish(A,s,score.index(phys.TARGET),"اكتملت المباراة.")
+        return room_view(s,uid)
     if action=="sync":
         if uid in s["players"]:
             now=time.monotonic();s["lastSeen"][uid]=now
+            if s.get("localPractice"):
+                # The local game only needs a heartbeat; no per-frame traffic.
+                return room_view(s,uid,compact=body.get("detail") is not True)
             if any(k in body for k in ("x","y","inputSeq")):
                 seq=body.get("inputSeq")
                 if (not phys.finite(body.get("x")) or not phys.finite(body.get("y")) or
