@@ -153,6 +153,8 @@ ASSETS={
  "/dir3/novels/pages/littleprincess.json":("dir3-novel-pages-littleprincess.json","application/json; charset=utf-8"),
  "/dir3/novels/text/pollyanna.json":("dir3-novel-text-pollyanna.json","application/json; charset=utf-8"),
  "/dir3/novels/pages/pollyanna.json":("dir3-novel-pages-pollyanna.json","application/json; charset=utf-8"),
+ "/dir3/novels/text/jerry.json":("dir3-novel-text-jerry.json","application/json; charset=utf-8"),
+ "/dir3/novels/pages/jerry.json":("dir3-novel-pages-jerry.json","application/json; charset=utf-8"),
  "/dir3/main.js":("dir3_reader.js","application/javascript; charset=utf-8"),
  "/apps/navigation.css":("app_navigation.css","text/css; charset=utf-8"),
  "/apps/navigation.js":("app_navigation.js","application/javascript; charset=utf-8"),
@@ -368,6 +370,7 @@ _PUBLIC_APP_ASSETS = frozenset({
     "/dir3/novels/text/danny.json", "/dir3/novels/pages/danny.json",
     "/dir3/novels/text/littleprincess.json", "/dir3/novels/pages/littleprincess.json",
     "/dir3/novels/text/pollyanna.json", "/dir3/novels/pages/pollyanna.json",
+    "/dir3/novels/text/jerry.json", "/dir3/novels/pages/jerry.json",
 })
 
 def _app_asset(path):
@@ -464,7 +467,7 @@ def handle_get(handler,path):
         handler.send_header("Content-Length", "0")
         handler.end_headers()
         return True
-    if path.startswith("/dir3/novels/pages/") and path not in ("/dir3/novels/pages/peter.json", "/dir3/novels/pages/alice.json", "/dir3/novels/pages/danny.json", "/dir3/novels/pages/littleprincess.json", "/dir3/novels/pages/pollyanna.json"):
+    if path.startswith("/dir3/novels/pages/") and path not in ("/dir3/novels/pages/peter.json", "/dir3/novels/pages/alice.json", "/dir3/novels/pages/danny.json", "/dir3/novels/pages/littleprincess.json", "/dir3/novels/pages/pollyanna.json", "/dir3/novels/pages/jerry.json"):
         match = re.fullmatch(r"/dir3/novels/pages/([a-z]{3,6})/([1-9][0-9]?)[.]webp", path)
         if not match:
             return False
