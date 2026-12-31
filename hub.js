@@ -83,7 +83,7 @@ function calendar(){
 }
 async function openApp(i){
  window.scrollTo(0,0)
- if(i===19){location.assign('/dir3/'+(location.hash.startsWith('#tgWebApp')?location.hash:''));return}
+ if(i===19){location.assign('/dir3/?v=20270101-catalog-v2'+(location.hash.startsWith('#tgWebApp')?location.hash:''));return}
  if(i===18){location.assign('/cards/'+location.hash);return}
  if(i===17){location.assign('/memory/'+location.hash);return}
  if(i===16){location.assign('/academic/'+location.hash);return}

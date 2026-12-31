@@ -390,6 +390,22 @@ def _public_payload(raw):
     compressed = gzip.compress(raw, compresslevel=5, mtime=0)
     return tuple((data, '"' + hashlib.sha256(data).hexdigest() + '"') for data in (raw, compressed))
 
+# Older Telegram WebViews can remain open across a deployment. Their novel
+# JS validates a fixed set of IDs; a newer catalog would reject the WHOLE list.
+# Version 1 was shared by multiple historical releases, so return the five
+# books supported by every v1 reader. Fresh readers get the complete catalog.
+_NOVEL_LEGACY_IDS = {
+    "1": frozenset(("paddy", "reddy", "bob", "porky", "blacky")),
+    "20261231-jerry": frozenset(("paddy", "reddy", "bob", "porky", "blacky", "peter", "alice", "danny", "littleprincess", "pollyanna", "jerry")),
+    "20270101-persuasion": frozenset(("paddy", "reddy", "bob", "porky", "blacky", "peter", "alice", "danny", "littleprincess", "pollyanna", "jerry", "persuasion")),
+}
+
+@lru_cache(maxsize=6)
+def _legacy_novel_catalog(version, _mtime_ns, _size):
+    allowed = _NOVEL_LEGACY_IDS[version]
+    rows = json.loads((BASE / "dir3_novel_catalog.json").read_text(encoding="utf-8"))
+    return _public_payload(encode([row for row in rows if row["id"] in allowed]).encode("utf-8"))
+
 def _accepts_gzip(header):
     values = {}
     for field in header.split(","):
@@ -492,6 +508,18 @@ def handle_get(handler,path):
     if path=="/apps/data.json":
         _serve_public(handler, "application/json; charset=utf-8", _daily_app_data())
         return True
+    if path == "/dir3/novels/catalog.json":
+        query = dict(parse_qsl(urlsplit(getattr(handler, "path", "")).query))
+        version = query.get("v")
+        if version in _NOVEL_LEGACY_IDS:
+            try:
+                info = (BASE / "dir3_novel_catalog.json").stat()
+                payload = _legacy_novel_catalog(version, info.st_mtime_ns, info.st_size)
+            except (OSError, ValueError, KeyError):
+                response(handler, 503, {"error": "المكتبة غير متاحة مؤقتًا."})
+            else:
+                _serve_public(handler, "application/json; charset=utf-8", payload)
+            return True
     if path in _PUBLIC_APP_ASSETS:
         try:
             ctype, versions = _app_asset(path)
