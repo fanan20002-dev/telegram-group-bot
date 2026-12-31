@@ -3,8 +3,8 @@ import logging
 import sqlite3
 
 log=logging.getLogger("groupbot.game_usage")
-GAMES=("farm","xo","million","pool","carrom","hockey","memory","color_control","question_bank","seal","hazzer")
-ROOM_GAMES=("xo","million","pool","carrom","hockey","color_control","question_bank")
+GAMES=("farm","xo","million","pool","carrom","memory","color_control","question_bank","seal","hazzer")
+ROOM_GAMES=("xo","million","pool","carrom","color_control","question_bank")
 
 
 def install(db):
@@ -88,7 +88,7 @@ def total(db,cid,kind):
 
 def totals(db,cid):
     result=dict.fromkeys(GAMES,0)
-    result.update(db.execute("SELECT game,COUNT(*) FROM tg_arcade_game_users WHERE chat_id=? GROUP BY game",(cid,)))
+    result.update((game,count) for game,count in db.execute("SELECT game,COUNT(*) FROM tg_arcade_game_users WHERE chat_id=? GROUP BY game",(cid,)) if game != "hockey")
     result["farm"]=total(db,cid,"farm")
     return result
 
@@ -113,7 +113,7 @@ def add_room(db,room,view):
                 players=(room.get("a"),room.get("b")) if room.get("consented") else ()
             elif kind=="million":
                 players=room.get("players",{}) if room.get("round",0)>0 else ()
-            elif kind in ("color_control","hockey"):
+            elif kind == "color_control":
                 players=room.get("players",{}) if phase=="playing" else ()
             else:
                 players=room.get("players",{}) if phase in ("ready","rolling","simulating","paused") else ()

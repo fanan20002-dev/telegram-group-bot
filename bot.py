@@ -19950,9 +19950,6 @@ class HealthHandler(BaseHTTPRequestHandler):
                 return
             member_services.student_services.student_web.response(self,200,result)
             return
-        if path=="/hockey/live":
-            import hockey_socket
-            return hockey_socket.handle(self,TOKEN,member_services.student_services.student_web.verify_init_data)
         if exam_card.serve(self,path):return
         if card_studio.handle_get(self,path):return
         if group_memory.handle_get(self,path):return
@@ -21544,6 +21541,8 @@ async def game_play_callback(update,context):
         text,markup=game_admin_card(cid,user.id,False)
         await q.answer(); await q.edit_message_text(text,reply_markup=markup); return
     await game_ensure_bot_admin(context.bot,cid)
+    if action=="play" and len(parts)==3 and parts[2]=="hockey":
+        return await q.answer("تم إيقاف هذه اللعبة. اختر لعبة أخرى من /games.",show_alert=True)
     if action=="play" and len(parts)==3 and parts[2] in ("xo","million"):
         return await q.answer("انتقلت اللعبتان إلى مركز الألعاب. افتح /games.",show_alert=True)
     if action=="play" and len(parts)==3 and parts[2] in GAME_LABELS:
@@ -21680,7 +21679,7 @@ def main():
         "autoreplies": auto_replies_list, "autoreplies_on": auto_replies_on,
         "autoreplies_off": auto_replies_off, "addreply": add_auto_reply, "delreply": delete_auto_reply
     }
-    for name in [*GAME_LABELS, "games", "top", "mypoints", "type"]:
+    for name in [*GAME_LABELS, "games", "top", "mypoints", "type","hockey"]:
         command_handlers[name] = game_command
     for name in member_services.COMMANDS:
         command_handlers[name] = member_services.command

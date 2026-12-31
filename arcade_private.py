@@ -11,7 +11,6 @@ FARM_ACTIONS = frozenset({"state","away","buy","sell","buy_yard"})
 # may invite, open group modes, alter group scores, or seat a second person.
 ROOM_ACTIONS = {
     "pool": {"state","close_page","computer","cancel","replay","announce","pause","resume","place","shoot","resign"},
-    "hockey": {"state","sync","close_page","computer","cancel","replay","resign","practice_finish"},
     "carrom": {"state","close_page","computer","cancel","replay","pause","resume","shoot","resign"},
     "color_control": {"state","close_page","claim","leave"},
     "question_bank": {"state","close_page","bank_start_computer","bank_stop","bank_answer","bank_prompt","bank_announcement","bank_photo"},
@@ -79,7 +78,7 @@ async def dispatch(A, bot, uid, body, denied):
             if "farmState" in result:result["farmState"]["privateSolo"]=True
             return result
         except farm_economy.FarmError as exc:raise denied(str(exc)) from exc
-    if action not in ("pool","carrom","hockey","color_control","question_bank","million"):
+    if action not in ("pool","carrom","color_control","question_bank","million"):
         raise denied("اللعب الجماعي يبدأ من قروب مفعّل فقط.")
     if action=="color_control" and (type(body.get("size")) is not int or body["size"]!=1):
         raise denied("المتاح في الخاص هو اللعب الفردي فقط.")
