@@ -87,13 +87,6 @@ ASSETS={
  "/bank/main.js":("bank.js","application/javascript; charset=utf-8"),
  "/bank/studio-live.webp":("bank_studio_live.webp","image/webp"),
  "/bank/studio.webp":("bank_studio.webp","image/webp"),
- "/hockey/":("hockey.html","text/html; charset=utf-8"),
- "/hockey/style.css":("hockey.css","text/css; charset=utf-8"),
- "/hockey/main.js":("hockey.js","application/javascript; charset=utf-8"),
- "/hockey/sim.js":("hockey_sim.js","application/javascript; charset=utf-8"),
- "/hockey/audio.js":("hockey_audio.js","application/javascript; charset=utf-8"),
- "/hockey/hit-v1.mp3":("hockey_hit_v1.mp3","audio/mpeg"),
- "/hockey/clap-v1.mp3":("hockey_clap_v1.mp3","audio/mpeg"),
  "/carrom/":("carrom.html","text/html; charset=utf-8"),
  "/carrom/style.css":("carrom.css","text/css; charset=utf-8"),
  "/carrom/voice.css":("carrom_voice.css","text/css; charset=utf-8"),
@@ -441,14 +434,14 @@ def send(handler,status,content,ctype,extra=None):
     handler.send_header("Content-Type",ctype)
     if status != 304:handler.send_header("Content-Length",str(len(content)))
     if not extra or "Cache-Control" not in extra:
-        handler.send_header("Cache-Control", "public, max-age=31536000, immutable" if getattr(handler,"path","").split("?",1)[0] in ("/arena/quiz-score-v1.mp3","/arena/quiz-score-v2.mp3","/arena/applause-correct-v1.mp3","/arena/applause-win-v1.mp3","/arena/quiz-hero-v1.svg","/hockey/hit-v1.mp3","/hockey/clap-v1.mp3") and status==200 else "no-store, private, max-age=0")
+        handler.send_header("Cache-Control", "public, max-age=31536000, immutable" if getattr(handler,"path","").split("?",1)[0] in ("/arena/quiz-score-v1.mp3","/arena/quiz-score-v2.mp3","/arena/applause-correct-v1.mp3","/arena/applause-win-v1.mp3","/arena/quiz-hero-v1.svg") and status==200 else "no-store, private, max-age=0")
     handler.send_header("X-Content-Type-Options","nosniff");handler.send_header("Referrer-Policy","no-referrer")
     if ctype.startswith("text/html"):
         ws = ""
-        if getattr(handler,"path","").startswith(("/arena/","/colors/","/carrom/","/hockey/")):
+        if getattr(handler,"path","").startswith(("/arena/","/colors/","/carrom/")):
             ws = " " + arena_voice.ORIGIN.replace("https://","wss://",1)
             handler.send_header("Permissions-Policy","microphone=(self), camera=()")
-        media = " media-src 'self' blob: data:;" if getattr(handler,"path","").startswith("/bank/") else " media-src 'self';" if getattr(handler,"path","").startswith("/hockey/") else ""
+        media = " media-src 'self' blob: data:;" if getattr(handler,"path","").startswith("/bank/") else ""
         fonts = " font-src 'self';" if getattr(handler,"path","").split("?",1)[0] == "/dir3/" else ""
         handler.send_header("Content-Security-Policy",f"default-src 'none'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'{ws};{media}{fonts} base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org; object-src 'none'")
     if extra:
@@ -460,6 +453,14 @@ def response(handler,status,data):send(handler,status,encode(data).encode("utf-8
 _NOVEL_BOUNDS = {"paddy": 52, "reddy": 56, "bob": 56, "porky": 56, "blacky": 80}
 
 def handle_get(handler,path):
+    # Retired game: old direct links return to the games lounge, not a cached board.
+    if path in ("/hockey", "/hockey/"):
+        handler.send_response(302)
+        handler.send_header("Location", "/lounge/?mode=solo")
+        handler.send_header("Cache-Control", "no-store")
+        handler.send_header("Content-Length", "0")
+        handler.end_headers()
+        return True
     if path.startswith("/dir3/novels/pages/") and path not in ("/dir3/novels/pages/peter.json", "/dir3/novels/pages/alice.json", "/dir3/novels/pages/danny.json", "/dir3/novels/pages/littleprincess.json", "/dir3/novels/pages/pollyanna.json"):
         match = re.fullmatch(r"/dir3/novels/pages/([a-z]{3,6})/([1-9][0-9]?)[.]webp", path)
         if not match:

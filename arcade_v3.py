@@ -14,7 +14,6 @@ import arcade_million as million
 import arcade_live as live
 import arena_pool as pool
 import arena_carrom as carrom
-import arena_hockey as hockey
 import arcade_lobby as lounge
 import arcade_usage
 import hazzer
@@ -98,7 +97,7 @@ def install(g):
     hazzer.install(__import__(__name__),g)
     g["GAME_LABELS"][pool.GAME]=pool.LABEL
     g["GAME_LABELS"][carrom.GAME]=carrom.LABEL
-    g["GAME_LABELS"][hockey.GAME]=hockey.LABEL
+    g["GAME_LABELS"].pop("hockey",None)
 
 def set_state(cid,uid,enabled=None,blocked=None):
     OLD_SET(cid,uid,enabled=enabled,blocked=blocked)
@@ -115,7 +114,6 @@ def set_state(cid,uid,enabled=None,blocked=None):
         million.drop(cid)
         pool.drop(__import__(__name__),cid)
         carrom.drop(__import__(__name__),cid)
-        hockey.drop(__import__(__name__),cid)
         live.bank.drop(cid)
 
 def get_progress(cid,uid,kind):
@@ -391,8 +389,9 @@ async def multi_start(update,context,kind):
         MATCHES.pop(cid,None);raise
 
 async def start_round(update,context,kind):
+    if kind=="hockey":return await say(update,"تم إيقاف هذه اللعبة. اختر لعبة أخرى من /games.")
     extra.bind_bot(context.bot)
-    if group.is_group_kind(kind) or kind in MULTI or kind in ("snake","baloot","million","pool","carrom","hockey","hazzer"):
+    if group.is_group_kind(kind) or kind in MULTI or kind in ("snake","baloot","million","pool","carrom","hazzer"):
         if not groupchat(update.effective_chat) or not update.effective_user:
             return await say(update,"الألعاب متاحة داخل القروبات المفعّلة فقط.")
         ensure=CORE.get("game_ensure_bot_admin")
@@ -412,7 +411,7 @@ async def start_round(update,context,kind):
         if kind=="hazzer":return await hazzer.start(update,context)
         if kind=="million":return await million.start(update,context)
         if kind=="pool":return await pool.start(__import__(__name__),update,context)
-        if kind in ("carrom","hockey"):return await globals()[kind].start(__import__(__name__),update,context)
+        if kind=="carrom":return await carrom.start(__import__(__name__),update,context)
         if kind=="snake":return await extra.snake_start(update,context)
         if kind=="baloot":return await extra.baloot_start(update,context)
         if kind=="logos":return await logo_menu(update,context)
@@ -424,7 +423,8 @@ async def command(update,context):
     msg=update.effective_message
     if not msg or not getattr(msg,"text",None):return
     cmd=msg.text.split()[0].split("@",1)[0].lstrip("/").lower()
-    if getattr(update.effective_chat,"type",None)==ChatType.PRIVATE and cmd in ("games","xo","million","pool","carrom","hockey"):
+    if cmd=="hockey":return await say(update,"تم إيقاف هذه اللعبة. اختر لعبة أخرى من /games.")
+    if getattr(update.effective_chat,"type",None)==ChatType.PRIVATE and cmd in ("games","xo","million","pool","carrom"):
         from arcade_private import entry
         uid=update.effective_user.id
         admin=CORE["game_admin_markup"](uid) if cmd=="games" and (CORE["is_owner"](uid) or CORE["game_admin_groups"](uid)) else None
@@ -434,7 +434,7 @@ async def command(update,context):
         return await say(update,"افتح /games داخل القروب واختر اللعبة من مركز الألعاب.")
     if cmd=="type" and groupchat(update.effective_chat):return await group.text_answer(update,context,typing=True)
     extra.bind_bot(context.bot)
-    if group.is_group_kind(cmd) or cmd in MULTI or cmd in ("snake","baloot","million","hockey","hazzer"):return await start_round(update,context,cmd)
+    if group.is_group_kind(cmd) or cmd in MULTI or cmd in ("snake","baloot","million","hazzer"):return await start_round(update,context,cmd)
     return await OLD_CMD(update,context)
 
 async def logo_menu(update,context):
@@ -687,7 +687,8 @@ async def callback(update,context):
     if parts[1]=="colorjoin" and len(parts)==3:
         return await live.color.enter_from_group(__import__(__name__),update,context,parts[2])
     if parts[1]=="mod":return await moderation.callback(update,context,parts)
-    if parts[1]=="arena" and len(parts)==3 and parts[2] in ("xo","million","pool","carrom","hockey"):
+    if parts[1]=="arena" and len(parts)==3 and parts[2]=="hockey":return await start_round(update,context,"hockey")
+    if parts[1]=="arena" and len(parts)==3 and parts[2] in ("xo","million","pool","carrom"):
         return await start_round(update,context,parts[2])
     if parts[1]=="mil":return await update.callback_query.answer("افتح مسابقة المليون من /games.")
     if parts[1]=="milboard":return await million.board(update,context,parts)
