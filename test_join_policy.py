@@ -140,6 +140,32 @@ async def scenario():
     bot.ban_chat_member.reset_mock()
     await b.chat_member_handler(join(internal,318,101),ctx)
     bot.ban_chat_member.assert_awaited_once_with(chat_id=internal,user_id=318)
+    # Per-member approval override: owner alone, no direct-add exception even for owner/admin.
+    b.db.execute("INSERT INTO owner_only_join_members VALUES(?,?,?)",(880,b.now(),101));b.db.commit()
+    bot.send_message.reset_mock();bot.approve_chat_join_request.reset_mock();bot.approve_chat_join_request.return_value=True
+    await b.chat_join_request_handler(request(internal,880),ctx)
+    assert recipients(bot)==[101] and status(internal,880)=="pending"
+    await b._callback_impl(cb(102,f"joinreq_approve:{internal}:880"),ctx)
+    await b._callback_impl(cb(102,f"joinreq_deny:{internal}:880"),ctx)
+    bot.approve_chat_join_request.assert_not_awaited()
+    assert status(internal,880)=="pending"
+    bot.ban_chat_member.reset_mock()
+    await b.chat_member_handler(join(internal,880,101),ctx)
+    bot.ban_chat_member.assert_awaited_once_with(chat_id=internal,user_id=880)
+    assert status(internal,880)=="pending"
+    await b._callback_impl(cb(101,f"joinreq_approve:{internal}:880"),ctx)
+    assert status(internal,880)=="approved"
+    bot.approve_chat_join_request.assert_awaited_once_with(chat_id=internal,user_id=880)
+    bot.ban_chat_member.reset_mock()
+    await b.chat_member_handler(join(internal,880,999,link=True,via=True),ctx)
+    assert status(internal,880)=="joined"
+    bot.ban_chat_member.assert_not_awaited()
+    bot.send_message.reset_mock()
+    await b.chat_join_request_handler(request(external,880),ctx)
+    assert recipients(bot)==[202] and status(external,880)=="pending"
+    bot.ban_chat_member.reset_mock()
+    await b.chat_member_handler(join(external,880,777),ctx)
+    bot.ban_chat_member.assert_not_awaited()
     # Fail closed if creator cannot be verified.
     bot.get_chat_administrators.side_effect=RuntimeError("offline")
     assert await b.join_request_reviewers(bot,external)==set()

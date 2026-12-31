@@ -837,6 +837,15 @@ db.execute("""CREATE TABLE IF NOT EXISTS join_request_events(
     status TEXT NOT NULL DEFAULT 'pending', requested_at TEXT NOT NULL, decided_at TEXT DEFAULT '', decided_by INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(chat_id,user_id)
 )""")
+import owner_join_request
+owner_join_request.initialize(db)
+
+def owner_only_join(chat_id, user_id):
+    return is_owner_managed_group(chat_id) and owner_join_request.applies(db, user_id)
+
+def join_target_visible(reviewer, chat_id, target):
+    return is_owner(reviewer) or not owner_only_join(chat_id, target)
+
 # Track invite links created by this bot so it can revoke those it owns when needed.
 db.execute("""CREATE TABLE IF NOT EXISTS managed_join_invite_links(
     chat_id INTEGER NOT NULL, invite_link TEXT NOT NULL, link_type TEXT NOT NULL DEFAULT 'join_request',
@@ -6900,7 +6909,7 @@ async def notify_reentry_restriction(context, chat, member, reason, notify=True,
             except Exception as exc:
                 log.info("تعذر إرسال تنبيه منع العودة إلى %s: %s", recipient, exc)
 
-async def join_request_reviewers(bot, chat_id):
+async def join_request_reviewers(bot, chat_id, target_id=None):
     """Internal: owner and explicitly scoped deputy; external: actual creator only."""
     try:
         admins = await bot.get_chat_administrators(chat_id=int(chat_id))
@@ -6911,6 +6920,8 @@ async def join_request_reviewers(bot, chat_id):
     if not creator:
         return set()
     if creator != int(OWNER_ID or 0):
+        return set() if target_id is not None and owner_only_join(chat_id, target_id) else {creator}
+    if target_id is not None and owner_only_join(chat_id, target_id):
         return {creator}
     return {creator} | {
         int(row[0]) for row in db.execute("SELECT user_id FROM deputy_owners").fetchall()
@@ -6981,7 +6992,7 @@ async def chat_join_request_handler(update, context):
         [InlineKeyboardButton("✅ موافقة على الدخول", callback_data=f"joinreq_approve:{chat.id}:{user.id}"),
          InlineKeyboardButton("❌ رفض الطلب", callback_data=f"joinreq_deny:{chat.id}:{user.id}")]
     ])
-    recipients = await join_request_reviewers(context.bot, chat.id)
+    recipients = await join_request_reviewers(context.bot, chat.id, user.id)
     text = ("🔐 طلب انضمام يحتاج مراجعة\n"
             f"القروب: {chat.title or chat.id} (ID: {chat.id})\n"
             f"الاسم: {user.full_name or 'عضو'}\n"
@@ -7292,8 +7303,12 @@ async def chat_member_handler(update, context):
             except Exception as exc:
                 log.warning("Reentry enforcement failed chat=%s user=%s: %s", chat_id, member.id, exc)
             return
-        request_row = db.execute("SELECT status FROM join_request_events WHERE chat_id=? AND user_id=?", (chat_id, member.id)).fetchone()
+        request_row = db.execute("SELECT status,decided_by FROM join_request_events WHERE chat_id=? AND user_id=?", (chat_id, member.id)).fetchone()
         approved_request = bool(request_row and request_row[0] == "approved")
+        _owner_only = owner_only_join(chat_id, member.id)
+        if _owner_only:
+            authorized_direct_add = False
+            approved_request = bool(approved_request and int(request_row[1] or 0) == int(OWNER_ID) and (actor_id == context.bot.id or getattr(cm, "via_join_request", False)))
         if approved_request:
             db.execute("UPDATE join_request_events SET status='joined' WHERE chat_id=? AND user_id=?", (chat_id, member.id))
             db.commit()
@@ -7311,9 +7326,9 @@ async def chat_member_handler(update, context):
                 f"القروب: {cm.chat.title or chat_id}\n"
                 f"العضو: {member.full_name or 'عضو'} (ID: {member.id})\n"
                 f"الحساب: {'@' + member.username if member.username else 'غير متوفر'}\n"
-                f"مصدر الإضافة: {actor_id or 'غير محدد'}\nالإضافة المباشرة متاحة للإدارة المخوّلة فقط."
+                f"مصدر الإضافة: {actor_id or 'غير محدد'}\n" + ("هذا العضو يحتاج طلب انضمام وموافقة مالك البوت فقط." if _owner_only else "الإضافة المباشرة متاحة للإدارة المخوّلة فقط.")
             )
-            for recipient in await join_request_reviewers(context.bot, chat_id):
+            for recipient in await join_request_reviewers(context.bot, chat_id, member.id):
                 try:
                     await context.bot.send_message(chat_id=recipient, text=blocked_notice)
                 except Exception:
@@ -14571,6 +14586,8 @@ async def new_members(update, context):
             "SELECT is_external FROM external_group_control WHERE chat_id=?", (int(chat.id),)
         ).fetchone()
         _is_external_group = bool(_external_scope and int(_external_scope[0] or 0) == 1)
+        if owner_only_join(chat.id, member.id):
+            _owner_deputy_direct_add = False
         if not _owner_deputy_direct_add:
             approval_row = db.execute("SELECT status FROM join_request_events WHERE chat_id=? AND user_id=?", (chat.id, member.id)).fetchone()
             if not approval_row or approval_row[0] not in ("approved", "joined"):
@@ -15576,6 +15593,7 @@ async def _callback_impl(update, context):
         if uid not in await join_request_reviewers(context.bot, cid):
             await safe_callback_answer(q,"لا تملك صلاحية مراجعة طلبات هذا القروب.",show_alert=True); return
         pending=db.execute("SELECT user_id,display_name,username,requested_at FROM join_request_events WHERE chat_id=? AND status='pending' ORDER BY requested_at DESC LIMIT 20",(cid,)).fetchall()
+        pending=[r for r in pending if join_target_visible(uid,cid,r[0])]
         lines=[f"🚪 طلبات الانضمام المعلقة — {cid}",""]
         rows=[]
         for target_id,name,username,requested_at in pending:
@@ -16028,6 +16046,8 @@ async def _callback_impl(update, context):
         bans = db.execute("SELECT user_id,display_name,username,reason,created_at,status FROM reentry_restrictions WHERE chat_id=? ORDER BY created_at DESC LIMIT 12", (chat_id,)).fetchall()
         _can_review_join = uid in await join_request_reviewers(context.bot, chat_id)
         requests = db.execute("SELECT user_id,display_name,username,status,requested_at FROM join_request_events WHERE chat_id=? ORDER BY requested_at DESC LIMIT 12", (chat_id,)).fetchall() if _can_review_join else []
+        requests=[r for r in requests if join_target_visible(uid,chat_id,r[0])]
+        bans=[r for r in bans if join_target_visible(uid,chat_id,r[0])]
         lines = [f"🚫 سجل القروب: {title or chat_id}", "", "المطرودون/طلبات العودة:"]
         rows = []
         for user_id,name,username,reason,created,status in bans:
@@ -16079,6 +16099,8 @@ async def _callback_impl(update, context):
             bans = db.execute("SELECT user_id,display_name,reason,status,created_at FROM reentry_restrictions WHERE chat_id=? AND status IN ('pending','blocked') ORDER BY created_at DESC LIMIT 20", (chat_id,)).fetchall()
             _can_decide_join = uid in await join_request_reviewers(context.bot, chat_id)
             reqs = db.execute("SELECT user_id,display_name,status,requested_at FROM join_request_events WHERE chat_id=? AND status='pending' ORDER BY requested_at DESC LIMIT 20", (chat_id,)).fetchall() if _can_decide_join else []
+            reqs=[r for r in reqs if join_target_visible(uid,chat_id,r[0])]
+            bans=[r for r in bans if join_target_visible(uid,chat_id,r[0])]
             lines += ["طلبات العودة:"] + ([f"• {name or uid0} — ID {uid0} — {status}" for uid0,name,reason,status,created in bans] or ["• لا توجد طلبات عودة معلقة."])
             lines += ["", "طلبات الانضمام:"] + ([f"• {name or uid0} — ID {uid0} — {status}" for uid0,name,status,requested in reqs] or ["• لا توجد طلبات انضمام معلقة."])
             _can_decide_return = is_owner(uid) or (external_owner_can(uid, chat_id, "reentry") if ext and int(ext[0] or 0) == 1 else (is_deputy_owner(uid) or can_use_capability(uid, "reentry", chat_id)))
@@ -16124,7 +16146,7 @@ async def _callback_impl(update, context):
             await safe_callback_answer(q, "راجع طلبات الانضمام في خاص البوت فقط.", show_alert=True); return
         try: action, chat_raw, user_raw = data.split(":", 2); chat_id, target_id = int(chat_raw), int(user_raw)
         except ValueError: await safe_callback_answer(q, "بيانات الطلب غير صحيحة.", show_alert=True); return
-        authorized_approver = uid in await join_request_reviewers(context.bot, chat_id)
+        authorized_approver = uid in await join_request_reviewers(context.bot, chat_id, target_id)
         if not authorized_approver:
             await safe_callback_answer(q, "لا تملك صلاحية قبول أو رفض طلبات الانضمام لهذا القروب.", show_alert=True); return
         reqrow = db.execute("SELECT status FROM join_request_events WHERE chat_id=? AND user_id=?", (chat_id, target_id)).fetchone()
@@ -18073,6 +18095,8 @@ async def _callback_impl(update, context):
             target_chat, target_user = int(chat_raw), int(user_raw)
         except (ValueError, TypeError):
             return
+        if owner_only_join(target_chat, target_user) and not is_owner(uid):
+            await safe_callback_answer(q, "قرار عودة هذا العضو بيد مالك البوت فقط.", show_alert=True); return
         _reentry_ext = db.execute("SELECT is_external FROM external_group_control WHERE chat_id=?", (target_chat,)).fetchone()
         _reentry_is_external = bool(_reentry_ext and int(_reentry_ext[0] or 0) == 1)
         _reentry_external_allowed = external_owner_can(uid, target_chat, "reentry") if _reentry_is_external else False
@@ -20399,6 +20423,9 @@ async def global_ban_enforcement_worker(app):
                     db.execute("INSERT OR REPLACE INTO global_ban_attempts(user_id,chat_id,status,error,attempted_at) VALUES(?,?,?,?,?)", (target_id,cid,status_value,error_value,now()))
                     db.commit()
                     await asyncio.sleep(0.15)
+            owner_operation=app.bot_data.get("_owner_only_join_operation")
+            if owner_operation:
+                await owner_join_request.reconcile(app.bot, db, owner_operation, internal_group_ids(), global_ban_applies)
             token=app.bot_data.get("_internal_join_block_operation")
             if token:
                 from internal_join_block import report
@@ -20906,6 +20933,10 @@ async def post_init(app):
                     db, int(OWNER_ID), int(identity.id), os.environ.get("INTERNAL_JOIN_BLOCK_REQUEST", ""), internal_group_ids())
             except Exception:
                 log.exception("Internal join block registration failed")
+            try:
+                app.bot_data["_owner_only_join_operation"] = owner_join_request.register(db, int(OWNER_ID), int(identity.id), os.environ.get("OWNER_ONLY_JOIN_REQUEST", ""), internal_group_ids())
+            except Exception:
+                log.exception("Owner-only join registration failed")
         if not OWNER_ID:
             log.error("Health check is not ready: OWNER_ID is not configured.")
     except Exception:
