@@ -45,7 +45,8 @@ function draw(s){
   if(m.legal){const click=()=>act('move',{piece:m.i});g.onclick=click;g.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();click()}}}
  })} 
 }
-let ctx=null,soundEnabled=localStorage.getItem('ludoSound')!=='off';
+let ctx=null,soundEnabled=true;
+try{soundEnabled=localStorage.getItem('ludoSound')!=='off'}catch{}
 function unlock(){if(!soundEnabled)return;try{const C=window.AudioContext||window.webkitAudioContext;ctx=ctx||new C();if(ctx.state!=='running')ctx.resume().catch(()=>{})}catch{}}
 function effect(e){if(!soundEnabled||!ctx||ctx.state!=='running')return;try{
  let now=ctx.currentTime;let duration=e==='win'?.65:e==='roll'?.22:.13;
@@ -54,7 +55,7 @@ function effect(e){if(!soundEnabled||!ctx||ctx.state!=='running')return;try{
  const src=ctx.createBufferSource(),filter=ctx.createBiquadFilter();filter.type='lowpass';filter.frequency.value=e==='win'?3500:1300;src.buffer=b;src.connect(filter);filter.connect(ctx.destination);src.start(now);
  }catch{}}
 function soundButton(){$('sound').textContent=soundEnabled?'🔊 الصوت':'🔇 صامت';$('sound').setAttribute('aria-pressed',String(soundEnabled))}
-$('sound').onclick=()=>{soundEnabled=!soundEnabled;localStorage.setItem('ludoSound',soundEnabled?'on':'off');soundButton();if(soundEnabled)unlock()};soundButton();
+$('sound').onclick=()=>{soundEnabled=!soundEnabled;try{localStorage.setItem('ludoSound',soundEnabled?'on':'off')}catch{}soundButton();if(soundEnabled)unlock();else ctx?.suspend().catch(()=>{})};soundButton();
 function notice(t){$('notice').textContent=t||''}
 function showRules(){try{$('rules').showModal()}catch{$('rules').setAttribute('open','')}}
 $('rulesOpen').onclick=showRules;$('rulesClose').onclick=()=>$('rules').close();
@@ -94,16 +95,16 @@ function schedule(ms=1100){clearTimeout(timer);if(!terminal&&!document.hidden)ti
 async function read(){if(busy||reading)return schedule();reading=true;let stamp=epoch;try{let v=await send('state');if(stamp===epoch&&!busy)accept(v)}catch(e){if(stamp===epoch)notice(e.message)}finally{reading=false;schedule(state?.spectator?1800:state?.phase==='lobby'?1500:1000)}}
 async function act(action,extra={}){
  unlock();if(busy||terminal)return;if(action==='resign'&&!await window.AppsNavigation.confirm('هل تريد الانسحاب من لودو؟'))return;
- busy=true;clearTimeout(timer);try{await request(action,extra)}catch(e){notice(e.message)}finally{busy=false;if(state)$('roll').disabled=!(state.member&&state.mySeat===state.board?.turn&&state.board?.die===null&&state.phase==='playing');schedule()}
+ busy=true;clearTimeout(timer);try{await request(action,extra);return true}catch(e){notice(e.message);return false}finally{busy=false;if(state)$('roll').disabled=!(state.member&&state.mySeat===state.board?.turn&&state.board?.die===null&&state.phase==='playing');schedule()}
 }
 window.CarromVoice?.configure((a,b,k)=>request(a,b,k));
 document.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>act(b.dataset.action,b.dataset.action==='computer'?{size:+$('cpuSize').value}:b.dataset.action==='human'?{size:+b.dataset.size}:{}));$('roll').onclick=()=>act('roll');
 $('share').onclick=()=>{if(state?.shareUrl){let url='https://t.me/share/url?url='+encodeURIComponent(state.shareUrl);tg?.openTelegramLink?.(url)}};$('entryToggle').onclick=()=>act('set_entry',{open:!state.entryOpen});
 $('chatToggle').onclick=()=>{chatOpen=!chatOpen;$('chat').hidden=!chatOpen;$('chatToggle').setAttribute('aria-expanded',String(chatOpen))};$('voiceToggle').onclick=()=>{voiceOpen=!voiceOpen;$('voicePanel').hidden=!voiceOpen;$('voiceToggle').setAttribute('aria-expanded',String(voiceOpen))};
-$('messageForm').onsubmit=async e=>{e.preventDefault();let t=$('message').value.trim();if(t&&!busy){await act('chat',{text:t});$('message').value=''}};
+$('messageForm').onsubmit=async e=>{e.preventDefault();let t=$('message').value.trim();if(t&&!busy){if(await act('chat',{text:t})&&$('message').value.trim()===t)$('message').value=''}};
 clockTimer=setInterval(()=>{$('turnTime').textContent=num(Math.max(0,Math.ceil((expiry-performance.now())/1000)))+' ث'},500);
 try{tg?.ready();tg?.expand();tg?.disableVerticalSwipes?.();tg?.requestFullscreen?.()}catch{}
-document.addEventListener('pointerdown',unlock,{once:true});document.addEventListener('visibilitychange',()=>{if(document.hidden){clearTimeout(timer);window.CarromVoice?.leave()}else{schedule(0)}});
+document.addEventListener('pointerdown',()=>{if(ctx?.state!=='running')unlock()});document.addEventListener('visibilitychange',()=>{if(document.hidden){clearTimeout(timer);ctx?.suspend().catch(()=>{});window.CarromVoice?.leave()}else{schedule(0);if(ctx)unlock()}});
 window.addEventListener('pagehide',()=>{clearTimeout(timer);window.CarromVoice?.leave()});
-window.AppsNavigation?.beforeLeave(async()=>{if(!state?.member||state.phase==='finished')return true;if(!await window.AppsNavigation.confirm('هل تريد مغادرة مباراة لودو؟'))return false;try{await request('close_page',{closeMatch:room},true);return true}catch{return false}});
-draw(null);if(!tg?.initData||!room){terminal=true;notice('افتح اللعبة من زر البوت.')}else{read();if(!sessionStorage.getItem('ludoRulesSeen')){sessionStorage.setItem('ludoRulesSeen','1');showRules()}}
+window.AppsNavigation?.beforeLeave(async()=>{if(busy){notice('لحظة، انتظر اكتمال الطلب قبل الرجوع.');return false}if(!state?.member||state.phase==='finished')return true;if(!await window.AppsNavigation.confirm('هل تريد مغادرة مباراة لودو؟'))return false;try{await request('close_page',{closeMatch:room},true);return true}catch{return false}});
+draw(null);if(!tg?.initData||!room){terminal=true;notice('افتح اللعبة من زر البوت.')}else{read();let seen=false;try{seen=sessionStorage.getItem('ludoRulesSeen')==='1';sessionStorage.setItem('ludoRulesSeen','1')}catch{}if(!seen)showRules()}

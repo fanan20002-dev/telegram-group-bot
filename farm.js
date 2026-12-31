@@ -134,7 +134,12 @@ function equipmentPulse(k){
 function cacheScene(){if(state)sceneSnapshot={...state,sceneFx,visualNow:now()};}
 function audioGet(k){
  if(!audio)return Promise.resolve(null);
- return audioCache[k]??=fetch('/farm/audio/'+k+'.mp3',{credentials:'omit'}).then(r=>r.ok?r.arrayBuffer():Promise.reject()).then(x=>audio.decodeAudioData(x)).catch(()=>null)
+ if(audioCache[k])return audioCache[k];
+ // A temporary network/decode failure must not permanently silence this sound.
+ const job=fetch('/farm/audio/'+k+'.mp3',{credentials:'omit',signal:window.AbortSignal?.timeout?.(9000)})
+  .then(r=>r.ok?r.arrayBuffer():Promise.reject()).then(x=>audio.decodeAudioData(x))
+  .catch(()=>{if(audioCache[k]===job)delete audioCache[k];return null});
+ audioCache[k]=job;return job;
 }
 function playSound(k,volume=.28){
  if(!sound||!audio||audio.state!=='running'||document.hidden)return;
