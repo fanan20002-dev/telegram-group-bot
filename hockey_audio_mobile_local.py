@@ -184,37 +184,31 @@ def practice(page):
     box=board.bounding_box()
     page.touchscreen.tap(box["x"]+box["width"]*.5,box["y"]+box["height"]*.22)
     expect(page.locator("#audioToggle")).to_have_text("🔊 الصوت",timeout=5000)
-def force_hit(uid):
-    async def act():
-        s=hockey.SESSIONS[uid];w=s["world"]
-        # Use actual current paddle center and force an incoming disc directly into it.
-        px,py=w["paddles"][0][:2];w["serve"]=0.;w["puck"]=[px+110,py,-1800.,0.]
-    asyncio.run_coroutine_threadsafe(act(),loop).result(2)
-def force_score(uid):
-    async def act():
-        w=hockey.SESSIONS[uid]["world"];w["serve"]=0.;w["puck"]=[phys.W-4,phys.H/2,2000.,0.]
-    asyncio.run_coroutine_threadsafe(act(),loop).result(2)
+def force_hit(page):
+    page.evaluate("""(()=>{const w=simulation, p=w.paddles[0];w.serve=0;w.slow=0;w.puck=[p[0]+110,p[1],-1800,0]})()""")
+def force_score(page):
+    page.evaluate("""(()=>{const w=simulation;w.serve=0;w.slow=0;w.puck=[996,270,2000,0]})()""")
 try:
     with sync_playwright() as p:
         browser=p.chromium.launch(executable_path=os.environ.get("CHROMIUM","/tmp/chromium"),
             args=["--no-sandbox","--disable-dev-shm-usage","--autoplay-policy=user-gesture-required"],headless=True)
         page,t=mock_page(browser,1,390,844,errors);instrument(page);practice(page)
-        force_hit(1)
+        force_hit(page)
         wait_js(page,"hockeyEffects.some(x=>x.duration>.05&&x.duration<.2&&x.state==='running'&&x.peak>.5)",timeout=6000)
-        force_score(1)
+        force_score(page)
         wait_js(page,"hockeyEffects.some(x=>x.duration>1.2&&x.state==='running'&&x.peak>.5)",timeout=6000)
         expect(page.locator("#scoreLeft")).to_have_text("1",timeout=6000)
         print("Real WebAudio:",page.evaluate("hockeyEffects"),flush=True)
         page.locator("#audioToggle").tap();expect(page.locator("#audioToggle")).to_have_text("🔇 الصوت")
-        count=page.evaluate("hockeyEffects.length");force_score(1);page.wait_for_timeout(1000)
+        count=page.evaluate("hockeyEffects.length");force_score(page);page.wait_for_timeout(1000)
         assert page.evaluate("hockeyEffects.length")==count,"muted sound"
         page.locator("#audioToggle").tap();expect(page.locator("#audioToggle")).to_have_text("🔊 الصوت")
         wait_js(page,f"hockeyEffects.length>{count}",timeout=5000)
         # Real local media fallback, not mocked playback APIs.
         fb,t=mock_page(browser,2,375,812,errors);instrument(fb,True);practice(fb)
-        force_hit(2)
+        force_hit(fb)
         wait_js(fb,"mediaEffects.some(x=>x.src.endsWith('/hockey/hit-v1.mp3'))",timeout=7000)
-        force_score(2)
+        force_score(fb)
         wait_js(fb,"mediaEffects.some(x=>x.src.endsWith('/hockey/clap-v1.mp3'))",timeout=7000)
         print("Real media fallback:",fb.evaluate("mediaEffects"),flush=True)
         assert not errors,errors

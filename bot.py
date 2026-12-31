@@ -19926,6 +19926,9 @@ class HealthHandler(BaseHTTPRequestHandler):
                 return
             member_services.student_services.student_web.response(self,200,result)
             return
+        if path=="/hockey/live":
+            import hockey_socket
+            return hockey_socket.handle(self,TOKEN,member_services.student_services.student_web.verify_init_data)
         if exam_card.serve(self,path):return
         if card_studio.handle_get(self,path):return
         if group_memory.handle_get(self,path):return

@@ -11,7 +11,7 @@ FARM_ACTIONS = frozenset({"state","away","buy","sell","buy_yard"})
 # may invite, open group modes, alter group scores, or seat a second person.
 ROOM_ACTIONS = {
     "pool": {"state","close_page","computer","cancel","replay","announce","pause","resume","place","shoot","resign"},
-    "hockey": {"state","sync","close_page","computer","cancel","replay","resign"},
+    "hockey": {"state","sync","close_page","computer","cancel","replay","resign","practice_finish"},
     "carrom": {"state","close_page","computer","cancel","replay","pause","resume","shoot","resign"},
     "color_control": {"state","close_page","claim","leave"},
     "question_bank": {"state","close_page","bank_start_computer","bank_stop","bank_answer","bank_prompt","bank_announcement","bank_photo"},

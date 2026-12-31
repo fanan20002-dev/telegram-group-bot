@@ -6,6 +6,8 @@ const pageId=window.crypto?.randomUUID?.()??Date.now().toString(36)+Math.random(
 let room=new URL(location.href).searchParams.get('room'),state,frame,fromFrame,frameAt=0,target=null,pointer=null,mine=-1;
 let frameSpan=.12,inputSeq=0,inputAck=0,lastPollStart=-Infinity,lastAuthority=null,lastVisualPuck=null;
 let terminal=false,busy=false,pending=null,timer,animation,chatOpen=false,voiceOpen=false,chatSignature='',rosterSignature='',lastDetail=0;
+let simulation=null,simTick=0,simAt=0,simCarry=0,netRtt=180,localOnly=false,practicePending=null,practiceSending=false;
+let liveSocket=null,streamReady=false,streamRetryAt=0,streamPing=null,streamMoveTimer=null,streamLastMove=-Infinity;
 let portrait=matchMedia('(orientation: portrait)').matches,backdrop=null,lastPaint=0,displayMine=null;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const num=x=>Number(x).toLocaleString('ar-SA',{maximumFractionDigits:0});
@@ -45,30 +47,50 @@ function setup(){
  canvas.width=width;canvas.height=height;
  backdrop=document.createElement('canvas');backdrop.width=width;backdrop.height=height;field(backdrop.getContext('2d'));
 }
-function disc(x,y,r,puck=false,own=false,i=0){
- const [sx,sy]=screen(x,y);
- ctx.save();ctx.translate(sx,sy);
- ctx.shadowBlur=puck?7:10;ctx.shadowColor='#000a';ctx.shadowOffsetY=5;
- const base=ctx.createRadialGradient(-r*.32,-r*.44,r*.07,0,0,r);
+function paintDisc(g,r,puck=false,own=false,i=0){
+ g.save();
+ g.shadowBlur=puck?7:10;g.shadowColor='#000a';g.shadowOffsetY=5;
+ const base=g.createRadialGradient(-r*.32,-r*.44,r*.07,0,0,r);
  if(puck){base.addColorStop(0,'#ffcc46');base.addColorStop(.55,'#ff8d04');base.addColorStop(1,'#bd4200')}
  else{base.addColorStop(0,'#ff7474');base.addColorStop(.42,i%2?'#ff202a':'#f51213');base.addColorStop(1,'#900509')}
- ctx.beginPath();ctx.arc(0,0,r,0,2*Math.PI);ctx.fillStyle=base;ctx.fill();ctx.shadowBlur=0;ctx.shadowOffsetY=0;
- ctx.strokeStyle=puck?'#ffcc3d':own?'#fff6aa':'#ff6557';ctx.lineWidth=own?5:2;ctx.stroke();
+ g.beginPath();g.arc(0,0,r,0,2*Math.PI);g.fillStyle=base;g.fill();g.shadowBlur=0;g.shadowOffsetY=0;
+ g.strokeStyle=puck?'#ffcc3d':own?'#fff6aa':'#ff6557';g.lineWidth=own?5:2;g.stroke();
  if(!puck){
-  const knob=ctx.createRadialGradient(-r*.18,-r*.36,r*.035,0,0,r*.62);knob.addColorStop(0,'#ff9795');knob.addColorStop(.4,'#d50b11');knob.addColorStop(1,'#71050a');
-  ctx.beginPath();ctx.arc(0,-r*.1,r*.61,0,2*Math.PI);ctx.fillStyle=knob;ctx.fill();
-  ctx.fillStyle='#fff';ctx.font='700 18px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(String(i+1),0,3);
- }else{ctx.strokeStyle='#ffc64e';ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,r*.56,0,Math.PI*2);ctx.stroke()}
- ctx.restore();
+  const knob=g.createRadialGradient(-r*.18,-r*.36,r*.035,0,0,r*.62);knob.addColorStop(0,'#ff9795');knob.addColorStop(.4,'#d50b11');knob.addColorStop(1,'#71050a');
+  g.beginPath();g.arc(0,-r*.1,r*.61,0,2*Math.PI);g.fillStyle=knob;g.fill();
+  g.fillStyle='#fff';g.font='700 18px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText(String(i+1),0,3);
+ }else{g.strokeStyle='#ffc64e';g.lineWidth=2;g.beginPath();g.arc(0,0,r*.56,0,Math.PI*2);g.stroke()}
+ g.restore();
+}
+const discCache=new Map(),labelCache=new Map();
+function disc(x,y,r,puck=false,own=false,i=0){
+ const key=[puck,own,i,r].join(':');
+ let icon=discCache.get(key);
+ if(!icon){
+  const pad=18,side=2*(r+pad),bitmap=document.createElement('canvas');bitmap.width=bitmap.height=side;
+  const g=bitmap.getContext('2d');g.translate(side/2,side/2);paintDisc(g,r,puck,own,i);
+  icon={bitmap,half:side/2};discCache.set(key,icon);
+ }
+ const [sx,sy]=screen(x,y);ctx.drawImage(icon.bitmap,sx-icon.half,sy-icon.half);
 }
 function label(player,p){
  if(!player||!p)return;
- const [x,y]=screen(p[0],p[1]);const text=String(player.name||'').slice(0,24)+(player.mine?' · أنت':'');
- ctx.save();ctx.font='bold 22px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.direction='rtl';
- const width=Math.min(220,ctx.measureText(text).width+18);
- const px=clamp(x,width/2+4,canvas.width-width/2-4),py=clamp(y-60,15,canvas.height-15);
- ctx.fillStyle='#061225dd';ctx.beginPath();ctx.roundRect(px-width/2,py-15,width,30,8);ctx.fill();
- ctx.fillStyle=player.mine?'#fff8a0':'#fff';ctx.fillText(text,px,py,width-12);ctx.restore();
+ const [x,y]=screen(p[0],p[1]),text=String(player.name||'').slice(0,24)+(player.mine?' · أنت':'');
+ const key=(player.mine?'1':'0')+text;
+ let label=labelCache.get(key);
+ if(!label){
+  // The name is stable throughout a match; avoid shaping and measuring
+  // Arabic text or allocating gradients/paths on every iPhone paint.
+  const bitmap=document.createElement('canvas'),g=bitmap.getContext('2d');
+  g.font='bold 22px system-ui';const width=Math.ceil(Math.min(220,g.measureText(text).width+18));
+  bitmap.width=width;bitmap.height=30;
+  g.font='bold 22px system-ui';g.textAlign='center';g.textBaseline='middle';g.direction='rtl';
+  g.fillStyle='#061225dd';g.beginPath();g.roundRect(0,0,width,30,8);g.fill();
+  g.fillStyle=player.mine?'#fff8a0':'#fff';g.fillText(text,width/2,15,width-12);
+  label={bitmap,width};if(labelCache.size>=24)labelCache.clear();labelCache.set(key,label);
+ }
+ const px=clamp(x,label.width/2+4,canvas.width-label.width/2-4),py=clamp(y-60,15,canvas.height-15);
+ ctx.drawImage(label.bitmap,px-label.width/2,py-15);
 }
 function predict(arr,old,t,elapsed,isPuck){
  if(!old)return arr;
@@ -120,35 +142,109 @@ function safeMallet(previous,desired,puck,authoritative){
  if(Math.hypot(desired[0]-puck[0],desired[1]-puck[1])<VIS_CONTACT-.25)return p.slice(0,2);
  return desired.slice(0,2);
 }
+function localPractice(){return state?.localPractice===true}
+function physicalWorld(next,v){
+ const sim=window.HockeySim;if(!sim||!next)return;
+ if(localPractice()&&simulation)return;
+ const old=simulation,oldTick=simTick,size=v.capacity||state?.capacity||next.m.length;
+ const fresh=sim.fromFrame(next,size);
+ // Reconcile into the current estimated server time, not the old packet
+ // time. Replaying fresh authoritative physics through the in-flight
+ // input horizon makes both puck bounce and paddle motion continuous.
+ const ageTicks=Math.round(clamp(netRtt/2000+.025,0,.45)/sim.DT);
+ const horizon=clamp(Math.max(ageTicks,old&&old.round===fresh.round?oldTick-v.tick:0),0,60);
+ for(let i=0;i<horizon;i++){
+  if(target&&mine>=0)sim.control(fresh,mine,target[0],target[1]);
+  if(state?.mode==='computer'&&i%2===0)sim.computer(fresh,state.level||4);
+  sim.step(fresh,sim.DT,true);
+ }
+ // Continue a locally predicted rebound until the server has had time to
+ // receive that stroke. Its actual score and sounds remain server-owned.
+ const ahead=old&&old.round===fresh.round&&mine>=0&&target&&inputSeq>inputAck&&!old.awaiting&&old.contact>fresh.contact;
+ if(ahead){
+  fresh.puck=old.puck.slice();fresh.paddles[mine]=old.paddles[mine].slice();
+  fresh.contact=old.contact;
+  [fresh.puck[0],fresh.puck[1]]=sim.repair(fresh.puck[0],fresh.puck[1],fresh.paddles);
+ }else if(old&&old.round===fresh.round&&mine>=0&&target&&inputSeq>inputAck&&!fresh.awaiting){
+  const p=old.paddles[mine],actual=fresh.paddles[mine];
+  if(p&&Math.hypot(p[0]-target[0],p[1]-target[1])<Math.hypot(actual[0]-target[0],actual[1]-target[1])&&
+     Math.hypot(p[0]-fresh.puck[0],p[1]-fresh.puck[1])>=VIS_CONTACT-.05&&
+     sweepVisual(actual,p,fresh.puck,fresh.puck,VIS_CONTACT-.05)===null)
+   fresh.paddles[mine]=p.slice();
+ }
+ simulation=fresh;simTick=v.tick+horizon;simAt=performance.now();
+}
+function completePractice(){
+ if(!localPractice()||!simulation||state.phase!=='playing')return;
+ const score=simulation.score.slice(),winner=score.indexOf(window.HockeySim.TARGET);
+ if(winner<0)return;
+ frame=window.HockeySim.compact(simulation);
+ state={...state,phase:'finished',canReplay:true,result:{team:winner,won:winner===0,name:winner===0?'أنت':'الكمبيوتر',reason:'اكتملت المباراة.',points:0}};
+ practicePending=score;target=null;pointer=null;clearTimeout(timer);render();
+ if(!localOnly)void confirmPractice();
+}
+async function confirmPractice(){
+ if(!practicePending||localOnly||busy||practiceSending)return false;
+ practiceSending=true;
+ const score=practicePending,session=room;
+ try{
+  const v=await send('practice_finish',{score});
+  if(session===room&&practicePending===score){
+   practicePending=null;apply(v);
+  }
+  return true;
+ }catch{return false}
+ finally{practiceSending=false}
+}
+function advanceSimulation(now){
+ const sim=window.HockeySim,w=simulation;
+ if(!sim||!w)return false;
+ simCarry+=clamp((now-(simAt||now))/1000,0,.08);simAt=now;
+ const solo=localPractice();
+ const oldHit=w.hit,oldPoint=w.round;
+ let n=0;
+ while(simCarry>=sim.DT&&n++<12){
+  if(target&&mine>=0)sim.control(w,mine,target[0],target[1]);
+  if(state.mode==='computer'&&simTick%2===0)sim.computer(w,state.level||4);
+  sim.step(w,sim.DT,!solo);simTick++;simCarry-=sim.DT;
+  if(solo&&w.score.includes(sim.TARGET))break;
+ }
+ if(solo){
+  frame=sim.compact(w);
+  $('scoreLeft').textContent=String(w.score[0]);$('scoreRight').textContent=String(w.score[1]);
+  if(w.round>oldPoint)applause();else if(w.hit>oldHit)clickSound();
+  if(w.score.includes(sim.TARGET))completePractice();
+ }
+ if(!pointer&&target&&mine>=0&&(solo||inputSeq<=inputAck)&&Math.hypot(w.paddles[mine][0]-target[0],w.paddles[mine][1]-target[1])<2)target=null;
+ lastAuthority={puck:w.puck,pads:w.paddles};
+ displayMine=mine>=0&&state.member&&!state.spectator?w.paddles[mine].slice(0,2):null;
+ lastVisualPuck=w.puck.slice(0,2);
+ return true;
+}
 function paint(now){
  if(!state||state.phase!=='playing'||document.hidden){animation=null;return}
  if(!backdrop)setup();
  ctx.drawImage(backdrop,0,0);
  if(frame){
-  const elapsed=Math.max(0,(now-frameAt)/1000),t=clamp(elapsed/frameSpan,0,1);
-  const authority=realScene(frame,fromFrame,t,elapsed,lastAuthority);
-  lastAuthority=authority;
-  const puck=authority.puck,pads=authority.pads.slice();
-  if(target&&mine>=0&&pads[mine]){
-   // Only local display prediction; contact is always resolved by the server.
-   const actual=pads[mine],p=displayMine||actual,dt=clamp((now-lastPaint)/1000,.008,.05);
-   displayMine=safeMallet(p,approach(p,target,MAX_PADDLE_SPEED*dt),puck,actual);
-   // A fast authoritative puck can also cross a *previous predicted* mallet
-   // position between renders. Correct that prediction, never the real puck.
-   if(lastVisualPuck&&sweepVisual(lastVisualPuck,puck,p,displayMine,VIS_CONTACT-.25)!==null)
-    displayMine=actual.slice(0,2);
-   const settled=frame.m[mine],caughtUp=inputAck>=inputSeq&&Math.hypot(settled[0]-target[0],settled[1]-target[1])<4;
-   if(!pointer&&caughtUp){
-    displayMine=safeMallet(displayMine,approach(displayMine,actual,MAX_PADDLE_SPEED*dt),puck,actual);
-    if(Math.hypot(displayMine[0]-actual[0],displayMine[1]-actual[1])<2){target=null;displayMine=null}
-   }
-   pads[mine]=displayMine||actual;
-  }else displayMine=null;
-  lastVisualPuck=puck.slice(0,2);
+  if(!simulation&&window.HockeySim)physicalWorld(frame,{tick:state.tick||0,capacity:state.capacity});
+  let puck,pads;
+  if(advanceSimulation(now)){
+   puck=simulation.puck;pads=simulation.paddles;
+  }else{
+   // Asset unavailable on an old cached client: exact safe snapshot fallback.
+   const elapsed=Math.max(0,(now-frameAt)/1000),t=clamp(elapsed/frameSpan,0,1);
+   const scene=realScene(frame,fromFrame,t,elapsed,lastAuthority);
+   lastAuthority=scene;puck=scene.puck;pads=scene.pads.slice();
+   if(target&&mine>=0&&pads[mine]){
+    const actual=pads[mine],p=displayMine||actual,dt=clamp((now-lastPaint)/1000,.008,.05);
+    displayMine=safeMallet(p,approach(p,target,MAX_PADDLE_SPEED*dt),puck,actual);
+    pads[mine]=displayMine;
+   }else displayMine=null;
+  }
   disc(puck[0],puck[1],PUCK,true);
   pads.forEach((p,i)=>{disc(p[0],p[1],R,false,i===mine,i);label(state.roster?.find(r=>r.side===i),p)});
  }
- lastPaint=now;animation=requestAnimationFrame(paint);
+ lastPaint=now;animation=state.phase==='playing'?requestAnimationFrame(paint):null;
 }
 function paintStart(){if(animation===null||animation===undefined)animation=requestAnimationFrame(paint)}
 function approach(p,t,maxStep){
@@ -188,6 +284,7 @@ function steer(e){
  if(!next)return;
  if(!target||next[0]!==target[0]||next[1]!==target[1]){
   target=next;inputSeq++;
+  if(simulation&&mine>=0)window.HockeySim?.control(simulation,mine,next[0],next[1]);
  }
  paintStart();kickPoll();
 }
@@ -254,14 +351,26 @@ function updateFrame(next,v){
 }
 function apply(v){
  if(!v?.phase)return;
- const full=Array.isArray(v.roster);
- if(state&&v.room===state.room&&v.rev<state.rev)return;
+ const full=Array.isArray(v.roster),same=state&&v.room===state.room;
+ // Private practice runs on this device. Slow heartbeats may not rewind it
+ // to a stale server frame, and an offline private session can keep playing.
+ if(same&&localPractice()&&simulation&&v.phase==='playing'&&v.localPractice){
+  if(full&&state.phase==='playing'){state={...state,...v,phase:'playing'};paintStart()}
+  return;
+ }
+ if(same&&localPractice()&&state.phase==='playing'&&v.phase==='finished'&&!practicePending)return;
+ if(same&&v.rev<state.rev)return;
+ if(same&&v.rev===state.rev&&v.tick!=null&&state.tick!=null&&v.tick<state.tick)return;
  if(v.phase==='playing'&&!full&&state?.phase!=='playing')return;
  if(Number.isSafeInteger(v.inputAck)&&v.inputAck>=0){inputAck=Math.max(inputAck,v.inputAck);inputSeq=Math.max(inputSeq,inputAck)}
- updateFrame(v.frame,v);
+ if(!localPractice()||v.phase==='finished')updateFrame(v.frame,v);
  if(full){const priorSize=state?.capacity;state=v;mine=v.roster.find(r=>r.mine)?.side??-1;if(priorSize!==v.capacity)setup()}
- else {if(v.tick>=state.tick)state={...state,...v};paintStart();return}
- render();if(state.phase==='playing')paintStart();
+ else state={...state,...v};
+ if(v.phase==='playing'){
+  physicalWorld(v.frame,v);paintStart();
+  if(!localPractice())openLive();
+ }else if(v.phase==='finished')closeLive();
+ if(full)render();
 }
 function render(){
  const s=state;if(!s)return;const lobby=s.phase==='lobby',play=s.phase==='playing',fin=s.phase==='finished';
@@ -313,38 +422,120 @@ function render(){
 }
 async function send(action,extra={},keepalive=false,signal){
  const response=await fetch('/api/arena',{method:'POST',credentials:'omit',cache:'no-store',keepalive,signal:signal||AbortSignal.timeout?.(6000),headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},body:JSON.stringify({room,action,page:pageId,rev:state?.rev,device:window.CarromVoice?.device,...extra})});
- const v=await response.json();if(!response.ok){if(['state','sync'].includes(action)&&[401,403,410].includes(response.status)){terminal=true;window.CarromVoice?.reset();for(const k of ['game','lobby','chat','result','voicePanel'])$(k).hidden=true}
+ const v=await response.json();if(!response.ok){if(!localPractice()&&['state','sync'].includes(action)&&[401,403,410].includes(response.status)){terminal=true;window.CarromVoice?.reset();for(const k of ['game','lobby','chat','result','voicePanel'])$(k).hidden=true}
   throw Error(v.error||'تعذّر الاتصال بالمباراة.')}return v;
 }
 window.CarromVoice?.configure((action,body,keepalive)=>send(action,body,keepalive));
+function closeLive(){
+ const socket=liveSocket;liveSocket=null;streamReady=false;
+ clearInterval(streamPing);clearTimeout(streamMoveTimer);
+ try{socket?.close()}catch{}
+}
+function streamMove(){
+ clearTimeout(streamMoveTimer);
+ if(!streamReady||!liveSocket||liveSocket.readyState!==1||localPractice()||!dragAllowed()||!targetDirty())return;
+ const wait=Math.max(0,33-(performance.now()-streamLastMove));
+ if(wait>0){streamMoveTimer=setTimeout(streamMove,wait);return}
+ if(liveSocket.bufferedAmount>4096){streamMoveTimer=setTimeout(streamMove,60);return}
+ try{
+  liveSocket.send(JSON.stringify({x:target[0],y:target[1],inputSeq}));
+  streamLastMove=performance.now();
+ }catch{closeLive();schedule()}
+}
+function openLive(){
+ if(localPractice()||state?.phase!=='playing'||state.privateSolo||terminal||document.hidden||liveSocket||
+    performance.now()<streamRetryAt||typeof WebSocket!=='function')return;
+ const socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/hockey/live');
+ liveSocket=socket;let first=true;
+ const deadline=setTimeout(()=>{if(liveSocket===socket&&!streamReady){closeLive();streamRetryAt=performance.now()+4000;schedule()}},5500);
+ socket.onopen=()=>{if(liveSocket!==socket)return;try{
+  socket.send(JSON.stringify({initData:tg.initData,room,page:pageId,device:window.CarromVoice?.device||''}));
+ }catch{closeLive();schedule()}};
+ socket.onmessage=e=>{
+  if(liveSocket!==socket)return;
+  let v;try{v=JSON.parse(e.data)}catch{return}
+  if(Number.isFinite(v.pong)){const r=performance.now()-v.pong;if(r>=0&&r<5000)netRtt=netRtt*.7+r*.3;return}
+  if(v.terminal){closeLive();streamRetryAt=performance.now()+4000;schedule();return}
+  if(!v.phase)return;
+  if(first){
+   first=false;clearTimeout(deadline);streamReady=true;
+   const old=pending;pending=null;old?.abort();clearTimeout(timer);
+   clearInterval(streamPing);streamPing=setInterval(()=>{
+    if(liveSocket===socket&&socket.readyState===1)try{socket.send(JSON.stringify({ping:performance.now()}))}catch{}
+   },3000);
+   try{socket.send(JSON.stringify({ping:performance.now()}))}catch{}
+  }
+  apply(v);
+  if(targetDirty()&&performance.now()-streamLastMove>60)streamMove();
+ };
+ socket.onclose=()=>{
+  clearTimeout(deadline);if(liveSocket!==socket)return;
+  liveSocket=null;streamReady=false;clearInterval(streamPing);clearTimeout(streamMoveTimer);
+  streamRetryAt=performance.now()+3500;schedule();
+ };
+ socket.onerror=()=>{if(liveSocket===socket)try{socket.close()}catch{}};
+}
 function schedule(){
- clearTimeout(timer);if(terminal||busy||pending||document.hidden)return;
- timer=setTimeout(poll,state?.phase==='playing'?(state.spectator?380:targetDirty()?60:105):state?.phase==='finished'?3000:700);
+ clearTimeout(timer);if(terminal||busy||pending||document.hidden||streamReady||localOnly)return;
+ const wait=localPractice()?state.phase==='playing'?12000:3000:state?.phase==='playing'?(state.spectator?220:targetDirty()?18:38):state?.phase==='finished'?3000:500;
+ timer=setTimeout(poll,wait);
 }
 function kickPoll(){
+ if(localPractice())return;
+ if(streamReady){streamMove();return}
  if(terminal||busy||pending||document.hidden||!dragAllowed()||!targetDirty())return;
- // Coalesce rapid touchmove events; at most one request in flight per player.
- clearTimeout(timer);timer=setTimeout(poll,Math.max(0,60-(performance.now()-lastPollStart)));
+ clearTimeout(timer);timer=setTimeout(poll,Math.max(0,28-(performance.now()-lastPollStart)));
 }
 async function poll(){
- if(terminal||busy||pending||!room||!tg?.initData||document.hidden)return;
+ if(terminal||busy||pending||!room||!tg?.initData||document.hidden||streamReady||localOnly)return;
+ if(localPractice()&&state.phase==='finished'){if(practicePending)void confirmPractice();return}
  const control=new AbortController();pending=control;lastPollStart=performance.now();
- const detail=performance.now()-lastDetail>1000||!state;
- const playing=state?.phase==='playing',action=playing?'sync':'state';
- const body=playing?{detail,...(dragAllowed()&&targetDirty()?{x:target[0],y:target[1],inputSeq}:{})}:{};
- const watchdog=setTimeout(()=>control.abort(),3500);
- try{const v=await send(action,body,false,control.signal);if(pending===control&&!control.signal.aborted){if(detail)lastDetail=performance.now();apply(v)}}
- catch(e){if(pending===control)$('notice').textContent=control.signal.aborted?'الاتصال متأخر، جارٍ إعادة المحاولة…':e.message}
+ const detail=performance.now()-lastDetail>900||!state;
+ const playing=state?.phase==='playing',action=playing&&!localPractice()?'sync':'state';
+ const body=action==='sync'?{detail,...(dragAllowed()&&targetDirty()?{x:target[0],y:target[1],inputSeq}:{})}:{};
+ const watchdog=setTimeout(()=>control.abort(),localPractice()?6000:3500);
+ try{const v=await send(action,body,false,control.signal);if(pending===control&&!control.signal.aborted){
+  const r=performance.now()-lastPollStart;if(r<5000)netRtt=netRtt*.7+r*.3;
+  if(detail)lastDetail=performance.now();apply(v);
+ }}
+ catch(e){if(pending===control&&!localPractice())$('notice').textContent=control.signal.aborted?'الاتصال متأخر، جارٍ إعادة المحاولة…':e.message}
  finally{clearTimeout(watchdog);if(pending===control){pending=null;schedule()}}
+}
+function prepareSolo(level){
+ const myName=state.roster?.find(p=>p.mine)?.name||'أنت';
+ state={...state,phase:'playing',mode:'computer',capacity:2,level,localPractice:true,
+  roster:[{name:myName,side:0,team:0,mine:true},{name:'الكمبيوتر',side:1,team:1,mine:false}],member:true,spectator:false,
+  count:2,note:'حرّك المضرب بإصبعك داخل منطقتك.',chat:null,voice:null};
+ mine=0;simulation=window.HockeySim.create(2);simTick=0;simCarry=0;simAt=performance.now();
+ frame=window.HockeySim.compact(simulation);target=null;pointer=null;displayMine=null;lastAuthority=null;inputSeq=inputAck=0;
+ $('scoreLeft').textContent='0';$('scoreRight').textContent='0';
+ render();paintStart();
 }
 async function act(action,extra={}){
  if(terminal||busy||!room||!tg?.initData)return false;
+ if(action==='replay'&&localPractice()&&practicePending&&!localOnly){
+  const ok=await confirmPractice();
+  if(!ok){localOnly=true;practicePending=null;prepareSolo(state.level||4);return true}
+ }
+ if(action==='replay'&&localPractice()&&localOnly){practicePending=null;prepareSolo(state.level||4);return true}
+ if(action==='resign'&&localPractice()&&localOnly){
+  state={...state,phase:'finished',canReplay:true,result:{won:false,name:'الكمبيوتر',reason:'انتهى التدريب.'}};render();return true;
+ }
  const old=pending;pending=null;old?.abort();busy=true;clearTimeout(timer);
+ const starting=action==='computer'&&state?.privateSolo&&state.phase==='lobby'&&!!window.HockeySim;
+ if(starting)extra={...extra,localPractice:true};
  try{
-  const v=await send(action,extra);if(v.go&&v.state){room=v.go;const url=new URL(location.href);url.searchParams.set('room',room);history.replaceState(null,'',url);state=frame=fromFrame=null;lastAuthority=lastVisualPuck=null;target=null;pointer=null;displayMine=null;inputSeq=inputAck=0;mine=-1;apply(v.state)}else apply(v);
+  const request=send(action,extra);
+  if(starting)prepareSolo(extra.level||4);  // fully local motion immediately
+  const v=await request;
+  if(v.go&&v.state){
+   closeLive();room=v.go;const url=new URL(location.href);url.searchParams.set('room',room);history.replaceState(null,'',url);
+   state=frame=fromFrame=null;simulation=null;simTick=simCarry=0;simAt=0;localOnly=false;practicePending=null;
+   lastAuthority=lastVisualPuck=null;target=null;pointer=null;displayMine=null;inputSeq=inputAck=0;mine=-1;streamRetryAt=0;apply(v.state)
+  }else apply(v);
   return true;
- }catch(e){$('notice').textContent=e.message;return false}
- finally{busy=false;schedule()}
+ }catch(e){if(starting){localOnly=true;return true}$('notice').textContent=e.message;return false}
+ finally{busy=false;if(practicePending&&!localOnly)void confirmPractice();schedule()}
 }
 for(const button of document.querySelectorAll('[data-action]'))button.onclick=async()=>{
  audio();const action=button.dataset.action;
@@ -359,10 +550,10 @@ window.HockeySound?.bind($('audioToggle'));
 $('messageForm').onsubmit=async e=>{e.preventDefault();const input=$('message'),text=input.value.trim();if(text&&await act('chat',{text})&&input.value.trim()===text)input.value=''};
 $('rulesOpen').onclick=()=>$('rules').showModal();$('rulesClose').onclick=()=>$('rules').close();
 document.addEventListener('visibilitychange',()=>{
- if(document.hidden){window.CarromVoice?.leave();clearTimeout(timer);const p=pending;pending=null;p?.abort();if(animation!=null)cancelAnimationFrame(animation);animation=null;pointer=null;displayMine=null;lastAuthority=lastVisualPuck=null}
- else{if(state?.phase==='playing')paintStart();void poll()}
+ if(document.hidden){window.CarromVoice?.leave();closeLive();clearTimeout(timer);const p=pending;pending=null;p?.abort();if(animation!=null)cancelAnimationFrame(animation);animation=null;pointer=null;displayMine=null;lastAuthority=lastVisualPuck=null}
+ else{simAt=performance.now();simCarry=0;if(state?.phase==='playing'){paintStart();if(!localPractice())openLive()}void poll()}
 });
-window.addEventListener('pagehide',e=>{window.CarromVoice?.leave();if(!e.persisted&&room&&tg?.initData&&state?.member&&state.phase!=='finished')void send('close_page',{closeMatch:room},true).catch(()=>{})});
+window.addEventListener('pagehide',e=>{window.CarromVoice?.leave();closeLive();if(!e.persisted&&room&&tg?.initData&&state?.member&&state.phase!=='finished')void send('close_page',{closeMatch:room},true).catch(()=>{})});
 try{tg?.ready?.();tg?.expand?.();tg?.setHeaderColor?.('#03050a');tg?.setBackgroundColor?.('#03050a')}catch{}
 if(room&&tg?.initData)void poll();else $('notice').textContent='افتح الهوكي من زر الألعاب التفاعلية في البوت.';
 

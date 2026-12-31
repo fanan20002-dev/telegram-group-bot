@@ -15,6 +15,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace as NS
 from urllib.parse import urlencode, urlparse
+import hockey_socket
 import arcade_live as live
 import arcade_lobby as lounge
 import arcade_usage as usage
@@ -66,15 +67,31 @@ def loop_main(loop,ready):
 class Handler(BaseHTTPRequestHandler):
     lag_uid=None
     lag_seconds=.45
+    posts=0
     def log_message(self,*a):pass
     def do_GET(self):
-        if not student_web.handle_get(self,urlparse(self.path).path):self.send_error(404)
+        path=urlparse(self.path).path
+        if path=="/hockey/live":return hockey_socket.handle(self,TOKEN,student_web.verify_init_data)
+        if not student_web.handle_get(self,path):self.send_error(404)
     def do_POST(self):
+        Handler.posts+=1
         if (self.path=="/api/arena" and self.lag_uid is not None and
             student_web.verify_init_data(self.headers.get("X-Telegram-Init-Data",""),TOKEN)==self.lag_uid):
             time.sleep(self.lag_seconds)
         if self.path in ("/api/arena","/api/lounge"):live.handle(self,TOKEN,student_web,lounge=self.path=="/api/lounge")
         else:self.send_error(404)
+_stream_tick=hockey_socket.tick
+async def delayed_stream_tick(uid,*args):
+    if Handler.lag_uid==uid:await asyncio.sleep(Handler.lag_seconds)
+    return await _stream_tick(uid,*args)
+hockey_socket.tick=delayed_stream_tick
+
+def wait_js(page,expression,timeout=5):
+    end=time.monotonic()+timeout
+    while time.monotonic()<end:
+        if page.evaluate(expression):return
+        page.wait_for_timeout(60)
+    raise AssertionError(expression)
 def signed(uid):
     pairs={"auth_date":str(int(time.time())),"user":json.dumps({"id":uid,"is_bot":False})}
     value="\n".join(f"{k}={v}" for k,v in sorted(pairs.items()))
@@ -168,11 +185,13 @@ try:
         assert status==200,(status,body)
         rival.goto(base+body["path"])
         waiter(rival,"#game");waiter(host,"#game")
+        wait_js(host,"streamReady");wait_js(rival,"streamReady")
         assert host.locator("#leftNames").inner_text()=="اللاعب 1"
         assert rival.locator("#rightNames").inner_text()=="اللاعب 2"
         status,body=api(spectator,t5,{"action":"invite_link","code":code})
         assert status==200,(status,body)
         spectator.goto(base+body["path"]);waiter(spectator,"#game")
+        wait_js(spectator,"streamReady")
         assert "مشاهدة" in spectator.locator("#watchStatus").inner_text()
         assert spectator.locator("#voiceToggle").is_hidden()
         assert spectator.locator("#resign").is_hidden()
@@ -187,6 +206,11 @@ try:
             host.set_viewport_size({"width":w,"height":h});host.wait_for_timeout(170)
             widths.append((w,h,width_check(host,"#board")))
         host.set_viewport_size({"width":390,"height":844});host.wait_for_timeout(160)
+        async def open_ice():
+            w=hockey.SESSIONS[CID]["world"]
+            w["serve"]=0.;w["slow"]=0.;w["puck"]=[700.,80.,0.,0.];w["contact"]+=1
+        asyncio.run_coroutine_threadsafe(open_ice(),loop).result(2)
+        host.wait_for_timeout(130)
         Handler.lag_uid=1
         # Give the fixture time to start a delayed state request before the swipe.
         host.wait_for_timeout(180)
@@ -237,7 +261,8 @@ try:
         for page,token in ((rival,t2),(p3,t3),(p4,t4)):
             status,data=api(page,token,{"action":"invite_link","code":newcode})
             assert status==200,(status,data);page.goto(base+data["path"])
-        for page in (host,rival,p3,p4):waiter(page,"#game")
+        for page in (host,rival,p3,p4):
+            waiter(page,"#game");wait_js(page,"streamReady")
         assert len(hockey.SESSIONS[CID]["world"]["paddles"])==4
         assert "اللاعب 3" in host.locator("#leftNames").inner_text()
         assert "اللاعب 4" in host.locator("#rightNames").inner_text()
@@ -252,11 +277,18 @@ try:
         assert "الكمبيوتر" in solo.locator("#rightNames").inner_text()
         assert solo.locator("#voiceToggle").is_hidden()
         assert solo.locator("#chatToggle").is_hidden()
-        touch_move(solo,[180,270],[407,112])
-        wait_target(solo,6,0,[407,112])
+        wait_js(solo,"state.localPractice===true&&simulation!==null")
+        wait_js(solo,"busy===false")
+        initial_posts=Handler.posts
+        Handler.lag_uid=6;Handler.lag_seconds=1.0
+        touch_move(solo,[180,270],[407,112],lagged=True)
+        wait_js(solo,"Math.hypot(simulation.targets[0][0]-407,simulation.targets[0][1]-112)<6")
+        assert Handler.posts==initial_posts,"private practice must not poll on every swipe"
+        assert hockey.SESSIONS[6]["tick"]==0
+        Handler.lag_uid=None;Handler.lag_seconds=.45
         print("CANVAS_WIDTH_PERCENT:",widths)
         assert not errors,errors
         browser.close()
-    print("PASS: signed HTTP, two live players + spectator, genuine mobile CDP touch and delayed response prediction, final position acknowledged, rotated touch coordinates, static lobby and full-width active canvas at 3 viewports, chat, score, voice decline, four players and solo touch")
+    print("PASS: authenticated group stream, two live players + spectator, genuine mobile CDP touch and delayed response prediction, final position acknowledged, rotated touch coordinates, static lobby and full-width active canvas at 3 viewports, chat, score, voice decline, four players and solo touch")
 finally:
     http.shutdown();http.server_close();loop.call_soon_threadsafe(loop.stop);worker.join(3)

@@ -287,6 +287,50 @@ class Rooms(unittest.IsolatedAsyncioTestCase):
         await hockey.finish(self.A,solo,0,"اختبار")
         self.record.assert_not_called()
 
+    async def test_local_practice_is_private_no_server_rally_and_no_points(self):
+        solo=hockey.build(self.A,self.bot,7,self.users[7])
+        page="private-room-local"
+        v=await live.dispatch(7,dict(room=solo["id"],page=page,action="computer",rev=1,level=5,localPractice=True))
+        self.assertTrue(v["localPractice"])
+        self.assertEqual(solo["tick"],0)
+        await asyncio.sleep(.1)
+        self.assertEqual(solo["tick"],0)
+        self.assertEqual(solo["world"]["puck"][:2],[500.,270.])
+        for uid,score in [(8,[7,1]),(7,[6,3]),(7,[8,0]),(7,[7,7]),(7,[True,7])]:
+            with self.assertRaises(live.Denied):
+                await live.dispatch(uid,dict(room=solo["id"],page=page,action="practice_finish",score=score))
+        result=await live.dispatch(7,dict(room=solo["id"],page=page,action="practice_finish",score=[7,4]))
+        self.assertEqual(result["phase"],"finished")
+        self.assertTrue(result["result"]["won"])
+        self.assertEqual(result["frame"]["score"],[7,4])
+        self.record.assert_not_called()
+        repeat=await live.dispatch(7,dict(room=solo["id"],page=page,action="practice_finish",score=[7,4]))
+        self.assertEqual(repeat["frame"]["score"],[7,4])
+
+    async def test_group_cannot_enable_local_practice_or_submit_score(self):
+        await self.act(1,"computer",localPractice=True)
+        self.assertFalse(self.s.get("localPractice"))
+        with self.assertRaises(live.Denied):await self.act(1,"practice_finish",score=[7,0])
+        self.assertEqual(self.s["world"]["score"],[0,0])
+
+    async def test_stream_reuses_existing_seat_auth_and_rejects_viewer_input(self):
+        import hockey_socket
+        await self.singles()
+        base={"room":self.s["id"],"page":"player-000000000001","device":""}
+        # Same authenticated seat, exact page, same sequence/ack as HTTP.
+        view=await hockey_socket.tick(1,base,{"x":345,"y":132,"inputSeq":1},False,"fixture")
+        self.assertEqual(view["inputAck"],1)
+        self.assertEqual(self.s["world"]["targets"][0],[345,132])
+        for uid,bad in [(1,{**base,"page":"old-page-1"}),(6,base)]:
+            with self.assertRaises(live.Denied):
+                await hockey_socket.tick(uid,bad,None,False,"fixture")
+        await live.open_invite_link(5,self.s["invite_code"])
+        viewer=await hockey_socket.tick(5,base,None,False,"fixture")
+        self.assertTrue(viewer["spectator"])
+        with self.assertRaises(live.Denied):
+            await hockey_socket.tick(5,base,{"x":50,"y":50,"inputSeq":2},False,"fixture")
+        self.assertEqual(self.s["world"]["targets"][0],[345,132])
+
     async def test_assets_routes(self):
         for path in ("/hockey/","/hockey/style.css","/hockey/main.js"):
             filename,ctype=student_web.ASSETS[path]

@@ -281,4 +281,4 @@ def compact(world):
     return dict(p=[round(k,1) for k in world["puck"]],
                 m=[[round(k,1) for k in u] for u in world["paddles"]],
                 score=world["score"][:],hit=world["hit"],contact=world.get("contact",0),point=world["round"],
-                serve=round(world["serve"],2))
+                serve=round(world["serve"],3),t=[[round(k,1) for k in target] for target in world["targets"]],slow=round(world.get("slow",0.),3))
