@@ -68,6 +68,9 @@ async def publish(bot, db):
     if _dt(2026,12,30,18,56,tzinfo=timezone.utc) <= _utc() < _dt(2026,12,30,19,45,tzinfo=timezone.utc):
         from exam_results_notice import publish as publish_exam_results_notice
         await publish_exam_results_notice(bot, db)
+    if _dt(2026,12,31,14,41,56,tzinfo=timezone.utc) <= _utc() < _dt(2026,12,31,15,40,tzinfo=timezone.utc):
+        from exam_congrats_notice import publish as publish_exam_congrats_notice
+        await publish_exam_congrats_notice(bot, db)
 
 
 async def _publish(bot, db):
