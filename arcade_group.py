@@ -18,7 +18,7 @@ CATEGORIES={
 "words":("🔤 الكلمات والحروف",("letters","scramble","speed","poetry","hazzer")),
 "visual":("🎨 الصور والألوان والشعارات",("image","colors","logos")),
 "challenges":("⚔️ التحديات",("duel","chair")),
-"strategy":("♟️ الألعاب الاستراتيجية",("chess","baloot","snake")),
+"strategy":("♟️ الألعاب الاستراتيجية",("chess","baloot","snake","ludo")),
 "sports":("⚽ الرياضة والترفيه",("dice","football","basketball","pool","carrom"))
 }
 LABELS={"letters":"🌍 اسم حيوان نبات جماد بلاد","colors":"🎨 تحدي الألوان","scramble":"🔀 ترتيب الحروف والكلمات","whoami":"🕵️ من أنا؟"}

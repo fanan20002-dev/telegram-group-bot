@@ -3,7 +3,7 @@
  const telegram=window.Telegram?.WebApp, status=document.getElementById('gameJoinStatus'), retry=document.getElementById('gameJoinRetry');
  const start=telegram?.initDataUnsafe?.start_param;
  const parts=typeof start==='string'?/^j_([23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8})$/.exec(start):null;
- const roomPath=/^\/(arena|pool|carrom|bank|colors)\/\?room=[A-Za-z0-9_-]{12,64}$/;
+ const roomPath=/^\/(arena|pool|carrom|ludo|bank|colors)\/\?room=[A-Za-z0-9_-]{12,64}$/;
  let pending=false;
  try{telegram?.ready?.()}catch{}
  async function join(){

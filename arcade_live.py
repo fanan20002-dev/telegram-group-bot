@@ -75,6 +75,7 @@ def invite_open(s):
     if phase!="lobby":return False
     if kind=="pool":return s.get("mode")=="human"
     if kind=="carrom":return s.get("entryOpen",True) and s.get("mode") in ("human","doubles")
+    if kind=="ludo":return s.get("entryOpen",True) and s.get("mode")=="human"
     if kind=="million":return s.get("mode")=="duel"
     return kind=="question_bank"
 
@@ -161,25 +162,30 @@ def prepare_invited_user(s,user,*,guest=False):
 
 
 def game_path(s):
-    prefix={"color_control":"colors","pool":"pool","carrom":"carrom","question_bank":"bank"}.get(s["kind"],"arena")
+    prefix={"color_control":"colors","pool":"pool","carrom":"carrom","ludo":"ludo","question_bank":"bank"}.get(s["kind"],"arena")
     return f"/{prefix}/?"+urlencode({"room":s.get("room",s["id"])})
 
 
 async def open_invite_link(uid,value):
     s=lookup_code(value)
+    watcher=False
+    if not s and getattr(A,"ludo",None):
+        s=A.ludo.watch_code(value);watcher=s is not None
     if not s or not BOT:raise Expired("انتهت الدعوة أو اكتمل العدد.")
     try:
         cm=await asyncio.wait_for(BOT.get_chat_member(s["cid"],uid),4)
         user=cm.user
     except Exception:
         raise Denied("تعذر التحقق من دخول الجولة.")
-    if user.id!=uid or user.is_bot or muted(s["cid"],uid) or not invite_open(s):
+    if user.id!=uid or user.is_bot or muted(s["cid"],uid) or not (A.enabled(s["cid"]) and A.ludo.watch_open(s) if watcher else invite_open(s)):
         raise Denied("لا يمكنك الانضمام لهذه الجولة.")
     if cm.status=="left":guest=True
     elif cm.status in ("member","administrator","creator") or (cm.status=="restricted"
               and cm.is_member and cm.can_send_messages):guest=False
     else:raise Denied("لا يمكنك الانضمام لهذه الجولة.")
-    if not prepare_invited_user(s,user,guest=guest):raise Expired("انتهت الدعوة أو اكتمل العدد.")
+    if watcher:
+        if not A.ludo.admit_watch(s,user,guest):raise Expired("انتهت الدعوة أو اكتمل العدد.")
+    elif not prepare_invited_user(s,user,guest=guest):raise Expired("انتهت الدعوة أو اكتمل العدد.")
     return {"path":game_path(s)}
 
 def invitation(s, kind):
@@ -191,7 +197,7 @@ def invitation(s, kind):
 
 def invitation_markup(s, kind):
     text = {"xo":"انضم إلى إكس أو","color_control":"انضم إلى سيطرة الألوان",
-            "pool":"انضم إلى البلياردو","carrom":"انضم إلى الكيرم",
+            "pool":"انضم إلى البلياردو","carrom":"انضم إلى الكيرم","ludo":"انضم إلى لودو أو شاهد المباراة",
             "question_bank":"انضم إلى بنك الأسئلة"}.get(kind,"انضم إلى مسابقة المليون")
     # For Bank and Colors this remains the same join link after play begins.
     url = code_url(s) if s.get("invite_code") else f"https://t.me/{s['bot'].username}?start=arena_{s['id']}"
@@ -206,7 +212,7 @@ def close(s, reason):
     s["sent"].clear()
     s["ended"] = reason
     # Only a scored, two-player result may offer a rematch.
-    ttl = 185 if s["kind"] in ("million","pool","carrom") and s.get("replay_until") else 75
+    ttl = 185 if s["kind"] in ("million","pool","carrom","ludo") and s.get("replay_until") else 75
     if s["kind"] == "xo" and s["phase"] == "finishing" and s.get("consented") and s.get("b"):
         s["rematch_until"] = time.monotonic() + REMATCH_WINDOW
         ttl = REMATCH_WINDOW + 15
@@ -223,7 +229,7 @@ def allowed_seat(s, uid):
         return color.allowed(s,uid)
     if s["kind"] == "pool":
         return A.pool.allowed(s,uid)
-    if s["kind"]=="carrom":
+    if s["kind"] in ("carrom","ludo"):
         return getattr(A,s["kind"]).allowed(s,uid)
     if s["kind"] != "xo":
         return True
@@ -240,9 +246,14 @@ async def launch(up, ctx, key):
         s=A.carrom.watch_room(key[1:])
         by_watch=s is not None
         if by_watch:viewer_engine=A.carrom
+    if not s and key.startswith("v") and getattr(A,"ludo",None):
+        s=A.ludo.watch_room(key[1:]);by_watch=s is not None
+        if by_watch:viewer_engine=A.ludo
     if not s and key.startswith("j"):
-        s=lookup_code(key[1:])
-        by_code=s is not None
+        s=lookup_code(key[1:]);by_code=s is not None
+        if not s and getattr(A,"ludo",None):
+            s=A.ludo.watch_code(key[1:]);by_watch=s is not None
+            if by_watch:viewer_engine=A.ludo
     unavailable="الدعوة غير متاحة أو استُخدمت. اطلب دعوة جديدة من صاحب الجلسة."
     if (not s or s.get("kind")=="hockey" or s["cid"]>0 or ("ended" in s and s.get("rematch_until",0)<=time.monotonic())
             or uid in s.get("departed",()) or (not by_watch and not allowed_seat(s,uid))
@@ -291,8 +302,8 @@ async def launch(up, ctx, key):
             return await up.effective_message.reply_text(unavailable)
     if is_member:s["members"][uid] = (time.monotonic() + (6 if s["kind"]=="color_control" else 20), user)
     base = arena_voice.ORIGIN
-    title = {"xo":"إكس أو","color_control":"سيطرة الألوان","pool":"البلياردو 8‑Ball","carrom":"الكيرم","question_bank":bank.LABEL}.get(s["kind"],"مسابقة المليون")
-    prefix = {"color_control":"colors","pool":"pool","carrom":"carrom","question_bank":"bank"}.get(s["kind"],"arena")
+    title = {"xo":"إكس أو","color_control":"سيطرة الألوان","pool":"البلياردو 8‑Ball","carrom":"الكيرم","ludo":"لودو","question_bank":bank.LABEL}.get(s["kind"],"مسابقة المليون")
+    prefix = {"color_control":"colors","pool":"pool","carrom":"carrom","ludo":"ludo","question_bank":"bank"}.get(s["kind"],"arena")
     button = InlineKeyboardButton("فتح " + title, web_app=WebAppInfo(url=f"{base}/{prefix}/?room={key}"))
     await up.effective_message.reply_text("🎮 " + title + " · افتح الصفحة للمشاركة في الجولة.",
                                           reply_markup=InlineKeyboardMarkup([[button]]))
@@ -312,7 +323,7 @@ async def member(s, uid, *, fresh=False):
         raise Denied("هذه المواجهة خاصة باللاعبين فقط.")
     guest=code_guest(s,uid)
     if guest:return guest
-    if s["kind"]=="carrom":
+    if s["kind"] in ("carrom","ludo"):
         viewer=await getattr(A,s["kind"]).watch_member(s,uid)
         if viewer:return viewer
     if s["kind"]=="question_bank" and uid in s.get("bank_guests",{}):
@@ -541,7 +552,7 @@ async def leave_game(s,uid):
         color.window_left(A,s,uid,reason)
     elif kind=="question_bank":
         bank.leave(s,uid)
-    elif kind=="carrom":
+    elif kind in ("carrom","ludo"):
         await getattr(A,kind).leave(A,s,uid,reason)
     elif kind=="pool":
         winner=A.pool.opponent(s,uid) if s["phase"]!="lobby" else None
@@ -563,6 +574,7 @@ async def new_from_lounge(kind,cid,uid,size=None):
           A.million.SESSIONS.get(cid) if kind=="million" else
           A.pool.SESSIONS.get(cid) if kind=="pool" else
           A.carrom.SESSIONS.get(cid) if kind=="carrom" else
+          A.ludo.SESSIONS.get(cid) if kind=="ludo" else
           color.ACTIVE.get((cid,uid) if size==1 else cid) if kind=="color_control" else None)
     if room and room.get("pages",{}).get(uid) and has_page_seat(room,uid):
         await leave_game(room,uid)
@@ -579,6 +591,7 @@ async def page_access(s,uid,action,body):
     # invite or entering fullscreen. In this lobby only, keep the existing
     # seats until explicit leave/cancel or the original invitation deadline.
     color_lobby = s["kind"] == "color_control" and s.get("phase") == "lobby"
+    ludo_resume=s["kind"]=="ludo" and s.get("phase") in ("lobby","playing")
     if action=="close_page":
         if not color_lobby and existing and existing==page and body.get("closeMatch")==s["id"]:
             await leave_game(s,uid)
@@ -594,9 +607,9 @@ async def page_access(s,uid,action,body):
     if not valid_page(page):
         raise Denied("حدّث واجهة اللعبة بإعادة فتحها من /games.")
     if existing and existing!=page and has_page_seat(s,uid):
-        if s["kind"] == "color_control" and page in s.get("replaced_color_pages",{}).get(uid,()):
+        if s["kind"] in ("color_control","ludo") and page in s.get("replaced_color_pages",{}).get(uid,()):
             raise Expired("هذه نافذة قديمة. تابع من النافذة الجديدة.")
-        if color_lobby:
+        if color_lobby or ludo_resume:
             if action != "state":
                 raise Denied("حدّث صفحة الدعوة الحالية قبل اللعب.")
             gone = s.setdefault("replaced_color_pages",{}).setdefault(uid,deque(maxlen=8))
@@ -666,7 +679,7 @@ async def dispatch_round(uid, body):
         kind=s["kind"]
         if kind=="color_control":return color.play(A,s,user,action,body,Denied)
         if kind=="pool":return await A.pool.play(A,s,user,action,body)
-        if kind=="carrom":return await getattr(A,kind).play(A,s,user,action,body)
+        if kind in ("carrom","ludo"):return await getattr(A,kind).play(A,s,user,action,body)
         if kind=="question_bank":return await bank.play(A,s,user,action,body,Denied)
         return await A.million.play(s,user,action,body.get("stamp"))
     if not A.enabled(s["cid"]):
@@ -676,7 +689,7 @@ async def dispatch_round(uid, body):
         raise Denied("ابدأ من زر الانضمام في القروب نفسه.")
     user = await member(s, uid, fresh=(s["kind"]=="color_control" and action in ("join","share","voice_invite","voice_accept"))
                         or (s["kind"]=="question_bank" and action=="join" and s["phase"]!="lobby")
-                        or (s["kind"]=="carrom" and action in ("voice_invite","voice_accept")))
+                        or (s["kind"] in ("carrom","ludo") and action in ("voice_invite","voice_accept")))
     # Recheck after the Telegram await; another player may have filled a seat.
     if ROOMS.get(key) is not s and key in ROOMS and "rematch_until" in s:
         return await dispatch(uid, dict(body, action="state"))
@@ -717,6 +730,16 @@ async def dispatch_round(uid, body):
             voice=carrom_voice.update(A,s,uid,"state",body) if not view.get("go") else None
         if voice is not None:
             view["voice"]=voice
+        return view
+    if s["kind"]=="ludo":
+        import arena_carrom_voice as seat_voice
+        if action.startswith("voice_"):
+            voice=seat_voice.update(A,s,uid,action,body,engine=A.ludo)
+            view=A.ludo.room_view(s,uid)
+        else:
+            view=await A.ludo.play(A,s,user,action,body)
+            voice=seat_voice.update(A,s,uid,"state",body,engine=A.ludo) if not view.get("go") else None
+        if voice is not None:view["voice"]=voice
         return view
     if s["kind"]=="question_bank":
         return await bank.play(A,s,user,action,body,Denied)

@@ -11,7 +11,7 @@ def roster(s):
     """Read-only snapshot safe to use in relaying socket threads."""
     if "ended" in s or s.get("phase") not in PHASES:
         return ()
-    size = MODES.get(s.get("mode"), 0)
+    size = s.get("size",0) if s.get("kind")=="ludo" and s.get("mode")=="human" and s.get("size") in (2,3,4) and not s.get("world",{}).get("forfeits") else MODES.get(s.get("mode"),0) if s.get("kind")!="ludo" else 0
     if not size or size != s.get("size"):
         return ()
     players = tuple(s.get("players", {}))
@@ -20,7 +20,7 @@ def roster(s):
     if len(players) != size or any(type(p) is not int or p <= 0 or p in departed or p not in seats for p in players):
         return ()
     entries = tuple(sorted((p, seats[p]) for p in players))
-    if set(seat for _, seat in entries) != (({0, 1} if s.get("kind")=="hockey" else {0, 2}) if size == 2 else {0, 1, 2, 3}):
+    if set(seat for _, seat in entries) != (({0, 1} if s.get("kind")=="hockey" else {0, 2}) if size == 2 else {0,1,2} if size==3 else {0, 1, 2, 3}):
         return ()
     return entries
 

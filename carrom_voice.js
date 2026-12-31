@@ -122,7 +122,7 @@ window.CarromVoice=(()=>{
   s.peers=[]
   s.timer=setTimeout(()=>{if(s===session)hangup('انتهت مهلة الاتصال الصوتي.')},16000)
   try{
-   if(!Array.isArray(call.peers)||![1,3].includes(call.peers.length))throw Error('peers')
+   if(!Array.isArray(call.peers)||![1,2,3].includes(call.peers.length))throw Error('peers')
    await ctx.audioWorklet.addModule('/arena/stream.js')
    if(session!==s)return
    const peers=await Promise.all(call.peers.map(part=>openPeer(s,part)))
