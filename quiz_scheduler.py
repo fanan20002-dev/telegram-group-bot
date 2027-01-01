@@ -441,7 +441,7 @@ def results_html(title,top,count,credits="",continuation=False,now=None):
     return "\n".join(lines)
 
 def pair_image_path(path,image):
-    if not isinstance(image,str) or not re.fullmatch(r"q0[1-8]\.jpg",image):raise ValueError("صورة غير معتمدة.")
+    if not isinstance(image,str) or not re.fullmatch(r"q(?:0[1-9]|1[0-3])\.jpg",image):raise ValueError("صورة غير معتمدة.")
     return Path(path).resolve().parent/".quiz-assets"/"second"/image
 
 def validate_photo_questions(raw):
@@ -452,10 +452,10 @@ def validate_photo_questions(raw):
         core.append({k:v.get(k) for k in ("question","options","correct")})
         img=v.get("image")
         if img is not None:
-            if not isinstance(img,str) or not re.fullmatch(r"q0[1-8]\.jpg",img):raise ValueError("اسم الصورة غير صالح.")
+            if not isinstance(img,str) or not re.fullmatch(r"q(?:0[1-9]|1[0-3])\.jpg",img):raise ValueError("اسم الصورة غير صالح.")
             images.append(img)
     clean=validate_questions(core)
-    if len(images)!=8 or len(set(images))!=8:raise ValueError("يجب توفير ٨ صور مختلفة.")
+    if len(images)!=13 or len(set(images))!=13:raise ValueError("يجب توفير ١٣ صورة مختلفة.")
     for src,dst in zip(raw,clean):
         if src.get("image") is not None:
             dst["image"]=src["image"]
@@ -471,7 +471,7 @@ def materialize_second_pack(path):
     raw=Fernet(secret.encode("ascii")).decrypt(base64.urlsafe_b64encode((PRESET.parent/"forum_second_quiz.enc").read_bytes()))
     if len(raw)>12_000_000:raise ValueError("الحزمة أكبر من المسموح.")
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
-        expected={"questions.json","credits.txt",*(f"q0{i}.jpg" for i in range(1,9))}
+        expected={"questions.json","credits.txt",*(f"q{i:02}.jpg" for i in range(1,14))}
         if set(z.namelist())!=expected or len(z.infolist())!=len(expected) or sum(i.file_size for i in z.infolist())>12_000_000:
             raise ValueError("حزمة الصور غير صالحة.")
         questions=validate_photo_questions(json.loads(z.read("questions.json")))
@@ -498,8 +498,31 @@ def register_second_chain(path,owner,questions,credits,now=None):
     questions=validate_photo_questions(questions)
     if not credits or len(credits)>3000:raise ValueError("بيانات تراخيص غير صالحة.")
     with connection(path,True) as db:
-        previous=db.execute("SELECT id,status FROM scheduled_quiz_jobs WHERE request_id=? AND owner_id=?",(key,owner)).fetchone()
-        if previous:return {"status":"already_"+previous["status"],"id":previous["id"]}
+        previous=db.execute("SELECT id,status,start_at,questions,chat_id FROM scheduled_quiz_jobs WHERE request_id=? AND owner_id=?",(key,owner)).fetchone()
+        if previous:
+            # The owner revised only the waiting second contest from 8 to 13 images.
+            # Keep the existing batch, chain and item schedule; never revise a started quiz.
+            old_questions=json.loads(previous["questions"])
+            old_image_count=sum(bool(q.get("image")) for q in old_questions)
+            if (previous["status"]=="waiting" and previous["start_at"]==0
+                and len(old_questions)==30 and old_image_count==8 and now<FORUM_START):
+                ident=previous["id"]
+                parent=db.execute("""SELECT j.id,j.chat_id,j.status,c.gap_sec
+                   FROM scheduled_quiz_chains c JOIN scheduled_quiz_jobs j ON j.id=c.parent_id
+                   WHERE c.child_id=? AND j.request_id=? AND j.owner_id=?""",(ident,parent_key,owner)).fetchone()
+                items=db.execute("SELECT status,due_at,poll_id,message_id FROM scheduled_quiz_items WHERE job_id=?",(ident,)).fetchall()
+                if (parent and parent["status"]=="active" and parent["chat_id"]==previous["chat_id"]
+                    and parent["gap_sec"]==600 and allowed_group(db,parent["chat_id"]) and scope_allowed(db,parent["chat_id"])
+                    and len(items)==32 and all(i["status"]=="queued" and i["due_at"]==0 and i["poll_id"] is None and i["message_id"] is None for i in items)
+                    and not db.execute("SELECT 1 FROM scheduled_quiz_item_media WHERE job_id=?",(ident,)).fetchone()
+                    and not db.execute("SELECT 1 FROM scheduled_quiz_votes WHERE job_id=?",(ident,)).fetchone()):
+                    db.execute("UPDATE scheduled_quiz_jobs SET questions=? WHERE id=?",(json.dumps(questions,ensure_ascii=False),ident))
+                    db.execute("UPDATE scheduled_quiz_announcements SET caption=? WHERE job_id=?",("🔔 **تنبيه | المسابقة الثانية تبدأ بعد ١٠ دقائق.**\n٣٠ سؤالًا متنوعًا، منها ١٣ مصوّرة. استعدّوا للتحدي!",ident))
+                    db.execute("UPDATE scheduled_quiz_credits SET body=? WHERE job_id=?",(credits,ident))
+                    log.info("Scheduled quiz second chain updated: parent=%s child=%s photos=13 gap=600",parent["id"],ident)
+                    return {"status":"waiting_updated_13_photos","id":ident}
+                return {"status":"revision_blocked","id":ident}
+            return {"status":"already_"+previous["status"],"id":previous["id"]}
         parent=db.execute("SELECT id,chat_id,status FROM scheduled_quiz_jobs WHERE request_id=? AND owner_id=?",(parent_key,owner)).fetchone()
         if not parent or parent["status"]!="active" or not allowed_group(db,parent["chat_id"]) or not scope_allowed(db,parent["chat_id"]):
             return {"status":"parent_unavailable"}
@@ -508,7 +531,7 @@ def register_second_chain(path,owner,questions,credits,now=None):
                    (ident,key,owner,parent["chat_id"],title,json.dumps(questions,ensure_ascii=False),30,1,0,"waiting",now))
         db.execute("INSERT INTO scheduled_quiz_chains VALUES(?,?,600)",(parent["id"],ident))
         db.execute("INSERT INTO scheduled_quiz_announcements VALUES(?,?,?)",(ident,
-            "🔔 **تنبيه | المسابقة الثانية تبدأ بعد ١٠ دقائق.**\n٣٠ سؤالًا متنوعًا، منها ٨ مصوّرة. استعدّوا للتحدي!",""))
+            "🔔 **تنبيه | المسابقة الثانية تبدأ بعد ١٠ دقائق.**\n٣٠ سؤالًا متنوعًا، منها ١٣ مصوّرة. استعدّوا للتحدي!",""))
         db.execute("INSERT INTO scheduled_quiz_credits VALUES(?,?)",(ident,credits))
         db.executemany("INSERT INTO scheduled_quiz_items(job_id,occurrence,position,due_at,status) VALUES(?,0,?,0,'queued')",
                        ((ident,k) for k in range(-1,len(questions)+1)))
