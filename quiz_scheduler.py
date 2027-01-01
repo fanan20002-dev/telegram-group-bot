@@ -763,11 +763,42 @@ async def announce_forum_pause_once(path,bot,owner,now=None):
     with connection(path,True) as db:
         db.execute("UPDATE scheduled_quiz_oneoffs SET status=? WHERE key=?",(status,operation))
 
+def resume_forum_once(path,owner,now=None):
+    """Resume only the owner's paused forum contest from the next unsent question."""
+    now=int(time.time() if now is None else now)
+    if not owner or now>=int(datetime(2027,1,2,0,0,tzinfo=timezone.utc).timestamp()):return
+    parent="44756a5b-bb8e-4582-9662-500a3c5f67c2"
+    child="baf765dd-1bec-40f1-b6f7-c5ac22007ce8"
+    pause_key=str(uuid.uuid5(uuid.NAMESPACE_URL,"durr-forum-owner-pause-2027-01-02-0005"))
+    op=str(uuid.uuid5(uuid.NAMESPACE_URL,"durr-forum-owner-resume-2027-01-02-0012"))
+    with connection(path,True) as db:
+        if db.execute("SELECT 1 FROM scheduled_quiz_oneoffs WHERE key=?",(op,)).fetchone():return
+        if not db.execute("SELECT 1 FROM scheduled_quiz_oneoffs WHERE key=? AND status='paused'",(pause_key,)).fetchone():return
+        a=db.execute("SELECT * FROM scheduled_quiz_jobs WHERE id=? AND owner_id=?",(parent,owner)).fetchone()
+        b=db.execute("SELECT * FROM scheduled_quiz_jobs WHERE id=? AND owner_id=?",(child,owner)).fetchone()
+        if not a or not b or a["status"]!="attention" or b["status"]!="attention" or a["chat_id"]!=b["chat_id"]:return
+        if not allowed_group(db,a["chat_id"]) or not scope_allowed(db,a["chat_id"]):return
+        if not db.execute("SELECT 1 FROM scheduled_quiz_chains WHERE parent_id=? AND child_id=? AND gap_sec=600",(parent,child)).fetchone():return
+        items=db.execute("SELECT position,status,poll_id FROM scheduled_quiz_items WHERE job_id=? AND occurrence=0 AND position>=0 ORDER BY position",(parent,)).fetchall()
+        if len(items)!=31 or [r["position"] for r in items]!=list(range(31)):return
+        if any(r["status"]!="sent" or not r["poll_id"] for r in items[:16]) or any(r["status"]!="queued" for r in items[16:]):
+            log.warning("Scheduled quiz owner resume blocked: unexpected first contest state");return
+        if db.execute("SELECT 1 FROM scheduled_quiz_items WHERE job_id=? AND status!='queued'",(child,)).fetchone():
+            log.warning("Scheduled quiz owner resume blocked: unexpected second contest state");return
+        if len(json.loads(a["questions"]))!=30 or a["interval_sec"]!=30:return
+        start=now+5
+        db.execute("UPDATE scheduled_quiz_items SET due_at=?+(position-16)*30+CASE WHEN position=30 THEN 5 ELSE 0 END WHERE job_id=? AND occurrence=0 AND position>=16 AND status='queued'",(start,parent))
+        db.execute("UPDATE scheduled_quiz_jobs SET status='waiting' WHERE id=? AND status='attention'",(child,))
+        db.execute("UPDATE scheduled_quiz_jobs SET status='active' WHERE id=? AND status='attention'",(parent,))
+        db.execute("INSERT INTO scheduled_quiz_oneoffs VALUES(?,?)",(op,"resumed"))
+        log.info("Scheduled quiz owner resume confirmed: batch=%s next_question=17 child_waiting=%s",parent,child)
+
 async def worker(app,path,owner):
     # Only startup/replacement recovery; all claimed sends belong to this single worker.
     recover(path)
     pause_forum_once(path,owner)
     await announce_forum_pause_once(path,app.bot,owner)
+    resume_forum_once(path,owner)
     while True:
         try:await send_one(path,app.bot,owner)
         except asyncio.CancelledError:raise
