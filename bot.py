@@ -7461,10 +7461,32 @@ async def chat_member_handler(update, context):
         request_row = db.execute("SELECT status,decided_by FROM join_request_events WHERE chat_id=? AND user_id=?", (chat_id, member.id)).fetchone()
         approved_request = bool(request_row and request_row[0] == "approved")
         _owner_only = owner_only_join(chat_id, member.id)
+        # Telegram-native approval is also an explicit decision. The documented
+        # ChatMemberUpdated actor is the performer and a request-only link or
+        # via_join_request establishes the join-request path. Never infer approval
+        # from the link creator, the requester, an ordinary invite, or an admin
+        # outside the existing live reviewer scope.
+        requested_path = bool(getattr(cm, "via_join_request", False) or
+                              getattr(getattr(cm, "invite_link", None), "creates_join_request", False))
+        native_approved = False
+        if not approved_request and requested_path and actor_id and actor_id != member.id and actor_id != context.bot.id:
+            native_approved = actor_id in await join_request_reviewers(context.bot, chat_id, member.id)
         if _owner_only:
             authorized_direct_add = False
-            approved_request = bool(approved_request and int(request_row[1] or 0) == int(OWNER_ID) and (actor_id == context.bot.id or getattr(cm, "via_join_request", False)))
-        if approved_request:
+            approved_request = bool(approved_request and int(request_row[1] or 0) == int(OWNER_ID) and (actor_id == context.bot.id or requested_path))
+            native_approved = bool(native_approved and actor_id == int(OWNER_ID))
+        if native_approved:
+            # Existing global bans and re-entry restrictions were checked above.
+            # Record the real reviewer, not an assumed approval by the bot.
+            stamp = now()
+            db.execute("""INSERT INTO join_request_events(chat_id,user_id,display_name,username,status,requested_at,decided_at,decided_by)
+                VALUES(?,?,?,?, 'joined', ?, ?, ?)
+                ON CONFLICT(chat_id,user_id) DO UPDATE SET display_name=excluded.display_name,
+                username=excluded.username,status='joined',decided_at=excluded.decided_at,decided_by=excluded.decided_by""",
+                (chat_id, member.id, member.full_name or "عضو", member.username or "", stamp, stamp, actor_id))
+            db.commit()
+            log.info("NATIVE_JOIN_APPROVAL_ACCEPTED chat_id=%s", chat_id)
+        elif approved_request:
             db.execute("UPDATE join_request_events SET status='joined' WHERE chat_id=? AND user_id=?", (chat_id, member.id))
             db.commit()
         elif not authorized_direct_add:
@@ -16345,9 +16367,10 @@ async def _callback_impl(update, context):
                 "SELECT status,decided_at,decided_by FROM join_request_events WHERE chat_id=? AND user_id=?",
                 (chat_id, target_id)
             ).fetchone()
+            decision_at = now()
             db.execute(
                 "UPDATE join_request_events SET status='approved',decided_at=?,decided_by=? WHERE chat_id=? AND user_id=?",
-                (now(), uid, chat_id, target_id)
+                (decision_at, uid, chat_id, target_id)
             )
             db.commit()
             try:
@@ -16355,11 +16378,46 @@ async def _callback_impl(update, context):
                     raise RuntimeError("Telegram did not confirm approval")
                 log_action(chat_id, uid, "join_request_approved", f"target={target_id}")
             except Exception as exc:
-                # Restore the prior state if Telegram rejected the approval.
+                # A simultaneous native approval can have consumed the request.
+                # Reconcile only Telegram's explicit missing-request error; never
+                # unban or retry a request that Telegram no longer has.
+                missing = isinstance(exc, BadRequest) and "hide_requester_missing" in str(exc).casefold()
+                member_state = None
+                if missing:
+                    try:
+                        member_state = await context.bot.get_chat_member(chat_id=chat_id, user_id=target_id)
+                    except Exception:
+                        pass
+                state = getattr(member_state, "status", None)
+                present = state in ("member", "administrator", "creator") or (state == "restricted" and getattr(member_state, "is_member", False))
+                if missing and present and not global_ban_applies(target_id, chat_id):
+                    latest_restriction = db.execute("SELECT status FROM reentry_restrictions WHERE chat_id=? AND user_id=?", (chat_id, target_id)).fetchone()
+                    if not latest_restriction or latest_restriction[0] not in ("pending", "blocked"):
+                        db.execute("UPDATE join_request_events SET status='joined' WHERE chat_id=? AND user_id=? AND status='approved' AND decided_at=? AND decided_by=?", (chat_id, target_id, decision_at, uid))
+                        db.commit()
+                        log.info("Join request already admitted; reconciled chat=%s", chat_id)
+                        await safe_callback_answer(q, "✅ العضو موجود بالفعل داخل القروب.", show_alert=True)
+                        try:
+                            await q.edit_message_text((q.message.text or "طلب انضمام") + "\n\n✅ العضو داخل القروب بالفعل.")
+                        except Exception:
+                            pass
+                        return
+                if missing and state in ("left", "kicked"):
+                    db.execute("UPDATE join_request_events SET status='expired',decided_at=?,decided_by=? WHERE chat_id=? AND user_id=? AND status='approved' AND decided_at=? AND decided_by=?", (now(), uid, chat_id, target_id, decision_at, uid))
+                    db.commit()
+                    log.info("Join request no longer pending; new request required chat=%s", chat_id)
+                    await safe_callback_answer(q, "هذا الطلب لم يعد موجودًا في تيليجرام. اطلب من العضو إرسال طلب انضمام جديد.", show_alert=True)
+                    try:
+                        await q.edit_message_text((q.message.text or "طلب انضمام") + "\n\n⌛ انتهى الطلب؛ يلزم طلب جديد من العضو.")
+                    except Exception:
+                        pass
+                    return
+                # Restore only this still-unconsumed approval; do not overwrite a
+                # membership update or another decision that arrived meanwhile.
                 if previous_row:
                     db.execute(
-                        "UPDATE join_request_events SET status=?,decided_at=?,decided_by=? WHERE chat_id=? AND user_id=?",
-                        (previous_row[0], previous_row[1], previous_row[2], chat_id, target_id)
+                        "UPDATE join_request_events SET status=?,decided_at=?,decided_by=? WHERE chat_id=? AND user_id=? AND status='approved' AND decided_at=? AND decided_by=?",
+                        (previous_row[0], previous_row[1], previous_row[2], chat_id, target_id, decision_at, uid)
                     )
                     db.commit()
                 log.warning("Join request approval failed chat=%s user=%s: %s", chat_id, target_id, exc)
