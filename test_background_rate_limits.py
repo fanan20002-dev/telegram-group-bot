@@ -23,6 +23,27 @@ async def run():
     assert bot.get_chat.await_count==1
     assert b._directory_retry_until>b.time.monotonic()
     assert not b.db.execute("SELECT 1 FROM group_link_directory WHERE chat_id=?",(cid,)).fetchone()
+    # Background workers share a paced start budget; a cooldown avoids issuing further calls.
+    b._directory_retry_until=0
+    b._background_group_next_call=0
+    b._BACKGROUND_GROUP_CALL_INTERVAL=.025
+    stamps=[]
+    async def record():
+        stamps.append(b.time.monotonic())
+        return True
+    assert all(await asyncio.gather(*(b.background_group_call(record) for _ in range(4))))
+    assert all(y-x>=.020 for x,y in zip(stamps,stamps[1:]))
+    limited=AsyncMock(side_effect=RetryAfter(20))
+    try:await b.background_group_call(limited)
+    except RetryAfter:pass
+    else:raise AssertionError("RetryAfter not propagated")
+    never=AsyncMock()
+    try:await b.background_group_call(never)
+    except b.BackgroundGroupDeferred:pass
+    else:raise AssertionError("Telegram cooldown not applied")
+    assert never.await_count==0
+    b._directory_retry_until=0
+    b._background_group_next_call=0
     # An uncertain owner check must NOT reclassify an internal group.
     async def member(chat_id,user_id):
         if user_id==100:raise RetryAfter(30)
@@ -35,6 +56,16 @@ async def run():
             await b.active_group_refresh_worker(NS(bot=active))
     except asyncio.CancelledError:pass
     assert b.db.execute("SELECT is_external FROM external_group_control WHERE chat_id=?",(cid,)).fetchone()==(0,)
+    assert b.db.execute("SELECT 1 FROM watched_groups WHERE chat_id=?",(cid,)).fetchone()
+    assert active.get_chat_member.await_count >= 2
+    # An unrecognized status must not archive a group as though it were definitely gone.
+    b._directory_retry_until=0
+    unknown=NS(get_me=AsyncMock(return_value=NS(id=999)),get_chat_member=AsyncMock(return_value=NS(status="unknown")))
+    try:
+        with patch.object(b.asyncio,"sleep",side_effect=sleep):
+            await b.active_group_refresh_worker(NS(bot=unknown))
+    except asyncio.CancelledError:pass
+    assert b.db.execute("SELECT is_member,enabled FROM external_group_control WHERE chat_id=?",(cid,)).fetchone()==(1,1)
     assert b.db.execute("SELECT 1 FROM watched_groups WHERE chat_id=?",(cid,)).fetchone()
     # A rate-limited release is deferred, not falsely recorded as restored.
     due="2026-01-01T00:00:00+00:00"
