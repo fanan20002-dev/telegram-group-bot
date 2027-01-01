@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import runtime_memory
+import quiz_scheduler
 
 ROOT = Path(__file__).resolve().parent
 COOKIE = "durr_admin_session"
@@ -224,9 +225,12 @@ def handle_post(h,path,db_path,owner,ready,labels=None):
     # Mutations (including session establishment) are same-origin JSON only.
     if h.headers.get("Origin","") != base_url() or h.headers.get_content_type()!="application/json":
         response(h,403,{"error":"طلب غير مصرح"}); return True
+    if path.startswith("/admin/quiz/") and not access.valid(session_token(h),owner):
+        h.close_connection=True
+        response(h,401,{"error":"يلزم تسجيل الدخول."});return True
     try:
         length=int(h.headers.get("Content-Length","0"))
-        if not 1<=length<=2048: raise ValueError
+        if not 1<=length<=(250000 if path=="/admin/quiz/create" else 2048): raise ValueError
         body=json.loads(h.rfile.read(length))
         if not isinstance(body,dict): raise ValueError
     except (ValueError,TypeError,UnicodeError):
@@ -240,6 +244,19 @@ def handle_post(h,path,db_path,owner,ready,labels=None):
         response(h,401,{"error":"يلزم تسجيل الدخول."}); return True
     if path=="/admin/logout":
         access.revoke(token); response(h,200,{"ok":True},cookie=""); return True
+    if path.startswith("/admin/quiz/"):
+        if not ready:
+            response(h,503,{"error":"البوت غير جاهز الآن."});return True
+        if not query_slots.acquire(blocking=False):
+            response(h,429,{"error":"هناك تحديث جارٍ. حاول بعد لحظات."});return True
+        try:
+            result=quiz_scheduler.api(db_path,owner,path.removeprefix("/admin/quiz/"),body)
+            response(h,200,result)
+        except PermissionError:response(h,403,{"error":"لا يسمح بهذا القروب أو الاختبار."})
+        except ValueError as exc:response(h,400,{"error":str(exc)})
+        except sqlite3.Error:response(h,503,{"error":"تعذر حفظ أو قراءة الجدولة."})
+        finally:query_slots.release()
+        return True
     if path!="/admin/data":
         response(h,404,{"error":"غير موجود"}); return True
     try:

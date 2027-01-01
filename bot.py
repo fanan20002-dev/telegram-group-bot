@@ -25,6 +25,7 @@ import group_media_policy
 import moderation_register
 import backup_security
 import admin_site
+import quiz_scheduler
 from collections import defaultdict, deque
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
@@ -35,7 +36,7 @@ from telegram.constants import ChatType
 from telegram.error import BadRequest, Forbidden, RetryAfter
 from telegram.ext import (
     Application, CommandHandler, MessageHandler, CallbackQueryHandler,
-    ContextTypes, filters, ChatMemberHandler, ChatJoinRequestHandler, ApplicationHandlerStop
+    ContextTypes, filters, ChatMemberHandler, ChatJoinRequestHandler, ApplicationHandlerStop, PollHandler, PollAnswerHandler
 )
 
 TOKEN = os.environ.get("BOT_TOKEN", "").strip()
@@ -21110,6 +21111,26 @@ async def academic_reminder_worker(app):
     await academic_calendar.worker(app, DB_PATH)
 
 
+async def scheduled_quiz_worker(app):
+    if HEALTH_RUNTIME_READY and OWNER_ID:
+        try:
+            status=quiz_scheduler.register_test_once(DB_PATH,OWNER_ID)
+            log.info("Scheduled quiz test registration: %s",status)
+        except Exception:
+            log.exception("Scheduled quiz test registration failed")
+    await quiz_scheduler.worker(app,DB_PATH,OWNER_ID)
+
+
+async def scheduled_quiz_poll(update,context):
+    if update.poll:
+        await asyncio.to_thread(quiz_scheduler.store_poll,DB_PATH,update.poll)
+
+
+async def scheduled_quiz_vote(update,context):
+    if update.poll_answer:
+        await asyncio.to_thread(quiz_scheduler.store_vote,DB_PATH,update.poll_answer)
+
+
 async def post_init(app):
     """Start background workers and publish readiness only after Telegram/SQLite checks."""
     global HEALTH_RUNTIME_READY
@@ -21161,6 +21182,7 @@ async def post_init(app):
         (member_services.worker, "member-services-clock-calendar-worker"),
         (academic_reminder_worker, "academic-calendar-reminder-worker"),
         (runtime_memory_worker, "runtime-memory-worker"),
+        (scheduled_quiz_worker, "scheduled-quiz-worker"),
         (arcade_v3.hazzer.worker, "hazzer-worker"),
         # Disabled per owner request: stop scheduled morning/evening group greetings.
     ]
@@ -21892,10 +21914,13 @@ def main():
         command_handlers[name] = member_services.command
     from telegram.ext import TypeHandler
     usage_stats.install(db)
+    quiz_scheduler.install(db)
     group_memory.install(db)
     group_memory.register(app,DB_PATH)
     usage_observer = usage_stats.observer(DB_PATH, set(command_handlers) | set(LOCK_MAP) | {"cancel"}, is_direct_bot_call)
     app.add_handler(TypeHandler(Update, usage_observer), group=-30)
+    app.add_handler(PollHandler(scheduled_quiz_poll), group=-25)
+    app.add_handler(PollAnswerHandler(scheduled_quiz_vote), group=-25)
     for name, fn in command_handlers.items():
         app.add_handler(CommandHandler(name, fn))
     async def hazzer_private_input(update, context):
