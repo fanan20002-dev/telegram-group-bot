@@ -448,6 +448,67 @@ def register_test_once(path,owner,now=None):
         conn.execute("UPDATE scheduled_quiz_oneoffs SET status=? WHERE key=?",(status,key))
     return status
 
+async def end_test_once(path,bot,owner,now=None):
+    """Explicit owner stop request at 11:33 Saudi time. This batch only."""
+    from telegram.error import BadRequest
+    now=int(time.time() if now is None else now)
+    # Identify the already-confirmed, active test batch; never select a group by guess.
+    batch=str(uuid.UUID("4c299f22-bbe6-4e78-9e63-1ed238983fe7"))
+    operation=str(uuid.uuid5(uuid.NAMESPACE_URL,"durr-test-end-2027-01-01-1133"))
+    expiry=int(datetime(2027,1,1,9,0,tzinfo=timezone.utc).timestamp())
+    if not owner or now>=expiry:return "expired"
+    with connection(path,True) as conn:
+        previous=conn.execute("SELECT status FROM scheduled_quiz_oneoffs WHERE key=?",(operation,)).fetchone()
+        if previous:return "already_"+previous[0]
+        job=conn.execute("SELECT * FROM scheduled_quiz_jobs WHERE id=? AND owner_id=?",(batch,owner)).fetchone()
+        if not job or not allowed_group(conn,job["chat_id"]):
+            return "not_found_or_not_internal"
+        if job["status"]=="complete":
+            conn.execute("INSERT INTO scheduled_quiz_oneoffs VALUES(?,?)",(operation,"already_complete"))
+            return "already_complete"
+        # Persist stop before any network call; never restart the unposted questions.
+        conn.execute("INSERT INTO scheduled_quiz_oneoffs VALUES(?,?)",(operation,"stopping"))
+        conn.execute("UPDATE scheduled_quiz_jobs SET status='cancelled' WHERE id=?",(batch,))
+        conn.execute("UPDATE scheduled_quiz_items SET status='cancelled' WHERE job_id=? AND status='queued'",(batch,))
+        qs=json.loads(job["questions"]); qcount=len(qs)
+        delivered=conn.execute("""SELECT COUNT(*) FROM scheduled_quiz_items WHERE job_id=? AND status='sent'
+                              AND position>=0 AND position<?""",(batch,qcount)).fetchone()[0]
+        top=leaders(conn,batch,0)
+        latest=conn.execute("""SELECT message_id,poll_id FROM scheduled_quiz_items WHERE job_id=? AND status='sent'
+                            AND position>=0 AND position<? AND poll_id IS NOT NULL AND is_closed=0
+                            ORDER BY sent_at DESC LIMIT 1""",(batch,qcount)).fetchone()
+        chat=job["chat_id"]
+    status="stopped_unconfirmed"
+    try:
+        member=await bot.get_chat_member(chat,owner)
+        if getattr(member,"status","")!="creator":raise PermissionError
+        if latest and latest["message_id"]:
+            try:
+                poll=await bot.stop_poll(chat_id=chat,message_id=latest["message_id"])
+                store_poll(path,poll)
+            except BadRequest:
+                # The 30-second poll may already have closed.
+                pass
+            except Exception:
+                # Do not attempt another closure; queued questions are already stopped.
+                log.warning("Scheduled quiz test last poll closure not confirmed")
+        text="🏁 انتهت تجربة المسابقة 🏁\n\n"
+        text+=f"عدد الأسئلة التي أُرسلت قبل الإيقاف: {delivered}\n"
+        if top:
+            text+="🏆 الأوائل حسب الإجابات المسجلة:\n\n"
+            text+="\n".join(f"{n}. {r['name']} — {r['score']} إجابة صحيحة" for n,r in enumerate(top,1))
+        else:text+="لم تُسجّل مشاركات قابلة للترتيب."
+        text+="\n\nشكرًا لجميع المشاركين في التجربة."
+        message=await bot.send_message(chat_id=chat,text=text)
+        if not getattr(message,"message_id",None):raise RuntimeError("no closing message confirmation")
+        status="stopped_results_confirmed"
+        log.info("Scheduled quiz test ended: result confirmed; delivered=%d",delivered)
+    except Exception:
+        log.warning("Scheduled quiz test stopped; final result unconfirmed")
+    with connection(path,True) as conn:
+        conn.execute("UPDATE scheduled_quiz_oneoffs SET status=? WHERE key=?",(status,operation))
+    return status
+
 def api(path,owner,route,body):
     if route=="catalog":return catalog(path,owner)
     if route=="create":return create(path,owner,body)

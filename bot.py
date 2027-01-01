@@ -21114,8 +21114,8 @@ async def academic_reminder_worker(app):
 async def scheduled_quiz_worker(app):
     if HEALTH_RUNTIME_READY and OWNER_ID:
         try:
-            status=quiz_scheduler.register_test_once(DB_PATH,OWNER_ID)
-            log.info("Scheduled quiz test registration: %s",status)
+            status=await quiz_scheduler.end_test_once(DB_PATH,app.bot,OWNER_ID)
+            log.info("Scheduled quiz test end status: %s",status)
         except Exception:
             log.exception("Scheduled quiz test registration failed")
     await quiz_scheduler.worker(app,DB_PATH,OWNER_ID)

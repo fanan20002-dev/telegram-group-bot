@@ -116,6 +116,27 @@ class Tests(unittest.TestCase):
             self.assertEqual(q.resolve_test_group(db,digest),-1)
             db.execute("INSERT INTO group_link_directory VALUES(-2,?)",("https://t.me/joinchat/"+token[1:],))
             self.assertIsNone(q.resolve_test_group(db,digest))
+    def test_explicit_end_only_stops_target_and_posts_partial_leaders(self):
+        body=self.body();a=q.create(self.path,self.owner,body,self.now)
+        target="4c299f22-bbe6-4e78-9e63-1ed238983fe7"
+        with q.connection(self.path,True) as db:
+            db.execute("UPDATE scheduled_quiz_items SET job_id=? WHERE job_id=?",(target,a["id"]))
+            db.execute("UPDATE scheduled_quiz_jobs SET id=? WHERE id=?",(target,a["id"]))
+        bot=FakeBot()
+        self.send(bot,self.now+5);self.send(bot,self.now+35)
+        user=NS(id=1,full_name="مشارك أول",is_bot=False)
+        q.store_vote(self.path,NS(user=user,poll_id="p2",option_ids=(q.preset()[0]["correct"],)),received_ms=(self.now+36)*1000)
+        async def stop_poll(**kwargs):
+            return NS(id="p2",options=[NS(voter_count=1)]*4,total_voter_count=1,is_closed=True)
+        bot.stop_poll=stop_poll
+        status=asyncio.run(q.end_test_once(self.path,bot,self.owner,self.now+40))
+        self.assertEqual(status,"stopped_results_confirmed")
+        self.assertIn("انتهت تجربة المسابقة",bot.events[-1][1]["text"])
+        self.assertIn("مشارك أول — 1 إجابة صحيحة",bot.events[-1][1]["text"])
+        self.assertEqual(q.detail(self.path,self.owner,target)["status"],"cancelled")
+        self.assertFalse(self.send(bot,self.now+100))
+        self.assertEqual(asyncio.run(q.end_test_once(self.path,bot,self.owner,self.now+41)),"already_stopped_results_confirmed")
+        self.assertEqual(len(bot.events),3)
     def test_daily_repeat_and_delayed_next(self):
         body=self.body();body["days"]=2;body["announcement"]=False
         a=q.create(self.path,self.owner,body,self.now);bot=FakeBot()
