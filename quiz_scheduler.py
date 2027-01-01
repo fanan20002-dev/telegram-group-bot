@@ -322,8 +322,11 @@ def finish(path,item,status,now,error="",poll_id=None,message_id=None,retry=None
                 if item["position"]==qcount:delay=5
                 if item["position"] in (-3,-2):delay=0
                 due=max(following["due_at"],now+delay)
-                db.execute("UPDATE scheduled_quiz_items SET due_at=? WHERE job_id=? AND occurrence=? AND position=?",
-                           (due,item["job_id"],following["occurrence"],following["position"]))
+                # Shift the queued timeline as a unit so delaying one question cannot
+                # allow a later scheduled question to overtake it.
+                delta=due-following["due_at"]
+                if delta>0:
+                    db.execute("UPDATE scheduled_quiz_items SET due_at=due_at+? WHERE job_id=? AND status='queued'",(delta,item["job_id"]))
             else:
                 db.execute("UPDATE scheduled_quiz_jobs SET status='complete' WHERE id=?",(item["job_id"],))
                 activate_waiting_chain(db,item["job_id"],now)
@@ -809,16 +812,24 @@ def recover_second_owner_once(path,owner,now=None):
         if not db.execute("SELECT 1 FROM scheduled_quiz_chains WHERE parent_id=? AND child_id=?",(parent,batch)).fetchone():return
         items=db.execute("SELECT position,status,poll_id FROM scheduled_quiz_items WHERE job_id=? AND occurrence=0 AND position>=0 ORDER BY position",(batch,)).fetchall()
         if len(items)!=31 or [r["position"] for r in items]!=list(range(31)):return
-        if any(r["status"]!="sent" or not r["poll_id"] for r in items[:22]) or items[22]["status"]!="uncertain" or items[22]["poll_id"] or any(r["status"]!="queued" for r in items[23:]):
-            log.warning("Scheduled quiz second recovery blocked: unexpected state");return
+        # An older due item can be overtaken by a later one if the former alone was
+        # deferred. A still-queued item has never had an ambiguous delivery; catch it up.
+        earlier_pending=[r["position"] for r in items[:22] if r["status"]=="queued" and not r["poll_id"]]
+        if any(not (r["status"]=="sent" and r["poll_id"] or r["status"]=="queued" and not r["poll_id"]) for r in items[:22]) or items[22]["status"]!="uncertain" or items[22]["poll_id"] or any(r["status"]!="queued" for r in items[23:]):
+            log.warning("Scheduled quiz second recovery blocked: states=%s",[(r["position"]+1,r["status"],bool(r["poll_id"])) for r in items]);return
+        for pos in earlier_pending:
+            if db.execute("SELECT 1 FROM scheduled_quiz_votes WHERE job_id=? AND position=?",(batch,pos)).fetchone():return
         if len(json.loads(job["questions"]))!=30 or job["interval_sec"]!=30:return
         if db.execute("SELECT 1 FROM scheduled_quiz_votes WHERE job_id=? AND position>=22",(batch,)).fetchone():return
         db.execute("UPDATE scheduled_quiz_items SET status='queued',error='' WHERE job_id=? AND occurrence=0 AND position=22 AND status='uncertain'",(batch,))
         start=now+5
-        db.execute("UPDATE scheduled_quiz_items SET due_at=?+(position-22)*30+CASE WHEN position=30 THEN 5 ELSE 0 END WHERE job_id=? AND occurrence=0 AND position>=22 AND status='queued'",(start,batch))
+        pending=earlier_pending+list(range(22,31))
+        for n,pos in enumerate(pending):
+            db.execute("UPDATE scheduled_quiz_items SET due_at=? WHERE job_id=? AND occurrence=0 AND position=? AND status='queued'",(start+n*30+(5 if pos==30 else 0),batch,pos))
+        log.info("Scheduled quiz second prior unsent catchup positions=%s", [p+1 for p in earlier_pending])
         db.execute("UPDATE scheduled_quiz_jobs SET status='active' WHERE id=? AND status='attention'",(batch,))
         db.execute("INSERT INTO scheduled_quiz_oneoffs VALUES(?,?)",(op,"resumed"))
-        log.info("Scheduled quiz second owner resume confirmed: batch=%s next_question=23",batch)
+        log.info("Scheduled quiz second owner resume confirmed: batch=%s next_question=%d",batch,pending[0]+1)
 
 async def worker(app,path,owner):
     # Only startup/replacement recovery; all claimed sends belong to this single worker.
