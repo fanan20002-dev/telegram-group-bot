@@ -21118,6 +21118,12 @@ async def scheduled_quiz_worker(app):
             log.info("Scheduled quiz test end status: %s",status)
             forum_status=await quiz_scheduler.bind_forum_and_register(DB_PATH,app.bot,OWNER_ID)
             log.info("Scheduled quiz forum status: %s",forum_status)
+            try:
+                questions,credits=quiz_scheduler.materialize_second_pack(DB_PATH)
+                chained=quiz_scheduler.register_second_chain(DB_PATH,OWNER_ID,questions,credits)
+                log.info("Scheduled quiz second status: %s",chained["status"])
+            except Exception:
+                log.warning("Scheduled quiz second package unavailable; first contest unchanged")
         except Exception:
             log.exception("Scheduled quiz test registration failed")
     await quiz_scheduler.worker(app,DB_PATH,OWNER_ID)

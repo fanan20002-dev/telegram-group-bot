@@ -4,8 +4,12 @@ Only active internal groups with the actual owner as creator are eligible.
 Network ambiguity stops a batch instead of automatically duplicating a poll.
 """
 import asyncio
+import base64
+import io
+import zipfile
 from contextlib import contextmanager, closing
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 import inspect
 import html
 import unicodedata
@@ -24,7 +28,8 @@ import uuid
 
 log = logging.getLogger("groupbot.scheduled_quiz")
 PRESET = Path(__file__).with_name("quiz_general_30.json")
-ACTIVE = ("active", "attention")
+ACTIVE = ("active", "attention", "waiting")
+RESULT_LIMIT = 10
 MAX_QUESTIONS = 100
 MAX_DAYS = 7
 MAX_LATE = 300
@@ -46,6 +51,14 @@ CREATE TABLE IF NOT EXISTS scheduled_quiz_items(
 CREATE TABLE IF NOT EXISTS scheduled_quiz_oneoffs(key TEXT PRIMARY KEY,status TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS scheduled_quiz_scope(singleton INTEGER PRIMARY KEY CHECK(singleton=1),chat_id INTEGER);
 CREATE TABLE IF NOT EXISTS scheduled_quiz_announcements(job_id TEXT PRIMARY KEY,caption TEXT NOT NULL,photo TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS scheduled_quiz_chains(
+ parent_id TEXT PRIMARY KEY,child_id TEXT NOT NULL UNIQUE,gap_sec INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS scheduled_quiz_item_media(
+ job_id TEXT NOT NULL, occurrence INTEGER NOT NULL, position INTEGER NOT NULL,
+ message_id INTEGER NOT NULL, PRIMARY KEY(job_id,occurrence,position)
+);
+CREATE TABLE IF NOT EXISTS scheduled_quiz_credits(job_id TEXT PRIMARY KEY,body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS scheduled_quiz_votes(
  job_id TEXT NOT NULL, occurrence INTEGER NOT NULL, position INTEGER NOT NULL,
  user_id INTEGER NOT NULL, name TEXT NOT NULL, correct INTEGER NOT NULL,
@@ -98,7 +111,7 @@ def announcement_text(title,count,interval):
             f"⏱️ مدة كل سؤال: {interval} ثانية\n"
             "🎯 اختر الإجابة الصحيحة قبل انتهاء العداد.\n"
             "تظهر الإجابة الصحيحة بعد اختيارك.\n"
-            "الأصوات غير مجهولة، وستُعلن أسماء أوائل ٥ مشاركين حسب الصواب ثم سرعة الإجابة.\n\n"
+            "الأصوات غير مجهولة، وستُعلن أسماء أوائل ١٠ مشاركين حسب الصواب ثم سرعة الإجابة.\n\n"
             f"🚀 نبدأ بعد {interval} ثانية… بالتوفيق للجميع!")
 
 def preset(): return validate_questions(json.loads(PRESET.read_text(encoding="utf-8")))
@@ -130,7 +143,7 @@ def catalog(path,owner):
           ORDER BY j.created_at DESC LIMIT 30""",(owner,)):
             job=dict(row);job["chat_id"]=str(job["chat_id"])
             job["counts"]={r[0]:r[1] for r in db.execute("SELECT status,COUNT(*) FROM scheduled_quiz_items WHERE job_id=? GROUP BY status",(job["id"],))}
-            job["next_at"]=db.execute("SELECT MIN(due_at) FROM scheduled_quiz_items WHERE job_id=? AND status='queued'",(job["id"],)).fetchone()[0]
+            job["next_at"]=None if job["status"]=="waiting" else db.execute("SELECT MIN(due_at) FROM scheduled_quiz_items WHERE job_id=? AND status='queued'",(job["id"],)).fetchone()[0]
             jobs.append(job)
         return {"groups":groups,"jobs":jobs,"preset":preset()}
 
@@ -191,9 +204,9 @@ def create(path,owner,body,now=None,approved_announcement=None,announcement_at=N
             if prev["owner_id"]!=owner:raise PermissionError
             return {"ok":True,"id":prev["id"],"already":True}
         if not owner or not allowed_group(db,chat) or not scope_allowed(db,chat):raise PermissionError
-        if db.execute("SELECT 1 FROM scheduled_quiz_jobs WHERE chat_id=? AND status IN ('active','attention')",(chat,)).fetchone():
+        if db.execute("SELECT 1 FROM scheduled_quiz_jobs WHERE chat_id=? AND status IN ('active','attention','waiting')",(chat,)).fetchone():
             raise ValueError("لهذا القروب جدولة قائمة؛ أوقفها أولًا.")
-        if db.execute("SELECT COUNT(*) FROM scheduled_quiz_jobs WHERE status IN ('active','attention')").fetchone()[0]>=8:
+        if db.execute("SELECT COUNT(*) FROM scheduled_quiz_jobs WHERE status IN ('active','attention','waiting')").fetchone()[0]>=8:
             raise ValueError("يوجد ٨ اختبارات مجدولة بالفعل.")
         ident=str(uuid.uuid4())
         db.execute("INSERT INTO scheduled_quiz_jobs VALUES(?,?,?,?,?,?,?,?,?,?,?)",
@@ -227,6 +240,11 @@ def cancel(path,owner,ident):
         if row["status"] in ACTIVE:
             db.execute("UPDATE scheduled_quiz_jobs SET status='cancelled' WHERE id=?",(ident,))
             db.execute("UPDATE scheduled_quiz_items SET status='cancelled' WHERE job_id=? AND status='queued'",(ident,))
+            child=db.execute("SELECT child_id FROM scheduled_quiz_chains WHERE parent_id=?",(ident,)).fetchone()
+            if child:
+                db.execute("UPDATE scheduled_quiz_jobs SET status='cancelled' WHERE id=? AND status='waiting'",(child[0],))
+                if db.execute("SELECT status FROM scheduled_quiz_jobs WHERE id=?",(child[0],)).fetchone()[0]=="cancelled":
+                    db.execute("UPDATE scheduled_quiz_items SET status='cancelled' WHERE job_id=? AND status='queued'",(child[0],))
         return {"ok":True}
 
 def recover(path):
@@ -241,7 +259,7 @@ def claim(path,owner,now):
         if not db.execute("""SELECT 1 FROM scheduled_quiz_items i JOIN scheduled_quiz_jobs j ON j.id=i.job_id
             WHERE i.status='queued' AND j.status='active' AND i.due_at<=? LIMIT 1""",(now,)).fetchone():return None
     with connection(path,True) as db:
-        row=db.execute("""SELECT i.*,j.owner_id,j.chat_id,j.title,j.questions,j.interval_sec,j.status job_status,a.caption custom_caption,a.photo custom_photo
+        row=db.execute("""SELECT i.*,j.owner_id,j.chat_id,j.title,j.questions,j.interval_sec,j.start_at job_start_at,j.status job_status,a.caption custom_caption,a.photo custom_photo
             FROM scheduled_quiz_items i JOIN scheduled_quiz_jobs j ON j.id=i.job_id LEFT JOIN scheduled_quiz_announcements a ON a.job_id=j.id
             WHERE i.status='queued' AND j.status='active' AND i.due_at<=?
             ORDER BY i.due_at,i.job_id,i.occurrence,i.position LIMIT 1""",(now,)).fetchone()
@@ -301,12 +319,28 @@ def finish(path,item,status,now,error="",poll_id=None,message_id=None,retry=None
                 due=max(following["due_at"],now+delay)
                 db.execute("UPDATE scheduled_quiz_items SET due_at=? WHERE job_id=? AND occurrence=? AND position=?",
                            (due,item["job_id"],following["occurrence"],following["position"]))
-            else:db.execute("UPDATE scheduled_quiz_jobs SET status='complete' WHERE id=?",(item["job_id"],))
+            else:
+                db.execute("UPDATE scheduled_quiz_jobs SET status='complete' WHERE id=?",(item["job_id"],))
+                activate_waiting_chain(db,item["job_id"],now)
 
-def leaders(db,job,occurrence):
+def activate_waiting_chain(db,parent_id,now):
+    row=db.execute("""SELECT c.child_id,c.gap_sec,j.chat_id,j.status,j.questions,j.interval_sec,p.chat_id parent_chat,p.status parent_status
+                      FROM scheduled_quiz_chains c JOIN scheduled_quiz_jobs j ON j.id=c.child_id
+                      JOIN scheduled_quiz_jobs p ON p.id=c.parent_id WHERE c.parent_id=?""",(parent_id,)).fetchone()
+    if not row or row["status"]!="waiting" or row["parent_status"]!="complete":return
+    if row["chat_id"]!=row["parent_chat"] or not allowed_group(db,row["chat_id"]) or not scope_allowed(db,row["chat_id"]):
+        db.execute("UPDATE scheduled_quiz_jobs SET status='attention' WHERE id=?",(row["child_id"],))
+        return
+    start=now+row["gap_sec"];qcount=len(json.loads(row["questions"]));interval=row["interval_sec"]
+    db.execute("UPDATE scheduled_quiz_jobs SET status='active',start_at=? WHERE id=? AND status='waiting'",(start,row["child_id"]))
+    db.execute("""UPDATE scheduled_quiz_items SET due_at=CASE WHEN position=-1 THEN ? ELSE ?+position*?+CASE WHEN position=? THEN 5 ELSE 0 END END
+                  WHERE job_id=? AND status='queued'""",(now,start,interval,qcount,row["child_id"]))
+    log.info("Scheduled quiz continuation activated: parent=%s child=%s start_UTC=%s",parent_id,row["child_id"],datetime.fromtimestamp(start,timezone.utc).isoformat())
+
+def leaders(db,job,occurrence,limit=None):
     return [dict(r) for r in db.execute("""SELECT name,SUM(correct) score,SUM(CASE WHEN correct=1 THEN elapsed_ms ELSE 0 END) speed
         FROM scheduled_quiz_votes WHERE job_id=? AND occurrence=?
-        GROUP BY user_id ORDER BY score DESC,speed ASC,user_id ASC LIMIT 5""",(job,occurrence))]
+        GROUP BY user_id ORDER BY score DESC,speed ASC,user_id ASC LIMIT ?""",(job,occurrence,RESULT_LIMIT if limit is None else limit))]
 
 def store_vote(path,answer,received_ms=None):
     user=getattr(answer,"user",None);pid=getattr(answer,"poll_id",None)
@@ -383,6 +417,119 @@ async def send_forum_tag(path,bot,item,owner):
         if confirmed<len(chunks):await asyncio.sleep(1.1)
     return sent,confirmed,len(mentions)
 
+def riyadh_datetime(timestamp):
+    local=datetime.fromtimestamp(timestamp,ZoneInfo("Asia/Riyadh"))
+    day=("الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت","الأحد")[local.weekday()]
+    clock=f"{(local.hour%12 or 12):02d}:{local.minute:02d} {'ص' if local.hour<12 else 'م'}"
+    return f"{day} {local:%d/%m/%Y}م | الساعة {clock}"
+
+def results_html(title,top,count,credits="",continuation=False,now=None):
+    lines=[f"🏆 <b>النتائج النهائية | {html.escape(str(title))}</b> 🏆",f"🗓️ <b>{riyadh_datetime(time.time() if now is None else now)}</b>","━━━━━━━━━━━━━━"]
+    medals=["🏆 <b>المركز الأول</b>","🥈 <b>المركز الثاني</b>","🥉 <b>المركز الثالث</b>"]
+    for i,r in enumerate(top,1):
+        name=html.escape(str(r["name"]));score=int(r["score"])
+        if i<=3:lines.append(f"{medals[i-1]} | <b>{name} — {score}/{count}</b>")
+        else:
+            if i==4:lines.append("━━━━━━━━━━━━━━")
+            lines.append(f"{str(i).translate(str.maketrans('0123456789','٠١٢٣٤٥٦٧٨٩'))}. {name} — {score}/{count}")
+    if top:lines+=["━━━━━━━━━━━━━━","🎉 مبارك للأوائل، وشكرًا لجميع المشاركين!"]
+    else:lines.append("لم تُسجّل أي إجابات للمسابقة.")
+    # Attribution, deliberately after the answers to avoid giving away picture questions.
+    if credits:lines+=["","مصادر الصور وتراخيصها:",html.escape(credits[:2400])]
+    lines+=["","🛡️ <b>برعاية بوت درع القروبات | حماية وخدمات</b>","🤍 شكر خاص لقروبات الابتكار على منحي صلاحية تنظيم هذه المسابقة. سعدت بمشاركتكم."]
+    if continuation:lines.append("🔔 <b>نلتقي بكم في تحدٍّ جديد بعد ١٠ دقائق.</b>")
+    return "\n".join(lines)
+
+def pair_image_path(path,image):
+    if not isinstance(image,str) or not re.fullmatch(r"q0[1-8]\.jpg",image):raise ValueError("صورة غير معتمدة.")
+    return Path(path).resolve().parent/".quiz-assets"/"second"/image
+
+def validate_photo_questions(raw):
+    if not isinstance(raw,list) or len(raw)!=30:raise ValueError("المسابقة الثانية تتطلب ٣٠ سؤالًا.")
+    core=[];images=[]
+    for v in raw:
+        if not isinstance(v,dict) or not set(v).issubset({"question","options","correct","image","credit"}):raise ValueError("تنسيق السؤال المصوّر غير صالح.")
+        core.append({k:v.get(k) for k in ("question","options","correct")})
+        img=v.get("image")
+        if img is not None:
+            if not isinstance(img,str) or not re.fullmatch(r"q0[1-8]\.jpg",img):raise ValueError("اسم الصورة غير صالح.")
+            images.append(img)
+    clean=validate_questions(core)
+    if len(images)!=8 or len(set(images))!=8:raise ValueError("يجب توفير ٨ صور مختلفة.")
+    for src,dst in zip(raw,clean):
+        if src.get("image") is not None:
+            dst["image"]=src["image"]
+            credit=src.get("credit","")
+            if not isinstance(credit,str) or len(credit)>200:raise ValueError("بيانات اعتماد الصورة غير صالحة.")
+            dst["credit"]=credit
+    return clean
+
+def materialize_second_pack(path):
+    from cryptography.fernet import Fernet
+    secret=os.environ.get("DURR_FORUM_SECOND_KEY","").strip()
+    if not secret:raise ValueError("حزمة المسابقة الثانية غير متاحة.")
+    raw=Fernet(secret.encode("ascii")).decrypt(base64.urlsafe_b64encode((PRESET.parent/"forum_second_quiz.enc").read_bytes()))
+    if len(raw)>12_000_000:raise ValueError("الحزمة أكبر من المسموح.")
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        expected={"questions.json","credits.txt",*(f"q0{i}.jpg" for i in range(1,9))}
+        if set(z.namelist())!=expected or len(z.infolist())!=len(expected) or sum(i.file_size for i in z.infolist())>12_000_000:
+            raise ValueError("حزمة الصور غير صالحة.")
+        questions=validate_photo_questions(json.loads(z.read("questions.json")))
+        credits=z.read("credits.txt").decode("utf-8").strip()
+        if not credits or len(credits)>3000:raise ValueError("بيانات تراخيص الصور غير صالحة.")
+        for name in sorted(expected-{"questions.json","credits.txt"}):
+            photo=z.read(name)
+            if not photo.startswith(b"\xff\xd8") or not photo.endswith(b"\xff\xd9") or len(photo)>1_500_000:
+                raise ValueError("صورة السؤال غير صالحة.")
+            dest=pair_image_path(path,name);dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+            if not dest.is_file() or hashlib.sha256(dest.read_bytes()).digest()!=hashlib.sha256(photo).digest():
+                with tempfile.NamedTemporaryFile(dir=dest.parent,delete=False) as stream:
+                    stream.write(photo);temp=stream.name
+                try:os.replace(temp,dest)
+                finally:
+                    if os.path.exists(temp):os.unlink(temp)
+    return questions,credits
+
+def register_second_chain(path,owner,questions,credits,now=None):
+    """Prepare one 30-question successor; publication waits for confirmed parent result."""
+    now=int(time.time() if now is None else now)
+    key=str(uuid.uuid5(uuid.NAMESPACE_URL,"durr-forum-quiz-2027-01-02-second-photo"))
+    parent_key=str(uuid.uuid5(uuid.NAMESPACE_URL,"durr-forum-quiz-2027-01-02-midnight"))
+    questions=validate_photo_questions(questions)
+    if not credits or len(credits)>3000:raise ValueError("بيانات تراخيص غير صالحة.")
+    with connection(path,True) as db:
+        previous=db.execute("SELECT id,status FROM scheduled_quiz_jobs WHERE request_id=? AND owner_id=?",(key,owner)).fetchone()
+        if previous:return {"status":"already_"+previous["status"],"id":previous["id"]}
+        parent=db.execute("SELECT id,chat_id,status FROM scheduled_quiz_jobs WHERE request_id=? AND owner_id=?",(parent_key,owner)).fetchone()
+        if not parent or parent["status"]!="active" or not allowed_group(db,parent["chat_id"]) or not scope_allowed(db,parent["chat_id"]):
+            return {"status":"parent_unavailable"}
+        ident=str(uuid.uuid4());title="تحدّي الأبطال | ثقافة نفسية وجولة حول العالم"
+        db.execute("INSERT INTO scheduled_quiz_jobs VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                   (ident,key,owner,parent["chat_id"],title,json.dumps(questions,ensure_ascii=False),30,1,0,"waiting",now))
+        db.execute("INSERT INTO scheduled_quiz_chains VALUES(?,?,600)",(parent["id"],ident))
+        db.execute("INSERT INTO scheduled_quiz_announcements VALUES(?,?,?)",(ident,
+            "🔔 **تنبيه | المسابقة الثانية تبدأ بعد ١٠ دقائق.**\n٣٠ سؤالًا متنوعًا، منها ٨ مصوّرة. استعدّوا للتحدي!",""))
+        db.execute("INSERT INTO scheduled_quiz_credits VALUES(?,?)",(ident,credits))
+        db.executemany("INSERT INTO scheduled_quiz_items(job_id,occurrence,position,due_at,status) VALUES(?,0,?,0,'queued')",
+                       ((ident,k) for k in range(-1,len(questions)+1)))
+        log.info("Scheduled quiz second chain registered: parent=%s child=%s gap=600",parent["id"],ident)
+        return {"status":"waiting","id":ident}
+
+async def ensure_question_photo(path,bot,item,q):
+    if not q.get("image"):return None
+    key=(item["job_id"],item["occurrence"],item["position"])
+    with connection(path) as db:
+        prev=db.execute("SELECT message_id FROM scheduled_quiz_item_media WHERE job_id=? AND occurrence=? AND position=?",key).fetchone()
+        if prev:return prev[0]
+    with open(pair_image_path(path,q["image"]),"rb") as image:
+        message=await bot.send_photo(chat_id=item["chat_id"],photo=image,caption=f"🖼️ صورة السؤال {item['position']+1}"+("\n"+q["credit"] if q.get("credit") else ""))
+    mid=getattr(message,"message_id",None)
+    if not mid:raise RuntimeError("missing photo confirmation")
+    with connection(path,True) as db:
+        db.execute("INSERT INTO scheduled_quiz_item_media VALUES(?,?,?,?)",(*key,mid))
+    log.info("Scheduled quiz photo confirmed: batch=%s question=%d",item["job_id"],item["position"]+1)
+    return mid
+
 async def send_one(path,bot,owner,now=None):
     from telegram.error import RetryAfter, BadRequest, Forbidden
     now=int(time.time() if now is None else now)
@@ -418,23 +565,29 @@ async def send_one(path,bot,owner,now=None):
         return True
     if item["position"] in (-1,len(qs)):
         try:
+            result_html=False
             if item["position"]==-1:
                 message_text=announcement_text(item["title"],len(qs),item["interval_sec"])
+                if item.get("custom_caption") and not item.get("custom_photo"):
+                    message_text=re.sub(r"\*\*([^*]+)\*\*",r"<b>\1</b>",html.escape(item["custom_caption"]))
+                    message_text+=f"\n\n🗓️ <b>{riyadh_datetime(item['job_start_at'])}</b>"
+                    result_html=True
             else:
                 with connection(path) as conn:
                     top=leaders(conn,item["job_id"],item["occurrence"])
-                message_text=f"🏆 نتائج مسابقة {item['title']} 🏆\n\n"
-                if top:
-                    message_text+="\n".join(f"{n}. {r['name']} — {r['score']}/{len(qs)}" for n,r in enumerate(top,1))
-                    message_text+="\n\n🎉 مبروك للأوائل وشكرًا لجميع المشاركين."
-                else:message_text+="لم تُسجّل أي إجابات للمسابقة."
+                    row=conn.execute("SELECT body FROM scheduled_quiz_credits WHERE job_id=?",(item["job_id"],)).fetchone()
+                    credits=row[0] if row else ""
+                    continuation=bool(conn.execute("""SELECT 1 FROM scheduled_quiz_chains c JOIN scheduled_quiz_jobs j ON j.id=c.child_id
+                                WHERE c.parent_id=? AND j.status='waiting'""",(item["job_id"],)).fetchone())
+                message_text=results_html(item["title"],top,len(qs),credits,continuation,now)
+                result_html=True
             if item["position"]==-1 and item.get("custom_photo")=="forum_midnight_announcement.jpg":
                 caption=html.escape(item["custom_caption"])
                 caption=re.sub(r"\*\*([^*]+)\*\*",r"<b>\1</b>",caption)
                 with open(announcement_asset_path(path,item["custom_photo"]),"rb") as photo:
                     message=await bot.send_photo(chat_id=item["chat_id"],photo=photo,caption=caption,parse_mode="HTML")
             else:
-                message=await bot.send_message(chat_id=item["chat_id"],text=message_text)
+                message=await bot.send_message(chat_id=item["chat_id"],text=message_text,**({"parse_mode":"HTML","disable_web_page_preview":True} if result_html else {}))
             mid=getattr(message,"message_id",None)
             if not mid:raise RuntimeError("missing announcement confirmation")
             finish(path,item,"sent",max(now,math.ceil(time.time())),message_id=mid)
@@ -471,6 +624,12 @@ async def send_one(path,bot,owner,now=None):
         params["allows_revoting"]=False
     else:params.setdefault("api_kwargs",{})["allows_revoting"]=False
     try:
+        photo_mid=await ensure_question_photo(path,bot,item,q)
+        if photo_mid:
+            # Link the poll to its immediately preceding picture.
+            params["reply_to_message_id"]=photo_mid
+        if not still_active(path,item,owner):
+            finish(path,item,"cancelled",now);return False
         message=await bot.send_poll(**params)
         pid=getattr(getattr(message,"poll",None),"id",None)
         mid=getattr(message,"message_id",None)
@@ -597,7 +756,7 @@ async def end_test_once(path,bot,owner,now=None):
         qs=json.loads(job["questions"]); qcount=len(qs)
         delivered=conn.execute("""SELECT COUNT(*) FROM scheduled_quiz_items WHERE job_id=? AND status='sent'
                               AND position>=0 AND position<?""",(batch,qcount)).fetchone()[0]
-        top=leaders(conn,batch,0)
+        top=leaders(conn,batch,0,limit=5)
         latest=conn.execute("""SELECT message_id,poll_id FROM scheduled_quiz_items WHERE job_id=? AND status='sent'
                             AND position>=0 AND position<? AND poll_id IS NOT NULL AND is_closed=0
                             ORDER BY sent_at DESC LIMIT 1""",(batch,qcount)).fetchone()
