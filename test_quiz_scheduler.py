@@ -1,0 +1,121 @@
+import asyncio
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace as NS
+import unittest
+from unittest.mock import patch
+import uuid
+import quiz_scheduler as q
+
+class FakeBot:
+    def __init__(self): self.events=[];self.status="creator";self.fail=None
+    async def get_chat_member(self,chat,owner):return NS(status=self.status)
+    async def send_message(self,**kwargs):
+        self.events.append(("message",kwargs))
+        return NS(message_id=len(self.events))
+    async def send_poll(self,correct_option_ids=None,allows_revoting=None,**kwargs):
+        if self.fail:raise self.fail
+        self.events.append(("poll",dict(kwargs,correct_option_ids=correct_option_ids,allows_revoting=allows_revoting)))
+        return NS(message_id=len(self.events),poll=NS(id=f"p{len(self.events)}"))
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=TemporaryDirectory();self.path=str(Path(self.tmp.name)/"bot.db")
+        with closing(sqlite3.connect(self.path)) as db:
+            db.executescript("""CREATE TABLE watched_groups(chat_id INTEGER PRIMARY KEY,title TEXT);
+                CREATE TABLE external_group_control(chat_id INTEGER PRIMARY KEY,is_external INTEGER,enabled INTEGER,is_member INTEGER);
+                INSERT INTO watched_groups VALUES(-1,'قروب تجربة'),(-2,'قروب تجربة'),(-3,'موقوف');
+                INSERT INTO external_group_control VALUES(-1,0,1,1),(-2,1,1,1),(-3,0,0,1);""")
+            q.install(db);db.commit()
+        self.owner=111
+        self.now=int(datetime(2027,1,1,8,15,tzinfo=timezone.utc).timestamp())
+    def tearDown(self):self.tmp.cleanup()
+    def body(self,chat="-1",questions=None,**extra):
+        return dict(request_id=str(uuid.uuid4()),chat=chat,title="اختبار",questions=questions or q.preset()[:2],interval=30,days=1,start_at=None,announcement=True,**extra)
+    def send(self,bot,t):
+        with patch.object(q.time,"time",return_value=t):
+            return asyncio.run(q.send_one(self.path,bot,self.owner,t))
+    def test_full_30_question_test_and_top_5(self):
+        self.assertEqual(q.register_test_once(self.path,self.owner,self.now),"scheduled")
+        self.assertEqual(q.register_test_once(self.path,self.owner,self.now),"already_registered")
+        jobs=q.catalog(self.path,self.owner)["jobs"];self.assertEqual(len(jobs),1);ident=jobs[0]["id"]
+        bot=FakeBot();initial=self.now+5
+        self.assertTrue(self.send(bot,initial));self.assertEqual(bot.events[0][0],"message")
+        self.assertIn("30 سؤالًا",bot.events[0][1]["text"])
+        self.assertIn("الأصوات غير مجهولة",bot.events[0][1]["text"])
+        self.assertFalse(self.send(bot,initial+29))
+        for i,question in enumerate(q.preset()):
+            t=initial+30*(i+1)
+            self.assertTrue(self.send(bot,t))
+            event=bot.events[-1]
+            self.assertEqual(event[0],"poll")
+            params=event[1];self.assertEqual(params["chat_id"],-1)
+            self.assertEqual(params["open_period"],30);self.assertFalse(params["is_anonymous"]);self.assertFalse(params["allows_revoting"])
+            self.assertEqual(params["correct_option_ids"],[question["correct"]]);self.assertEqual(params["type"],"quiz")
+            self.assertEqual(params["options"],question["options"])
+            for n in range(1,8):
+                user=NS(id=n,full_name=f"مشارك {n}",is_bot=False)
+                correct=i<(31-n)
+                choice=question["correct"] if correct else (question["correct"]+1)%4
+                ans=NS(user=user,poll_id=f"p{len(bot.events)}",option_ids=(choice,))
+                q.store_vote(self.path,ans,received_ms=t*1000+n*100)
+                q.store_vote(self.path,ans,received_ms=t*1000+n*100+10)
+            q.store_poll(self.path,NS(id=f"p{len(bot.events)}",options=[NS(voter_count=1)]*4,total_voter_count=7,is_closed=True))
+        result_due=initial+31*30+5
+        self.assertFalse(self.send(bot,result_due-1))
+        self.assertTrue(self.send(bot,result_due));self.assertEqual(len(bot.events),32)
+        self.assertIn("مشارك 1 — 30/30",bot.events[-1][1]["text"])
+        self.assertIn("مشارك 5 — 26/30",bot.events[-1][1]["text"])
+        self.assertNotIn("مشارك 6",bot.events[-1][1]["text"])
+        self.assertEqual(q.detail(self.path,self.owner,ident)["status"],"complete")
+        self.assertEqual(len(q.detail(self.path,self.owner,ident)["leaders"][0]["top"]),5)
+        self.assertFalse(self.send(bot,result_due+3600))
+    def test_scope_idempotency_and_cancellation(self):
+        for cid in ("-2","-3","-4"):
+            with self.assertRaises(PermissionError):q.create(self.path,self.owner,self.body(cid),self.now)
+        body=self.body();a=q.create(self.path,self.owner,body,self.now)
+        b=q.create(self.path,self.owner,body,self.now);self.assertEqual(a["id"],b["id"])
+        with self.assertRaises(ValueError):q.create(self.path,self.owner,self.body(),self.now)
+        with self.assertRaises(PermissionError):q.cancel(self.path,333,a["id"])
+        q.cancel(self.path,self.owner,a["id"])
+        self.assertFalse(self.send(FakeBot(),self.now+10))
+    def test_unknown_delivery_and_restart_do_not_retry(self):
+        body=self.body();body["announcement"]=False
+        a=q.create(self.path,self.owner,body,self.now)
+        bot=FakeBot();bot.fail=TimeoutError("uncertain")
+        self.send(bot,self.now+5)
+        self.assertEqual(q.detail(self.path,self.owner,a["id"])["status"],"attention")
+        self.assertFalse(self.send(FakeBot(),self.now+100))
+        q.cancel(self.path,self.owner,a["id"])
+        b=q.create(self.path,self.owner,self.body(),self.now)
+        self.assertIsNotNone(q.claim(self.path,self.owner,self.now+5))
+        q.recover(self.path)
+        self.assertEqual(q.detail(self.path,self.owner,b["id"])["items"][0]["status"],"uncertain")
+        self.assertFalse(self.send(FakeBot(),self.now+6))
+    def test_owner_creator_checked_and_ambiguous_group(self):
+        a=q.create(self.path,self.owner,self.body(),self.now);bot=FakeBot();bot.status="administrator"
+        self.send(bot,self.now+5);self.assertFalse(bot.events)
+        self.assertEqual(q.detail(self.path,self.owner,a["id"])["status"],"attention")
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("UPDATE external_group_control SET is_external=0 WHERE chat_id=-2");db.commit()
+        self.assertEqual(q.register_test_once(self.path,self.owner,self.now),"no_unique_group")
+        self.assertEqual(q.register_test_once(self.path,self.owner,self.now),"already_registered")
+    def test_daily_repeat_and_delayed_next(self):
+        body=self.body();body["days"]=2;body["announcement"]=False
+        a=q.create(self.path,self.owner,body,self.now);bot=FakeBot()
+        self.send(bot,self.now+20)
+        self.assertFalse(self.send(bot,self.now+49))
+        self.assertTrue(self.send(bot,self.now+50))
+        self.assertFalse(self.send(bot,self.now+84));self.assertTrue(self.send(bot,self.now+85))
+        self.assertEqual(len(bot.events),3)
+        self.assertFalse(self.send(bot,self.now+86404));self.assertTrue(self.send(bot,self.now+86405))
+    def test_invalid_question_and_late_queue(self):
+        bad=self.body(questions=[{"question":"a","options":["x","x"],"correct":0}])
+        with self.assertRaises(ValueError):q.create(self.path,self.owner,bad,self.now)
+        a=q.create(self.path,self.owner,self.body(),self.now)
+        self.assertFalse(self.send(FakeBot(),self.now+306))
+        self.assertEqual(q.detail(self.path,self.owner,a["id"])["status"],"attention")
+if __name__=="__main__":unittest.main()
