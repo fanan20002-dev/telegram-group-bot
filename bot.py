@@ -2603,8 +2603,34 @@ async def refresh_external_group_membership(bot):
 
 
 _directory_retry_until=0.0
+_background_group_call_lock = asyncio.Lock()
+_background_group_next_call = 0.0
+_BACKGROUND_GROUP_CALL_INTERVAL = 0.6
 
-async def sync_group_link_record(bot, chat_id, *, member_event=False):
+class BackgroundGroupDeferred(Exception):
+    """Skip non-urgent group metadata reads during a Telegram cooldown."""
+
+
+async def background_group_call(method, *args, **kwargs):
+    """Space requests from both scheduled group workers, leaving foreground actions alone."""
+    global _background_group_next_call, _directory_retry_until
+    async with _background_group_call_lock:
+        if time.monotonic() < _directory_retry_until:
+            raise BackgroundGroupDeferred()
+        delay = max(0.0, _background_group_next_call-time.monotonic())
+        if delay:
+            await asyncio.sleep(delay)
+        if time.monotonic() < _directory_retry_until:
+            raise BackgroundGroupDeferred()
+        _background_group_next_call = time.monotonic()+_BACKGROUND_GROUP_CALL_INTERVAL
+    try:
+        return await method(*args, **kwargs)
+    except RetryAfter as exc:
+        _directory_retry_until = max(_directory_retry_until, time.monotonic()+telegram_retry_seconds(exc))
+        raise
+
+
+async def sync_group_link_record(bot, chat_id, *, member_event=False, background=False):
     """Refresh title, member count, invite URL and actual Telegram creator.
     External metadata changes are reported privately to the bot owner only.
     """
@@ -2612,13 +2638,17 @@ async def sync_group_link_record(bot, chat_id, *, member_event=False):
     if time.monotonic() < _directory_retry_until:
         return False
     chat_id = int(chat_id)
+    async def call(method, *args, **kwargs):
+        if background:
+            return await background_group_call(method, *args, **kwargs)
+        return await method(*args, **kwargs)
     try:
-        chat = await bot.get_chat(chat_id)
+        chat = await call(bot.get_chat, chat_id)
         title = getattr(chat, "title", None) or str(chat_id)
         if external_group_active(chat_id) and getattr(getattr(chat, "permissions", None), "can_invite_users", None) is True:
             try:
-                await enable_all_member_invites(bot, chat_id, chat=chat)
-            except RetryAfter:
+                await call(enable_all_member_invites, bot, chat_id, chat=chat)
+            except (RetryAfter, BackgroundGroupDeferred):
                 raise
             except Exception:
                 log.debug("Could not reconcile member invite permissions chat=%s", chat_id)
@@ -2627,14 +2657,14 @@ async def sync_group_link_record(bot, chat_id, *, member_event=False):
 
         owner_id, owner_name, owner_username = None, "", ""
         try:
-            admins = await bot.get_chat_administrators(chat_id)
+            admins = await call(bot.get_chat_administrators, chat_id)
             _staff_start_admins.remember(chat_id, admins)
             creator = next((a.user for a in admins if getattr(a, "status", "") == "creator"), None)
             if creator:
                 owner_id = int(creator.id)
                 owner_name = getattr(creator, "full_name", "") or ""
                 owner_username = getattr(creator, "username", "") or ""
-        except RetryAfter:
+        except (RetryAfter, BackgroundGroupDeferred):
             raise
         except Exception as owner_exc:
             log.debug("Could not resolve creator for group %s: %s", chat_id, owner_exc)
@@ -2648,16 +2678,16 @@ async def sync_group_link_record(bot, chat_id, *, member_event=False):
 
         if not link and external_group_active(chat_id):
             try:
-                link = await create_managed_join_request_link(bot, chat_id)
+                link = await call(create_managed_join_request_link, bot, chat_id)
                 link_status = "join_request"
-            except RetryAfter:
+            except (RetryAfter, BackgroundGroupDeferred):
                 raise
             except Exception:
                 log.debug("Request-only invite unavailable for %s", chat_id)
 
         try:
-            member_count = await bot.get_chat_member_count(chat_id)
-        except RetryAfter:
+            member_count = await call(bot.get_chat_member_count, chat_id)
+        except (RetryAfter, BackgroundGroupDeferred):
             raise
         except Exception as count_exc:
             log.debug("Member count unavailable for %s: %s", chat_id, count_exc)
@@ -2711,6 +2741,8 @@ async def sync_group_link_record(bot, chat_id, *, member_event=False):
                                (timestamp, chat_id))
                     db.commit()
         return True
+    except BackgroundGroupDeferred:
+        return False
     except RetryAfter as exc:
         _directory_retry_until=max(_directory_retry_until,time.monotonic()+telegram_retry_seconds(exc))
         log.warning("Group link directory paused by Telegram rate limit")
@@ -2725,17 +2757,17 @@ async def group_link_directory_worker(app):
     await asyncio.sleep(90)
     while True:
         try:
-            updated, failed = await refresh_group_link_directory(app.bot)
+            updated, failed = await refresh_group_link_directory(app.bot, background=True)
             log.info("Group link directory sync: updated=%s failed=%s", updated, failed)
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("Periodic group-link directory refresh failed")
         # Keep directory metadata fresh without serially waiting on every group.
-        await asyncio.sleep(300)
+        await asyncio.sleep(max(300, _directory_retry_until-time.monotonic()))
 
 
-async def refresh_group_link_directory(bot):
+async def refresh_group_link_directory(bot, *, background=False):
     """Refresh tracked groups concurrently; temporary Telegram failures never erase records."""
     rows = db.execute("""SELECT e.chat_id FROM external_group_control e
         WHERE COALESCE(e.is_member,1)=1
@@ -2750,7 +2782,7 @@ async def refresh_group_link_directory(bot):
         async with semaphore:
             if time.monotonic() < _directory_retry_until:return False
             try:
-                return bool(await sync_group_link_record(bot, cid))
+                return bool(await sync_group_link_record(bot, cid, background=background))
             except Exception:
                 log.exception("Directory refresh failed for chat_id=%s", cid)
                 return False
@@ -20191,17 +20223,19 @@ async def active_group_refresh_worker(app):
     await asyncio.sleep(30)
     semaphore = asyncio.Semaphore(3)
 
-    async def _telegram_call(awaitable):
+    async def _telegram_call(method, *args, **kwargs):
         async with semaphore:
-            return await awaitable
+            return await background_group_call(method, *args, **kwargs)
 
     async def _refresh_one(bot_user_id, row):
         chat_id, title, was_member, was_external = row
         cid = int(chat_id)
         try:
             bot_member = await _telegram_call(
-                app.bot.get_chat_member(chat_id=cid, user_id=bot_user_id)
+                app.bot.get_chat_member, chat_id=cid, user_id=bot_user_id
             )
+        except (RetryAfter, BackgroundGroupDeferred) as exc:
+            return ("uncertain", row, exc)
         except (Forbidden, BadRequest) as exc:
             message = str(exc).lower()
             definitive = any(token in message for token in (
@@ -20215,15 +20249,17 @@ async def active_group_refresh_worker(app):
         bot_is_member = bot_status in ("member", "administrator", "creator") or (
             bot_status == "restricted" and getattr(bot_member, "is_member", True) is not False
         )
-        if not bot_is_member or bot_status in ("left", "kicked"):
+        if bot_status in ("left", "kicked") or (bot_status == "restricted" and getattr(bot_member, "is_member", None) is False):
             return ("inactive", row, bot_status)
+        if not bot_is_member:
+            return ("uncertain", row, "unrecognized Telegram membership status")
 
         owner_task = None
         if OWNER_ID:
             owner_task = _telegram_call(
-                app.bot.get_chat_member(chat_id=cid, user_id=int(OWNER_ID))
+                app.bot.get_chat_member, chat_id=cid, user_id=int(OWNER_ID)
             )
-        chat_task = _telegram_call(app.bot.get_chat(cid))
+        chat_task = _telegram_call(app.bot.get_chat, cid)
         tasks = [chat_task]
         if owner_task is not None:
             tasks.append(owner_task)
@@ -20239,7 +20275,7 @@ async def active_group_refresh_worker(app):
 
     while True:
         try:
-            bot_user = await app.bot.get_me()
+            bot_user = await background_group_call(app.bot.get_me)
             rows = db.execute("""SELECT chat_id, title, COALESCE(is_member,1), COALESCE(is_external,1)
                 FROM external_group_control
                 UNION
@@ -20253,6 +20289,7 @@ async def active_group_refresh_worker(app):
                 return_exceptions=True,
             )
 
+            deferred = 0
             for result in results:
                 if isinstance(result, BaseException):
                     log.warning("Unexpected group refresh task failure: %s", result)
@@ -20292,6 +20329,9 @@ async def active_group_refresh_worker(app):
 
                 if kind == "uncertain":
                     exc = details[0]
+                    if isinstance(exc, (RetryAfter, BackgroundGroupDeferred)):
+                        deferred += 1
+                        continue
                     log.warning("Could not verify group %s; preserving records: %s", cid, exc)
                     continue
 
@@ -20328,7 +20368,12 @@ async def active_group_refresh_worker(app):
                 db.commit()
                 ensure_auto_replies(cid)
 
-            await asyncio.sleep(300)
+            if deferred:
+                log.info("Active group metadata refresh deferred for %s groups during Telegram cooldown", deferred)
+            await asyncio.sleep(max(300, _directory_retry_until-time.monotonic()))
+        except (RetryAfter, BackgroundGroupDeferred):
+            log.info("Active group refresh paused by Telegram cooldown")
+            await asyncio.sleep(max(60, _directory_retry_until-time.monotonic()))
         except asyncio.CancelledError:
             raise
         except Exception:

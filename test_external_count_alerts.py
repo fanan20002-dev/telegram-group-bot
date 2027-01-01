@@ -21,7 +21,9 @@ def test_external_directory_saves_counts_without_notices():
             owner_username TEXT, last_metadata_notice_at TEXT
         );
     """)
-    node = next(item for item in ast.parse(SOURCE.read_text()).body
+    module = ast.parse(SOURCE.read_text())
+    deferred = next(item for item in module.body if isinstance(item, ast.ClassDef) and item.name == "BackgroundGroupDeferred")
+    node = next(item for item in module.body
                 if isinstance(item, ast.AsyncFunctionDef) and item.name == "sync_group_link_record")
     bot = SimpleNamespace(
         get_chat=AsyncMock(return_value=SimpleNamespace(title="Group One", username="group_one")),
@@ -35,7 +37,7 @@ def test_external_directory_saves_counts_without_notices():
                  external_group_active=lambda cid: True,
                  current_managed_request_link=lambda cid: "https://t.me/+request_one",
                  _staff_start_admins=SimpleNamespace(remember=lambda *a: None))
-    exec(compile(ast.Module(body=[node], type_ignores=[]), str(SOURCE), "exec"), scope)
+    exec(compile(ast.Module(body=[deferred, node], type_ignores=[]), str(SOURCE), "exec"), scope)
     sync = scope["sync_group_link_record"]
     async def run():
         assert await sync(bot, -42)
