@@ -1,3 +1,4 @@
+import json
 import asyncio
 from contextlib import closing
 from datetime import datetime, timezone
@@ -188,8 +189,8 @@ class Tests(unittest.TestCase):
         body=self.body();body["request_id"]=parent_key;body["announcement"]=False
         parent=q.create(self.path,self.owner,body,self.now)
         questions=q.preset()
-        for i in range(8):
-            questions[i]["image"]=f"q0{i+1}.jpg"
+        for i in range(13):
+            questions[i]["image"]=f"q{i+1:02}.jpg"
             questions[i]["credit"]="Fixture / CC0"
             photo=q.pair_image_path(self.path,questions[i]["image"]);photo.parent.mkdir(parents=True,exist_ok=True);photo.write_bytes(b"fixture")
         child=q.register_second_chain(self.path,self.owner,questions,"Fixture credit",self.now)
@@ -216,11 +217,34 @@ class Tests(unittest.TestCase):
         self.assertEqual(bot.events[-1][1]["open_period"],30)
         self.assertEqual(bot.events[-1][1]["reply_to_message_id"],5)
         self.assertEqual(bot.events[-1][1]["chat_id"],-1)
+    def test_revise_waiting_chain_without_recreating_or_rescheduling(self):
+        body=self.body();body["request_id"]=str(uuid.uuid5(uuid.NAMESPACE_URL,"durr-forum-quiz-2027-01-02-midnight"))
+        parent=q.create(self.path,self.owner,body,self.now)
+        questions=q.preset()
+        for i in range(13):questions[i]["image"]=f"q{i+1:02}.jpg"
+        child=q.register_second_chain(self.path,self.owner,questions,"Fixture credit",self.now)
+        old=[dict(v) for v in questions]
+        for v in old[8:]:v.pop("image",None)
+        with q.connection(self.path,True) as db:
+            db.execute("UPDATE scheduled_quiz_jobs SET questions=? WHERE id=?",(json.dumps(old),child["id"]))
+            db.execute("UPDATE scheduled_quiz_announcements SET caption='٨ صور' WHERE job_id=?",(child["id"],))
+        result=q.register_second_chain(self.path,self.owner,questions,"New credits",self.now)
+        self.assertEqual(result,{"status":"waiting_updated_13_photos","id":child["id"]})
+        self.assertEqual(q.register_second_chain(self.path,self.owner,questions,"New credits",self.now)["status"],"already_waiting")
+        with q.connection(self.path) as db:
+            row=db.execute("SELECT * FROM scheduled_quiz_jobs WHERE id=?",(child["id"],)).fetchone()
+            self.assertEqual(row["start_at"],0)
+            self.assertEqual(sum("image" in v for v in json.loads(row["questions"])),13)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM scheduled_quiz_jobs").fetchone()[0],2)
+            self.assertEqual(db.execute("SELECT gap_sec FROM scheduled_quiz_chains WHERE child_id=?",(child["id"],)).fetchone()[0],600)
+            self.assertIn("١٣",db.execute("SELECT caption FROM scheduled_quiz_announcements WHERE job_id=?",(child["id"],)).fetchone()[0])
+            self.assertEqual(db.execute("SELECT body FROM scheduled_quiz_credits WHERE job_id=?",(child["id"],)).fetchone()[0],"New credits")
+        with self.assertRaises(ValueError):q.validate_photo_questions(old)
     def test_chain_cancel_and_ten_leader_style(self):
         body=self.body();body["request_id"]=str(uuid.uuid5(uuid.NAMESPACE_URL,"durr-forum-quiz-2027-01-02-midnight"))
         a=q.create(self.path,self.owner,body,self.now)
         questions=q.preset()
-        for i in range(8):questions[i]["image"]=f"q0{i+1}.jpg"
+        for i in range(13):questions[i]["image"]=f"q{i+1:02}.jpg"
         child=q.register_second_chain(self.path,self.owner,questions,"Fixture credit",self.now)
         q.cancel(self.path,self.owner,a["id"])
         self.assertEqual(q.detail(self.path,self.owner,child["id"])["status"],"cancelled")
