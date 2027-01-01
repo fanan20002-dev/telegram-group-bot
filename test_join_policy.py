@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock
 from datetime import datetime, timezone
 from telegram import ChatPermissions
 from telegram.constants import ChatType
+from telegram.error import BadRequest
 import bot as b
 
 def user(i): return NS(id=i,full_name=f"عضو {i}",username=f"person{i}",is_bot=False,first_name=f"عضو {i}",last_name=None)
@@ -57,8 +58,8 @@ def cb(uid,data,private=True):
     return NS(callback_query=q,effective_user=user(uid),effective_chat=c)
 def request(cid,uid):
     return NS(chat_join_request=NS(chat=chat(cid),from_user=user(uid)),effective_user=user(uid),effective_chat=chat(cid))
-def join(cid,uid,actor,link=False,via=False):
-    cm=NS(chat=chat(cid),old_chat_member=state(uid,"left"),new_chat_member=state(uid,"member"),from_user=user(actor),date=datetime.now(timezone.utc),invite_link=NS(creates_join_request=False) if link else None,via_join_request=via)
+def join(cid,uid,actor,link=False,via=False,request_link=False):
+    cm=NS(chat=chat(cid),old_chat_member=state(uid,"left"),new_chat_member=state(uid,"member"),from_user=user(actor),date=datetime.now(timezone.utc),invite_link=NS(creates_join_request=request_link) if link else None,via_join_request=via)
     return NS(chat_member=cm,effective_user=user(actor),effective_chat=chat(cid))
 def recipients(bot): return [k.kwargs["chat_id"] for k in bot.send_message.await_args_list]
 def status(cid,uid): return b.db.execute("SELECT status FROM join_request_events WHERE chat_id=? AND user_id=?",(cid,uid)).fetchone()[0]
@@ -131,6 +132,43 @@ async def scenario():
     bot.ban_chat_member.reset_mock()
     await b.chat_member_handler(join(external,317,777,link=True),ctx)
     bot.ban_chat_member.assert_awaited_once_with(chat_id=external,user_id=317)
+    # Native approval from the real Telegram creator or a scoped deputy
+    # must be recorded, not treated as unauthorized link entry.
+    await b.chat_join_request_handler(request(internal,330),ctx)
+    bot.ban_chat_member.reset_mock()
+    await b.chat_member_handler(join(internal,330,101,link=True,request_link=True),ctx)
+    assert status(internal,330)=="joined"
+    assert b.db.execute("SELECT decided_by FROM join_request_events WHERE chat_id=? AND user_id=?",(internal,330)).fetchone()[0]==101
+    bot.ban_chat_member.assert_not_awaited()
+    await b.chat_join_request_handler(request(internal,331),ctx)
+    await b.chat_member_handler(join(internal,331,102,via=True),ctx)
+    assert status(internal,331)=="joined"
+    bot.ban_chat_member.assert_not_awaited()
+    # Only the external creator can accept a native approval in an external group.
+    await b.chat_member_handler(join(external,332,202,link=True,request_link=True),ctx)
+    assert status(external,332)=="joined"
+    bot.ban_chat_member.assert_not_awaited()
+    # Ordinary invite links, self and unauthorized Telegram admins remain blocked.
+    for cid,target,actor,req_link in [(internal,333,333,True),(internal,334,777,True),(internal,335,103,True),(external,336,101,True),(internal,337,101,False)]:
+        bot.ban_chat_member.reset_mock()
+        await b.chat_member_handler(join(cid,target,actor,link=True,request_link=req_link),ctx)
+        bot.ban_chat_member.assert_awaited_once_with(chat_id=cid,user_id=target)
+    # A missing Telegram request is reconciled only via actual member state.
+    await b.chat_join_request_handler(request(internal,340),ctx)
+    bot.approve_chat_join_request.side_effect=BadRequest("Hide_requester_missing")
+    await b._callback_impl(cb(101,f"joinreq_approve:{internal}:340"),ctx)
+    assert status(internal,340)=="joined"
+    bot.unban_chat_member.reset_mock()
+    await b.chat_join_request_handler(request(internal,341),ctx)
+    bot.get_chat_member.side_effect=lambda chat_id,user_id: state(user_id,"left") if user_id==341 else bot.member(chat_id,user_id)
+    await b._callback_impl(cb(102,f"joinreq_approve:{internal}:341"),ctx)
+    assert status(internal,341)=="expired"
+    bot.unban_chat_member.assert_not_awaited()
+    await b.chat_join_request_handler(request(internal,341),ctx)
+    assert status(internal,341)=="pending"
+    bot.get_chat_member.side_effect=bot.member
+    bot.approve_chat_join_request.side_effect=None
+    bot.approve_chat_join_request.return_value=True
     # Stale consumed approval cannot permit a new direct link join.
     bot.ban_chat_member.reset_mock()
     await b.chat_member_handler(join(internal,300,300,link=True),ctx)
@@ -166,6 +204,20 @@ async def scenario():
     bot.ban_chat_member.reset_mock()
     await b.chat_member_handler(join(external,880,777),ctx)
     bot.ban_chat_member.assert_not_awaited()
+    # A scoped owner-only member still requires the primary owner, even for a native approval.
+    b.db.execute("INSERT INTO owner_only_join_members VALUES(?,?,?)",(881,b.now(),101));b.db.commit()
+    await b.chat_join_request_handler(request(internal,881),ctx)
+    bot.ban_chat_member.reset_mock()
+    await b.chat_member_handler(join(internal,881,102,link=True,request_link=True),ctx)
+    bot.ban_chat_member.assert_awaited_once_with(chat_id=internal,user_id=881)
+    bot.ban_chat_member.reset_mock()
+    await b.chat_member_handler(join(internal,881,101,link=True,request_link=True),ctx)
+    assert status(internal,881)=="joined"
+    bot.ban_chat_member.assert_not_awaited()
+    # A native approval cannot bypass a blocked re-entry.
+    bot.ban_chat_member.reset_mock()
+    await b.chat_member_handler(join(internal,318,101,link=True,request_link=True),ctx)
+    bot.ban_chat_member.assert_awaited_once_with(chat_id=internal,user_id=318)
     # Fail closed if creator cannot be verified.
     bot.get_chat_administrators.side_effect=RuntimeError("offline")
     assert await b.join_request_reviewers(bot,external)==set()
