@@ -386,7 +386,7 @@ def register_test_once(path,owner,now=None):
     Never use a fuzzy or alternative group; expires and persists one operation.
     """
     now=int(time.time() if now is None else now)
-    key="7e6fac36-01a8-4f12-a370-e20642817a01"
+    key=str(uuid.uuid5(uuid.NAMESPACE_URL,"durr-test-quiz-2027-01-01-1108"))
     expiry=int(datetime(2027,1,1,9,0,tzinfo=timezone.utc).timestamp())
     if now>=expiry or not owner:return "expired"
     with connection(path,True) as conn:
