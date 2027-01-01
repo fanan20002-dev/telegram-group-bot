@@ -24,6 +24,7 @@ import staff_security
 import group_media_policy
 import moderation_register
 import backup_security
+import admin_site
 from collections import defaultdict, deque
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
@@ -4446,9 +4447,33 @@ async def staff_start_permissions(bot, uid):
     return eligible or bool(rights), rights
 
 
+async def web_admin_entry(update, context):
+    user, chat = update.effective_user, update.effective_chat
+    if not user or not chat or chat.type != ChatType.PRIVATE or chat.id != user.id or not is_owner(user.id):
+        return
+    arg = context.args[0] if context.args else "webadmin"
+    if arg.startswith("websec_"):
+        section = admin_site.SECTIONS.get(arg[7:])
+        if section:
+            label, callback = section
+            return await update.effective_message.reply_text(
+                "لوحة الموقع الإداري • " + label + "\nنفّذ الإجراء من اللوحة الموثّقة أدناه.",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=callback)]]))
+        return
+    code = admin_site.access.issue(user.id, OWNER_ID)
+    if not code:
+        return await update.effective_message.reply_text("انتظر ثلاث ثوانٍ ثم اطلب رمزًا جديدًا.")
+    await update.effective_message.reply_text(
+        "🔐 رمز دخول الموقع الإداري (مرة واحدة، صالح لخمس دقائق).\n"
+        "انسخه في الموقع ولا ترسله لأحد:\n<code>" + code + "</code>",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("فتح الموقع الإداري", url=admin_site.base_url()+"/admin/")]]))
+
 async def start(update, context):
     remember_delegated_user(update.effective_user)
     if update.effective_chat.type == ChatType.PRIVATE:
+        if context.args and (context.args[0] == "webadmin" or context.args[0].startswith("websec_")):
+            return await web_admin_entry(update, context)
         if context.args and context.args[0].startswith("exam_"):
             return await exam_card.launch(update, context, context.args[0][5:])
         if context.args and context.args[0].startswith("penalties_"):
@@ -4507,6 +4532,8 @@ async def start(update, context):
             if eligible:
                 heading = staff_start_welcome.greeting(update.effective_user, rights)
                 rows = [[InlineKeyboardButton("⚙️ فتح اللوحة", callback_data="staff_start_panel")]] + rows
+                if is_owner(update.effective_user.id):
+                    rows.insert(1, [InlineKeyboardButton("🌐 الموقع الإداري", url=admin_site.base_url()+"/admin/")])
                 show_staff_controls = True
         except Exception:
             log.exception("Could not determine staff welcome for /start")
@@ -20097,6 +20124,7 @@ class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         from urllib.parse import urlparse
         path = urlparse(self.path).path
+        if admin_site.handle_get(self,path):return
         if path == "/apps/stats.json":
             try:
                 result = usage_stats.totals(DB_PATH)
@@ -20128,6 +20156,7 @@ class HealthHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         from urllib.parse import urlparse
         path=urlparse(self.path).path
+        if admin_site.handle_post(self,path,DB_PATH,OWNER_ID,HEALTH_RUNTIME_READY,STAFF_CAPABILITY_LABELS):return
         if path == "/api/exam-results":
             return exam_card.api(self,member_services.student_services.student_web.verify_init_data,TOKEN)
         if path == "/api/lounge":
@@ -21839,7 +21868,7 @@ def main():
     command_handlers = {
         "stats_on": owner_group_feature_command, "stats_off": owner_group_feature_command, "joinalerts_on": owner_group_feature_command, "joinalerts_off": owner_group_feature_command, "leavealerts_on": owner_group_feature_command, "leavealerts_off": owner_group_feature_command, "lockall": lock_all_messages_command, "unlockall": lock_all_messages_command,
         "exam_results": exam_card.control,
-        "start": start, "cards": card_studio.launch, "help": help_cmd, "panel": panel, "motivation": motivation_cmd, "ai": ai_cmd, "report": report_cmd, "groupstats": group_stats_cmd,
+        "start": start, "webadmin": web_admin_entry, "cards": card_studio.launch, "help": help_cmd, "panel": panel, "motivation": motivation_cmd, "ai": ai_cmd, "report": report_cmd, "groupstats": group_stats_cmd,
         "addowner": addowner, "delowner": delowner, "owners": owners_cmd,
         "adddeputy": adddeputy, "deldeputy": deldeputy,
         "grantpublish": grantpublish, "revokepublish": revokepublish,
