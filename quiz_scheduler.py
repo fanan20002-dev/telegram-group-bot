@@ -229,7 +229,7 @@ def detail(path,owner,ident):
         items=[]
         for r in db.execute("""SELECT occurrence,position,status,due_at,total_votes,correct_votes,is_closed,error
                  FROM scheduled_quiz_items WHERE job_id=? ORDER BY due_at,occurrence,position""",(ident,)):
-            item=dict(r);item["question"]="تنبيه الساعة ٢ ظهرًا" if r["position"]==-3 else ("استدعاء الأعضاء" if r["position"]==-2 else ("إعلان المسابقة" if r["position"]==-1 else ("النتائج" if r["position"]==len(qs) else qs[r["position"]]["question"])));items.append(item)
+            item=dict(r);item["question"]="تنبيه الساعة ١:٣٠ ظهرًا" if r["position"]==-3 else ("استدعاء الأعضاء" if r["position"]==-2 else ("إعلان المسابقة" if r["position"]==-1 else ("النتائج" if r["position"]==len(qs) else qs[r["position"]]["question"])));items.append(item)
         return {"title":job["title"],"status":job["status"],"items":items,"leaders":[{"day":n+1,"top":leaders(db,ident,n)} for n in range(job["days"])]}
 
 def cancel(path,owner,ident):
@@ -850,17 +850,28 @@ FORUM_ANNOUNCEMENT_APPROVED = True
 FORUM_ANNOUNCE_AT = int(datetime(2027,1,1,18,0,tzinfo=timezone.utc).timestamp())
 FORUM_START = int(datetime(2027,1,1,21,0,tzinfo=timezone.utc).timestamp())
 FORUM_TAG_AT = FORUM_START-60
-FORUM_AFTERNOON_AT = int(datetime(2027,1,1,11,0,tzinfo=timezone.utc).timestamp())
+FORUM_AFTERNOON_OLD_AT = int(datetime(2027,1,1,11,0,tzinfo=timezone.utc).timestamp())
+FORUM_AFTERNOON_AT = int(datetime(2027,1,1,10,30,tzinfo=timezone.utc).timestamp())
 
 
 def register_afternoon_reminder(path,owner,chat,key,now):
-    """Add exactly one authorized 2 PM reminder to the existing midnight job."""
+    """Add or advance exactly one authorized afternoon reminder to the existing midnight job."""
     with connection(path,True) as conn:
         row=conn.execute("SELECT id,status,chat_id,start_at FROM scheduled_quiz_jobs WHERE request_id=? AND owner_id=?",(key,owner)).fetchone()
         if not row or row["status"]!="active" or row["chat_id"]!=chat or row["start_at"]!=FORUM_START:return "unavailable"
         if not allowed_group(conn,chat) or not scope_allowed(conn,chat):return "unavailable"
-        prev=conn.execute("SELECT status FROM scheduled_quiz_items WHERE job_id=? AND occurrence=0 AND position=-3",(row["id"],)).fetchone()
-        if prev:return "already_"+prev["status"]
+        prev=conn.execute("SELECT status,due_at FROM scheduled_quiz_items WHERE job_id=? AND occurrence=0 AND position=-3",(row["id"],)).fetchone()
+        if prev:
+            # Owner advanced today’s 2 PM reminder to 1:30 PM. Only move the
+            # already queued item; never create another or replay a sent item.
+            if prev["status"]=="queued" and prev["due_at"]==FORUM_AFTERNOON_OLD_AT:
+                if now+5>FORUM_AFTERNOON_AT:
+                    conn.execute("UPDATE scheduled_quiz_items SET status='partial',error='فات الموعد المعدل للتنبيه' WHERE job_id=? AND occurrence=0 AND position=-3",(row["id"],))
+                    return "revised_window_expired"
+                conn.execute("UPDATE scheduled_quiz_items SET due_at=? WHERE job_id=? AND occurrence=0 AND position=-3 AND status='queued'",(FORUM_AFTERNOON_AT,row["id"]))
+                log.info("Scheduled quiz afternoon reminder rescheduled: batch=%s reminder_UTC=%s",row["id"],datetime.fromtimestamp(FORUM_AFTERNOON_AT,timezone.utc).isoformat())
+                return "rescheduled"
+            return "already_"+prev["status"]
         if now+5>FORUM_AFTERNOON_AT:return "window_expired"
         if not conn.execute("SELECT 1 FROM scheduled_quiz_items WHERE job_id=? AND occurrence=0 AND position=-1 AND status='queued' AND due_at=?",(row["id"],FORUM_ANNOUNCE_AT)).fetchone():return "unavailable"
         conn.execute("INSERT INTO scheduled_quiz_items(job_id,occurrence,position,due_at,status) VALUES(?,0,-3,?,'queued')",(row["id"],FORUM_AFTERNOON_AT))
