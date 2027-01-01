@@ -7,6 +7,8 @@ import asyncio
 from contextlib import contextmanager, closing
 from datetime import datetime, timezone
 import inspect
+import hashlib
+from urllib.parse import urlparse
 import json
 import logging
 import math
@@ -381,24 +383,62 @@ async def worker(app,path,owner):
         except sqlite3.Error:delay=5
         await asyncio.sleep(delay)
 
+def resolve_test_group(conn, fingerprint):
+    """Match the owner's supplied invite without storing or logging the raw link.
+    If unavailable in the bot's link directory, accept only one exact title across
+    known active groups, provided that group is internal. Never guess another group.
+    """
+    def link_matches(value):
+        if not isinstance(value,str) or not value:return 0
+        try:
+            url=urlparse(value.strip())
+            if url.hostname not in ("t.me","telegram.me"):return 0
+            path=url.path.rstrip("/").split("/")
+            token=path[-1]
+            if len(path)>2 and path[-2]=="joinchat":token="+"+token
+            return int(hashlib.sha256(token.encode()).hexdigest()==fingerprint)
+        except (ValueError,UnicodeError):return 0
+    conn.create_function("scheduled_test_invite_matches",1,link_matches)
+    matches=set()
+    for table in ("group_link_directory","managed_join_invite_links"):
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name=? AND type='table'",(table,)).fetchone():
+            restriction=" AND active=1" if table=="managed_join_invite_links" else ""
+            matches.update(int(r[0]) for r in conn.execute(f"SELECT chat_id FROM {table} WHERE scheduled_test_invite_matches(invite_link)=1"+restriction))
+    if matches:
+        if len(matches)!=1:return None
+        chat=next(iter(matches))
+        return chat if allowed_group(conn,chat) else None
+    def title_matches(value):
+        return int(" ".join(str(value or "").split()).replace("ة","ه")=="تجربه")
+    conn.create_function("scheduled_test_title_matches",1,title_matches)
+    names=conn.execute("""SELECT DISTINCT e.chat_id,e.is_external FROM external_group_control e
+        LEFT JOIN watched_groups w ON w.chat_id=e.chat_id
+        WHERE e.enabled=1 AND e.is_member=1 AND scheduled_test_title_matches(w.title)=1""").fetchall()
+    if len(names)!=1 or names[0]["is_external"]!=0:return None
+    chat=int(names[0]["chat_id"])
+    return chat if allowed_group(conn,chat) else None
+
 def register_test_once(path,owner,now=None):
-    """User explicitly selected the single internal test group, January 1, 2027.
-    Never use a fuzzy or alternative group; expires and persists one operation.
+    """Owner corrected the exact test-group reference by sending its invite.
+    Expiring, durable and restricted to the uniquely resolved internal destination.
     """
     now=int(time.time() if now is None else now)
-    key=str(uuid.uuid5(uuid.NAMESPACE_URL,"durr-test-quiz-2027-01-01-1108"))
+    key=str(uuid.uuid5(uuid.NAMESPACE_URL,"durr-test-quiz-2027-01-01-1120"))
+    previous=str(uuid.uuid5(uuid.NAMESPACE_URL,"durr-test-quiz-2027-01-01-1108"))
     expiry=int(datetime(2027,1,1,9,0,tzinfo=timezone.utc).timestamp())
     if now>=expiry or not owner:return "expired"
+    # SHA-256 digest only; the invite itself is never written to the repository.
+    fingerprint="55f6559e6ba6d8a71baa672c2d540b19035b8e02241e1b489f35e71e82db2e7d"
     with connection(path,True) as conn:
         if conn.execute("SELECT 1 FROM scheduled_quiz_oneoffs WHERE key=?",(key,)).fetchone():return "already_registered"
-        matches=[r for r in conn.execute("""SELECT w.chat_id,w.title FROM watched_groups w JOIN external_group_control e ON w.chat_id=e.chat_id
-                 WHERE e.is_external=0 AND e.enabled=1 AND e.is_member=1""")
-                 if " ".join(str(r["title"] or "").split()).replace("ة","ه")=="قروب تجربه"]
-        if len(matches)!=1:
+        prior=conn.execute("SELECT status FROM scheduled_quiz_oneoffs WHERE key=?",(previous,)).fetchone()
+        if prior and prior[0] in ("scheduled","registering"):
+            conn.execute("INSERT INTO scheduled_quiz_oneoffs VALUES(?,?)",(key,"previous_attempt_exists"))
+            return "previous_attempt_exists"
+        chat=resolve_test_group(conn,fingerprint)
+        if chat is None:
             conn.execute("INSERT INTO scheduled_quiz_oneoffs VALUES(?,?)",(key,"no_unique_group"))
             return "no_unique_group"
-        chat=matches[0]["chat_id"]
-        # Mark before attempting, so crashes cannot create a surprise duplicate.
         conn.execute("INSERT INTO scheduled_quiz_oneoffs VALUES(?,?)",(key,"registering"))
     try:
         create(path,owner,{"request_id":key,"chat":str(chat),"title":"الثقافة العامة","questions":preset(),"interval":30,"days":1,"start_at":None,"announcement":True},now)

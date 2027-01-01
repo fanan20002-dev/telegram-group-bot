@@ -27,7 +27,7 @@ class Tests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:
             db.executescript("""CREATE TABLE watched_groups(chat_id INTEGER PRIMARY KEY,title TEXT);
                 CREATE TABLE external_group_control(chat_id INTEGER PRIMARY KEY,is_external INTEGER,enabled INTEGER,is_member INTEGER);
-                INSERT INTO watched_groups VALUES(-1,'قروب تجربة'),(-2,'قروب تجربة'),(-3,'موقوف');
+                INSERT INTO watched_groups VALUES(-1,'تجربه'),(-2,'خارجي'),(-3,'موقوف');
                 INSERT INTO external_group_control VALUES(-1,0,1,1),(-2,1,1,1),(-3,0,0,1);""")
             q.install(db);db.commit()
         self.owner=111
@@ -100,9 +100,22 @@ class Tests(unittest.TestCase):
         self.send(bot,self.now+5);self.assertFalse(bot.events)
         self.assertEqual(q.detail(self.path,self.owner,a["id"])["status"],"attention")
         with closing(sqlite3.connect(self.path)) as db:
-            db.execute("UPDATE external_group_control SET is_external=0 WHERE chat_id=-2");db.commit()
+            db.execute("UPDATE external_group_control SET is_external=0 WHERE chat_id=-2");db.execute("UPDATE watched_groups SET title='تجربة' WHERE chat_id=-2");db.commit()
         self.assertEqual(q.register_test_once(self.path,self.owner,self.now),"no_unique_group")
         self.assertEqual(q.register_test_once(self.path,self.owner,self.now),"already_registered")
+    def test_invite_hash_matches_only_target_and_blocks_external(self):
+        import hashlib
+        token="+synthetic-invite"
+        digest=hashlib.sha256(token.encode()).hexdigest()
+        with q.connection(self.path,True) as db:
+            db.execute("CREATE TABLE group_link_directory(chat_id INTEGER,invite_link TEXT)")
+            db.execute("INSERT INTO group_link_directory VALUES(-2,?)",("https://t.me/"+token,))
+            self.assertIsNone(q.resolve_test_group(db,digest))
+            db.execute("UPDATE group_link_directory SET chat_id=-1")
+            db.execute("UPDATE watched_groups SET title='اسم مختلف' WHERE chat_id=-1")
+            self.assertEqual(q.resolve_test_group(db,digest),-1)
+            db.execute("INSERT INTO group_link_directory VALUES(-2,?)",("https://t.me/joinchat/"+token[1:],))
+            self.assertIsNone(q.resolve_test_group(db,digest))
     def test_daily_repeat_and_delayed_next(self):
         body=self.body();body["days"]=2;body["announcement"]=False
         a=q.create(self.path,self.owner,body,self.now);bot=FakeBot()
