@@ -229,7 +229,7 @@ def detail(path,owner,ident):
         items=[]
         for r in db.execute("""SELECT occurrence,position,status,due_at,total_votes,correct_votes,is_closed,error
                  FROM scheduled_quiz_items WHERE job_id=? ORDER BY due_at,occurrence,position""",(ident,)):
-            item=dict(r);item["question"]="استدعاء الأعضاء" if r["position"]==-2 else ("إعلان المسابقة" if r["position"]==-1 else ("النتائج" if r["position"]==len(qs) else qs[r["position"]]["question"]));items.append(item)
+            item=dict(r);item["question"]="تنبيه الساعة ٢ ظهرًا" if r["position"]==-3 else ("استدعاء الأعضاء" if r["position"]==-2 else ("إعلان المسابقة" if r["position"]==-1 else ("النتائج" if r["position"]==len(qs) else qs[r["position"]]["question"])));items.append(item)
         return {"title":job["title"],"status":job["status"],"items":items,"leaders":[{"day":n+1,"top":leaders(db,ident,n)} for n in range(job["days"])]}
 
 def cancel(path,owner,ident):
@@ -250,6 +250,7 @@ def cancel(path,owner,ident):
 def recover(path):
     # A prior process may have sent a poll just before interruption. No retry.
     with connection(path,True) as db:
+        db.execute("UPDATE scheduled_quiz_items SET status='partial',error='لم يتأكد التنبيه المبكر قبل توقف الخدمة' WHERE status='sending' AND position=-3")
         db.execute("""UPDATE scheduled_quiz_jobs SET status='attention' WHERE status='active' AND id IN
             (SELECT job_id FROM scheduled_quiz_items WHERE status='sending')""")
         db.execute("UPDATE scheduled_quiz_items SET status='uncertain',error='لم يتأكد الإرسال قبل توقف الخدمة' WHERE status='sending'")
@@ -265,6 +266,10 @@ def claim(path,owner,now):
             ORDER BY i.due_at,i.job_id,i.occurrence,i.position LIMIT 1""",(now,)).fetchone()
         if not row:return None
         key=(row["job_id"],row["occurrence"],row["position"])
+        if row["position"]==-3 and now-row["due_at"]>MAX_LATE:
+            db.execute("UPDATE scheduled_quiz_items SET status='partial',error='فات وقت التنبيه المبكر' WHERE job_id=? AND occurrence=? AND position=?",key)
+            log.warning("Scheduled quiz afternoon reminder skipped: batch=%s",row["job_id"])
+            return None
         if row["owner_id"]!=owner or not allowed_group(db,row["chat_id"]) or not scope_allowed(db,row["chat_id"]):
             db.execute("UPDATE scheduled_quiz_jobs SET status='attention' WHERE id=?",(row["job_id"],))
             db.execute("UPDATE scheduled_quiz_items SET status='failed',error='القروب غير مخول حاليًا' WHERE job_id=? AND occurrence=? AND position=?",key)
@@ -315,7 +320,7 @@ def finish(path,item,status,now,error="",poll_id=None,message_id=None,retry=None
                 delay=item["interval_sec"]+(5 if following["position"]==qcount else 0)
                 # A result announcement need not delay the next day's planned start.
                 if item["position"]==qcount:delay=5
-                if item["position"]==-2:delay=0
+                if item["position"] in (-3,-2):delay=0
                 due=max(following["due_at"],now+delay)
                 db.execute("UPDATE scheduled_quiz_items SET due_at=? WHERE job_id=? AND occurrence=? AND position=?",
                            (due,item["job_id"],following["occurrence"],following["position"]))
@@ -562,18 +567,36 @@ async def send_one(path,bot,owner,now=None):
     try:
         member=await bot.get_chat_member(item["chat_id"],owner)
         if getattr(member,"status","")!="creator":
-            finish(path,item,"failed",now,"تعذر إثبات ملكية القروب");return False
+            finish(path,item,"partial" if item["position"]==-3 else "failed",now,"تعذر إثبات ملكية القروب");return False
     except RetryAfter as exc:
         delay=exc.retry_after
         if hasattr(delay,"total_seconds"):delay=delay.total_seconds()
-        if item["position"]==-2:
-            finish(path,item,"partial",now,"تعذر التاق بسبب حد تيليجرام");return False
+        if item["position"] in (-3,-2):
+            finish(path,item,"partial",now,"تعذر التنبيه بسبب حد تيليجرام");return False
         finish(path,item,"queued",now,retry=max(1,int(delay)+1));return False
     except Exception:
-        finish(path,item,"failed",now,"تعذر التحقق من الصلاحيات");return False
+        finish(path,item,"partial" if item["position"]==-3 else "failed",now,"تعذر التحقق من الصلاحيات");return False
     if not still_active(path,item,owner):
         finish(path,item,"cancelled",now);return False
     qs=json.loads(item["questions"])
+    if item["position"]==-3:
+        try:
+            text=("📣 <b>تنبيه | ملتقى الابتكار الطلابي</b>\n"
+                  "استعدوا الليلة لمسابقتَي تحدّي الأبطال! 🏆\n"
+                  "المسابقة الأولى الساعة <b>12:00 ص</b> (منتصف الليل)، والثانية بعدها بـ١٠ دقائق من انتهاء الأولى.\n"
+                  "انتظروا الإعلان الكامل الساعة ٩ مساءً، وبالتوفيق للجميع.\n\n"
+                  "🛡️ درع القروبات | حماية وخدمات")
+            message=await bot.send_message(chat_id=item["chat_id"],text=text,parse_mode="HTML",disable_web_page_preview=True)
+            mid=getattr(message,"message_id",None)
+            if not mid:raise RuntimeError("missing reminder confirmation")
+            finish(path,item,"sent",max(now,math.ceil(time.time())),message_id=mid)
+            log.info("Scheduled quiz afternoon reminder confirmed: batch=%s",item["job_id"])
+        except asyncio.CancelledError:
+            finish(path,item,"partial",now,"توقف التنبيه المبكر قبل التأكيد");raise
+        except Exception:
+            finish(path,item,"partial",now,"لم يتأكد التنبيه المبكر؛ لا إعادة تلقائية")
+            log.warning("Scheduled quiz afternoon reminder unconfirmed: batch=%s",item["job_id"])
+        return True
     if item["position"]==-2:
         try:
             members,chunks,total=await send_forum_tag(path,bot,item,owner)
@@ -819,7 +842,22 @@ FORUM_ANNOUNCEMENT_APPROVED = True
 FORUM_ANNOUNCE_AT = int(datetime(2027,1,1,18,0,tzinfo=timezone.utc).timestamp())
 FORUM_START = int(datetime(2027,1,1,21,0,tzinfo=timezone.utc).timestamp())
 FORUM_TAG_AT = FORUM_START-60
+FORUM_AFTERNOON_AT = int(datetime(2027,1,1,11,0,tzinfo=timezone.utc).timestamp())
 
+
+def register_afternoon_reminder(path,owner,chat,key,now):
+    """Add exactly one authorized 2 PM reminder to the existing midnight job."""
+    with connection(path,True) as conn:
+        row=conn.execute("SELECT id,status,chat_id,start_at FROM scheduled_quiz_jobs WHERE request_id=? AND owner_id=?",(key,owner)).fetchone()
+        if not row or row["status"]!="active" or row["chat_id"]!=chat or row["start_at"]!=FORUM_START:return "unavailable"
+        if not allowed_group(conn,chat) or not scope_allowed(conn,chat):return "unavailable"
+        prev=conn.execute("SELECT status FROM scheduled_quiz_items WHERE job_id=? AND occurrence=0 AND position=-3",(row["id"],)).fetchone()
+        if prev:return "already_"+prev["status"]
+        if now+5>FORUM_AFTERNOON_AT:return "window_expired"
+        if not conn.execute("SELECT 1 FROM scheduled_quiz_items WHERE job_id=? AND occurrence=0 AND position=-1 AND status='queued' AND due_at=?",(row["id"],FORUM_ANNOUNCE_AT)).fetchone():return "unavailable"
+        conn.execute("INSERT INTO scheduled_quiz_items(job_id,occurrence,position,due_at,status) VALUES(?,0,-3,?,'queued')",(row["id"],FORUM_AFTERNOON_AT))
+        log.info("Scheduled quiz afternoon reminder registered: batch=%s reminder_UTC=%s",row["id"],datetime.fromtimestamp(FORUM_AFTERNOON_AT,timezone.utc).isoformat())
+        return "queued"
 
 async def bind_forum_and_register(path,bot,owner,now=None):
     """Owner confined scheduled competitions to the single Innovation Forum."""
@@ -852,13 +890,18 @@ async def bind_forum_and_register(path,bot,owner,now=None):
     key=str(uuid.uuid5(uuid.NAMESPACE_URL,"durr-forum-quiz-2027-01-02-midnight"))
     with connection(path) as conn:
         row=conn.execute("SELECT id,status FROM scheduled_quiz_jobs WHERE request_id=? AND owner_id=?",(key,owner)).fetchone()
-        if row:return "forum_midnight_already_"+row["status"]
+    if row:
+        reminder=register_afternoon_reminder(path,owner,chat,key,now)
+        log.info("Scheduled quiz afternoon reminder status: %s",reminder)
+        return "forum_midnight_already_"+row["status"]
     if now+5>FORUM_ANNOUNCE_AT:return "forum_announcement_window_expired"
     try:
         result=create(path,owner,{"request_id":key,"chat":str(chat),"title":"تحدّي الأبطال | مسابقة ثقافية",
             "questions":preset(),"interval":30,"days":1,"start_at":FORUM_START,"announcement":True},now,
             approved_announcement=approved,announcement_at=FORUM_ANNOUNCE_AT,tag_at=FORUM_TAG_AT)
     except (ValueError,PermissionError,sqlite3.Error):return "forum_midnight_blocked"
+    reminder=register_afternoon_reminder(path,owner,chat,key,now)
+    log.info("Scheduled quiz afternoon reminder status: %s",reminder)
     log.info("Scheduled quiz forum midnight registered: batch=%s announcement_UTC=%s tag_UTC=%s quiz_UTC=%s",result["id"],datetime.fromtimestamp(FORUM_ANNOUNCE_AT,timezone.utc).isoformat(),datetime.fromtimestamp(FORUM_TAG_AT,timezone.utc).isoformat(),datetime.fromtimestamp(FORUM_START,timezone.utc).isoformat())
     return "forum_midnight_scheduled"
 

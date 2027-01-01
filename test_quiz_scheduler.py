@@ -165,6 +165,14 @@ class Tests(unittest.TestCase):
             self.assertEqual(asyncio.run(q.bind_forum_and_register(self.path,bot,self.owner,self.now)),"forum_midnight_already_active")
             jobs=q.catalog(self.path,self.owner)["jobs"];self.assertEqual(len(jobs),1)
             self.assertEqual(jobs[0]["start_at"],q.FORUM_START)
+            self.assertFalse(self.send(bot,q.FORUM_AFTERNOON_AT-1))
+            self.assertTrue(self.send(bot,q.FORUM_AFTERNOON_AT))
+            self.assertEqual(bot.events[-1][0],"message")
+            self.assertEqual(bot.events[-1][1]["chat_id"],-1)
+            self.assertIn("12:00 ص",bot.events[-1][1]["text"])
+            self.assertIn("٩ مساءً",bot.events[-1][1]["text"])
+            self.assertEqual(len(bot.events),1)
+            self.assertFalse(self.send(bot,q.FORUM_AFTERNOON_AT+1))
             self.assertFalse(self.send(bot,q.FORUM_ANNOUNCE_AT-1));self.assertTrue(self.send(bot,q.FORUM_ANNOUNCE_AT))
             self.assertEqual(bot.events[-2][0],"photo")
             self.assertIn("منتصف الليل",bot.events[-2][1]["caption"])
@@ -183,6 +191,26 @@ class Tests(unittest.TestCase):
             self.assertEqual(bot.events[-1][1]["chat_id"],-1)
             self.assertFalse(self.send(bot,q.FORUM_START-1));self.assertTrue(self.send(bot,q.FORUM_START))
             self.assertEqual(bot.events[-1][0],"poll")
+    def test_afternoon_adds_to_existing_batch_once_and_recovery_preserves_evening(self):
+        with q.connection(self.path,True) as db:
+            db.execute("UPDATE watched_groups SET title='ملتقى الابتكار الطلابي👥' WHERE chat_id=-1")
+        bot=FakeBot()
+        with patch.object(q,"materialize_forum_announcement",return_value=("منتصف الليل","forum_midnight_announcement.jpg")):
+            asset=q.announcement_asset_path(self.path,"forum_midnight_announcement.jpg");asset.parent.mkdir();asset.write_bytes(b"fixture")
+            self.assertEqual(asyncio.run(q.bind_forum_and_register(self.path,bot,self.owner,self.now)),"forum_midnight_scheduled")
+            jobs=q.catalog(self.path,self.owner)["jobs"];ident=jobs[0]["id"]
+            # Simulate already registered live job before the afternoon revision.
+            with q.connection(self.path,True) as db:db.execute("DELETE FROM scheduled_quiz_items WHERE job_id=? AND position=-3",(ident,))
+            self.assertEqual(asyncio.run(q.bind_forum_and_register(self.path,bot,self.owner,self.now)),"forum_midnight_already_active")
+            self.assertEqual(asyncio.run(q.bind_forum_and_register(self.path,bot,self.owner,self.now)),"forum_midnight_already_active")
+            self.assertEqual(len(q.catalog(self.path,self.owner)["jobs"]),1)
+            self.assertEqual(q.claim(self.path,self.owner,q.FORUM_AFTERNOON_AT)["position"],-3)
+            q.recover(self.path)
+            self.assertFalse(self.send(bot,q.FORUM_AFTERNOON_AT+1))
+            self.assertTrue(self.send(bot,q.FORUM_ANNOUNCE_AT))
+            self.assertEqual([e[0] for e in bot.events],["photo","pin"])
+            with q.connection(self.path) as db:
+                self.assertEqual(db.execute("SELECT status FROM scheduled_quiz_items WHERE job_id=? AND position=-3",(ident,)).fetchone()[0],"partial")
     def test_chained_photo_quiz_starts_only_ten_minutes_after_confirmed_result(self):
         from telegram.error import RetryAfter
         parent_key=str(uuid.uuid5(uuid.NAMESPACE_URL,"durr-forum-quiz-2027-01-02-midnight"))
