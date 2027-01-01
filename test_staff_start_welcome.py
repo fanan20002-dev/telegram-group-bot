@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 
 import staff_start_welcome as welcome
 import bot_rating
+import admin_site
 
 def test_greeting_in_riyadh_escapes_user_and_shows_only_grants():
     moment = datetime(2026, 12, 27, 22, 59, tzinfo=timezone.utc)
@@ -52,7 +53,7 @@ def test_private_start_does_not_expose_staff_text_to_ordinary_members():
     staff = welcome.AdminIndex()
     for cid in (-1,-3):
         staff.remember(cid, [])
-    scope = dict(db=db, bot_rating=bot_rating, defaultdict=defaultdict, asyncio=asyncio, staff_start_welcome=welcome,
+    scope = dict(db=db, bot_rating=bot_rating, admin_site=admin_site, defaultdict=defaultdict, asyncio=asyncio, staff_start_welcome=welcome,
                  _staff_start_admins=staff, can_use_capability=lambda u,c,g: True,
                  is_owner=lambda u:u==11, is_deputy_owner=lambda u:False,
                  is_delegated_owner=lambda u:False, is_general_manager=lambda u:False,
@@ -84,6 +85,10 @@ def test_private_start_does_not_expose_staff_text_to_ordinary_members():
             assert "يا خالد" in text and "التاريخ:" in text
             assert ("فريق الإدارة والإشراف" in text) == expected
             assert "التطبيقات التفاعلية" in text and "الألعاب التفاعلية" in text and "/games" in text
+            if uid == 11:
+                assert buttons[1][0].url.endswith("/admin/")
+            else:
+                assert not any(getattr(b,"url","").endswith("/admin/") for row in buttons for b in row)
             if uid == 21:
                 assert "<b>ملتقى:</b> إدارة الأعضاء" in text
                 assert "مغلق" not in text and "خارجي" not in text and "unknown" not in text
