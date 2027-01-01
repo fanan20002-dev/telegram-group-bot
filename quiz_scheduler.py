@@ -793,12 +793,40 @@ def resume_forum_once(path,owner,now=None):
         db.execute("INSERT INTO scheduled_quiz_oneoffs VALUES(?,?)",(op,"resumed"))
         log.info("Scheduled quiz owner resume confirmed: batch=%s next_question=17 child_waiting=%s",parent,child)
 
+def recover_second_owner_once(path,owner,now=None):
+    """Owner checked the group and confirmed question 23 was not delivered."""
+    now=int(time.time() if now is None else now)
+    if not owner or now>=int(datetime(2027,1,2,0,0,tzinfo=timezone.utc).timestamp()):return
+    batch="baf765dd-1bec-40f1-b6f7-c5ac22007ce8"
+    parent="44756a5b-bb8e-4582-9662-500a3c5f67c2"
+    op=str(uuid.uuid5(uuid.NAMESPACE_URL,"durr-forum-second-resume-2027-01-02-0045"))
+    with connection(path,True) as db:
+        if db.execute("SELECT 1 FROM scheduled_quiz_oneoffs WHERE key=?",(op,)).fetchone():return
+        job=db.execute("SELECT * FROM scheduled_quiz_jobs WHERE id=? AND owner_id=?",(batch,owner)).fetchone()
+        previous=db.execute("SELECT status,chat_id FROM scheduled_quiz_jobs WHERE id=? AND owner_id=?",(parent,owner)).fetchone()
+        if not job or not previous or previous["status"]!="complete" or job["status"]!="attention" or previous["chat_id"]!=job["chat_id"]:return
+        if not allowed_group(db,job["chat_id"]) or not scope_allowed(db,job["chat_id"]):return
+        if not db.execute("SELECT 1 FROM scheduled_quiz_chains WHERE parent_id=? AND child_id=?",(parent,batch)).fetchone():return
+        items=db.execute("SELECT position,status,poll_id FROM scheduled_quiz_items WHERE job_id=? AND occurrence=0 AND position>=0 ORDER BY position",(batch,)).fetchall()
+        if len(items)!=31 or [r["position"] for r in items]!=list(range(31)):return
+        if any(r["status"]!="sent" or not r["poll_id"] for r in items[:22]) or items[22]["status"]!="uncertain" or items[22]["poll_id"] or any(r["status"]!="queued" for r in items[23:]):
+            log.warning("Scheduled quiz second recovery blocked: unexpected state");return
+        if len(json.loads(job["questions"]))!=30 or job["interval_sec"]!=30:return
+        if db.execute("SELECT 1 FROM scheduled_quiz_votes WHERE job_id=? AND position>=22",(batch,)).fetchone():return
+        db.execute("UPDATE scheduled_quiz_items SET status='queued',error='' WHERE job_id=? AND occurrence=0 AND position=22 AND status='uncertain'",(batch,))
+        start=now+5
+        db.execute("UPDATE scheduled_quiz_items SET due_at=?+(position-22)*30+CASE WHEN position=30 THEN 5 ELSE 0 END WHERE job_id=? AND occurrence=0 AND position>=22 AND status='queued'",(start,batch))
+        db.execute("UPDATE scheduled_quiz_jobs SET status='active' WHERE id=? AND status='attention'",(batch,))
+        db.execute("INSERT INTO scheduled_quiz_oneoffs VALUES(?,?)",(op,"resumed"))
+        log.info("Scheduled quiz second owner resume confirmed: batch=%s next_question=23",batch)
+
 async def worker(app,path,owner):
     # Only startup/replacement recovery; all claimed sends belong to this single worker.
     recover(path)
     pause_forum_once(path,owner)
     await announce_forum_pause_once(path,app.bot,owner)
     resume_forum_once(path,owner)
+    recover_second_owner_once(path,owner)
     while True:
         try:await send_one(path,app.bot,owner)
         except asyncio.CancelledError:raise
