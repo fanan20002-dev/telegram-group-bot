@@ -702,9 +702,35 @@ async def send_one(path,bot,owner,now=None):
         finish(path,item,"uncertain",now,"غير مؤكد؛ راجع القروب قبل إعادة الجدولة")
     return True
 
+def pause_forum_once(path,owner):
+    """Owner requested a temporary hold on the two forum contests only.
+    Keep votes, sent and queued items; no automatic restart or repeat.
+    """
+    if not owner:return
+    parent="44756a5b-bb8e-4582-9662-500a3c5f67c2"
+    child="baf765dd-1bec-40f1-b6f7-c5ac22007ce8"
+    operation=str(uuid.uuid5(uuid.NAMESPACE_URL,"durr-forum-owner-pause-2027-01-02-0005"))
+    with connection(path,True) as db:
+        if db.execute("SELECT 1 FROM scheduled_quiz_oneoffs WHERE key=?",(operation,)).fetchone():return
+        rows=db.execute("SELECT id,status,chat_id FROM scheduled_quiz_jobs WHERE owner_id=? AND id IN (?,?)",(owner,parent,child)).fetchall()
+        if not rows:return
+        held=[]
+        for row in rows:
+            if not allowed_group(db,row["chat_id"]) or not scope_allowed(db,row["chat_id"]):continue
+            if row["status"] in ("active","waiting"):
+                db.execute("UPDATE scheduled_quiz_jobs SET status='attention' WHERE id=? AND status IN ('active','waiting')",(row["id"],))
+                held.append(row["id"])
+            elif row["status"]=="attention":
+                held.append(row["id"])
+        db.execute("INSERT INTO scheduled_quiz_oneoffs VALUES(?,?)",(operation,"paused" if held else "already_finished"))
+        for batch in held:
+            delivered=db.execute("SELECT COUNT(*) FROM scheduled_quiz_items WHERE job_id=? AND status='sent' AND position>=0 AND poll_id IS NOT NULL",(batch,)).fetchone()[0]
+            log.info("Scheduled quiz owner pause confirmed: batch=%s delivered=%d",batch,delivered)
+
 async def worker(app,path,owner):
     # Only startup/replacement recovery; all claimed sends belong to this single worker.
     recover(path)
+    pause_forum_once(path,owner)
     while True:
         try:await send_one(path,app.bot,owner)
         except asyncio.CancelledError:raise
