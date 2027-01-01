@@ -74,9 +74,11 @@ class Tests(unittest.TestCase):
         self.assertTrue(self.send(bot,result_due));self.assertEqual(len(bot.events),32)
         self.assertIn("مشارك 1 — 30/30",bot.events[-1][1]["text"])
         self.assertIn("مشارك 5 — 26/30",bot.events[-1][1]["text"])
-        self.assertNotIn("مشارك 6",bot.events[-1][1]["text"])
+        self.assertIn("مشارك 6",bot.events[-1][1]["text"])
+        self.assertIn("المركز الأول",bot.events[-1][1]["text"])
+        self.assertIn("قروبات الابتكار",bot.events[-1][1]["text"])
         self.assertEqual(q.detail(self.path,self.owner,ident)["status"],"complete")
-        self.assertEqual(len(q.detail(self.path,self.owner,ident)["leaders"][0]["top"]),5)
+        self.assertEqual(len(q.detail(self.path,self.owner,ident)["leaders"][0]["top"]),7)
         self.assertFalse(self.send(bot,result_due+3600))
     def test_scope_idempotency_and_cancellation(self):
         for cid in ("-2","-3","-4"):
@@ -180,6 +182,51 @@ class Tests(unittest.TestCase):
             self.assertEqual(bot.events[-1][1]["chat_id"],-1)
             self.assertFalse(self.send(bot,q.FORUM_START-1));self.assertTrue(self.send(bot,q.FORUM_START))
             self.assertEqual(bot.events[-1][0],"poll")
+    def test_chained_photo_quiz_starts_only_ten_minutes_after_confirmed_result(self):
+        from telegram.error import RetryAfter
+        parent_key=str(uuid.uuid5(uuid.NAMESPACE_URL,"durr-forum-quiz-2027-01-02-midnight"))
+        body=self.body();body["request_id"]=parent_key;body["announcement"]=False
+        parent=q.create(self.path,self.owner,body,self.now)
+        questions=q.preset()
+        for i in range(8):
+            questions[i]["image"]=f"q0{i+1}.jpg"
+            questions[i]["credit"]="Fixture / CC0"
+            photo=q.pair_image_path(self.path,questions[i]["image"]);photo.parent.mkdir(parents=True,exist_ok=True);photo.write_bytes(b"fixture")
+        child=q.register_second_chain(self.path,self.owner,questions,"Fixture credit",self.now)
+        self.assertEqual(child["status"],"waiting")
+        self.assertEqual(q.register_second_chain(self.path,self.owner,questions,"Fixture credit",self.now)["status"],"already_waiting")
+        with q.connection(self.path) as db:
+            self.assertEqual(db.execute("SELECT start_at FROM scheduled_quiz_jobs WHERE id=?",(child["id"],)).fetchone()[0],0)
+        bot=FakeBot();self.send(bot,self.now+5);self.send(bot,self.now+35)
+        self.assertFalse(self.send(bot,self.now+69))
+        self.assertTrue(self.send(bot,self.now+70))
+        self.assertIn("تحدٍّ جديد بعد ١٠ دقائق",bot.events[-1][1]["text"])
+        self.assertTrue(self.send(bot,self.now+70))
+        self.assertIn("بعد ١٠ دقائق",bot.events[-1][1]["text"])
+        self.assertIn("الجمعة",bot.events[-1][1]["text"])
+        self.assertFalse(self.send(bot,self.now+669))
+        bot.fail=RetryAfter(2)
+        self.assertTrue(self.send(bot,self.now+670))
+        self.assertEqual(bot.events[-1][0],"photo")
+        bot.fail=None
+        self.assertFalse(self.send(bot,self.now+672))
+        self.assertTrue(self.send(bot,self.now+673))
+        self.assertEqual(bot.events[-1][0],"poll")
+        self.assertEqual(len([e for e in bot.events if e[0]=="photo"]),1)
+        self.assertEqual(bot.events[-1][1]["open_period"],30)
+        self.assertEqual(bot.events[-1][1]["reply_to_message_id"],5)
+        self.assertEqual(bot.events[-1][1]["chat_id"],-1)
+    def test_chain_cancel_and_ten_leader_style(self):
+        body=self.body();body["request_id"]=str(uuid.uuid5(uuid.NAMESPACE_URL,"durr-forum-quiz-2027-01-02-midnight"))
+        a=q.create(self.path,self.owner,body,self.now)
+        questions=q.preset()
+        for i in range(8):questions[i]["image"]=f"q0{i+1}.jpg"
+        child=q.register_second_chain(self.path,self.owner,questions,"Fixture credit",self.now)
+        q.cancel(self.path,self.owner,a["id"])
+        self.assertEqual(q.detail(self.path,self.owner,child["id"])["status"],"cancelled")
+        text=q.results_html("تحدي",[{"name":f"مشارك {i}","score":30-i} for i in range(1,11)],30,continuation=True,now=q.FORUM_START)
+        for word in ("🏆 <b>المركز الأول","🥈 <b>المركز الثاني","🥉 <b>المركز الثالث","١٠. مشارك 10","السبت 02/01/2027م | الساعة 12:00 ص","برعاية بوت درع القروبات","نلتقي بكم في تحدٍّ جديد بعد ١٠ دقائق"):
+            self.assertIn(word,text)
     def test_daily_repeat_and_delayed_next(self):
         body=self.body();body["days"]=2;body["announcement"]=False
         a=q.create(self.path,self.owner,body,self.now);bot=FakeBot()

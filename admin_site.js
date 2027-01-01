@@ -46,7 +46,7 @@ function render(data){
  }
 }
 
-const quizStates={active:"قيد الجدولة",attention:"متوقفة للمراجعة",complete:"مكتملة",cancelled:"ملغاة",queued:"مجدول",sending:"جارٍ الإرسال",sent:"تم الإرسال",failed:"تعذر",uncertain:"غير مؤكد"};
+const quizStates={waiting:"بانتظار نهاية الأولى",active:"قيد الجدولة",attention:"متوقفة للمراجعة",complete:"مكتملة",cancelled:"ملغاة",queued:"مجدول",sending:"جارٍ الإرسال",sent:"تم الإرسال",failed:"تعذر",uncertain:"غير مؤكد"};
 function quizText(questions){return questions.map(q=>[q.question,...q.options.map((o,i)=>(i===q.correct?"* ":"- ")+o)].join("\n")).join("\n\n")}
 function parseQuiz(raw){
  const blocks=raw.trim().split(/\r?\n\s*\r?\n/).filter(Boolean);
@@ -59,7 +59,7 @@ function parseQuiz(raw){
 function field(label,input){const wrap=node("label",label,"quiz-field");wrap.append(input);return wrap}
 function renderQuiz(data){
  const p=box("إنشاء اختبار تفاعلي");
- p.append(node("p","يُرسل تيليجرام كويزًا بالعداد الزمني. الأصوات غير مجهولة ويُعلن أوائل خمسة مشاركين حسب الصواب ثم السرعة."));
+ p.append(node("p","يُرسل تيليجرام كويزًا بالعداد الزمني. الأصوات غير مجهولة ويُعلن أوائل عشرة مشاركين حسب الصواب ثم السرعة."));
  const groupSelect=node("select");groupSelect.id="quiz-group";groupSelect.append(new Option("اختر القروب المطلوب",""));for(const g of data.groups)groupSelect.append(new Option(g.title,g.id));
  const title=node("input");title.id="quiz-title";title.maxLength=100;title.value="الثقافة العامة";
  const seconds=node("input");seconds.type="number";seconds.min=15;seconds.max=600;seconds.value=30;seconds.id="quiz-seconds";
@@ -80,7 +80,7 @@ function renderQuiz(data){
   if(when.value==="later"&&(!Number.isFinite(start)||start<Date.now()/1000))throw Error("اختر موعدًا مستقبليًا.");
   const payload={request_id:crypto.randomUUID(),chat:g.id,title:title.value.trim(),interval,days:repeat,start_at:start,announcement:announce.checked,questions:q};
   previewArea.replaceChildren(node("h2","معاينة قبل النشر"),node("p",g.title+" • "+q.length+" سؤال • "+interval+" ثانية • "+repeat+" يوم • "+(start==null?"البدء بعد الاعتماد":date(start*1000))));
-  previewArea.append(node("p",""+(announce.checked?"سيُرسل الإعلان قبل أول سؤال":"لن يُرسل إعلان تمهيدي")+"، وتُعلن أسماء أول خمسة مشاركين في نهاية الاختبار."));
+  previewArea.append(node("p",""+(announce.checked?"سيُرسل الإعلان قبل أول سؤال":"لن يُرسل إعلان تمهيدي")+"، وتُعلن أسماء أول عشرة مشاركين في نهاية الاختبار."));
   table(previewArea,["السؤال","الإجابة الصحيحة"],q,(r)=>[r.question,r.options[r.correct]]);
   const confirm=node("button","اعتماد الجدولة لهذا القروب فقط","primary");previewArea.append(confirm);
   confirm.onclick=async()=>{confirm.disabled=true;try{await api("quiz/create",payload);notice("تم اعتماد الجدولة.");await load()}catch(e){if(e.status===401){login();return}notice(e.message);confirm.disabled=false}};
@@ -89,7 +89,7 @@ function renderQuiz(data){
  table(j,["المسابقة","القروب","الحالة","العناصر المرسلة","الموعد التالي","الإدارة"],data.jobs,r=>{
   const b=node("button","التفاصيل","table-action");b.onclick=()=>quizDetail(r.id);
   const actions=node("div",undefined,"action-row");actions.append(b);
-  if(["active","attention"].includes(r.status)){const stop=node("button","إيقاف","secondary");stop.onclick=async()=>{if(!window.confirm("إيقاف بقية أسئلة هذه المسابقة فقط؟"))return;try{await api("quiz/cancel",{id:r.id});await load()}catch(e){notice(e.message)}};actions.append(stop)}
+  if(["active","attention","waiting"].includes(r.status)){const stop=node("button","إيقاف","secondary");stop.onclick=async()=>{if(!window.confirm("إيقاف هذه المسابقة وأي مسابقة تالية مرتبطة بها؟"))return;try{await api("quiz/cancel",{id:r.id});await load()}catch(e){notice(e.message)}};actions.append(stop)}
   return [r.title,r.group_title,quizStates[r.status]||r.status,fmt(r.counts.sent||0),r.next_at?date(r.next_at*1000):"—",actions]
  });
 }
