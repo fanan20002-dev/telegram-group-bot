@@ -831,6 +831,73 @@ def recover_second_owner_once(path,owner,now=None):
         db.execute("INSERT INTO scheduled_quiz_oneoffs VALUES(?,?)",(op,"resumed"))
         log.info("Scheduled quiz second owner resume confirmed: batch=%s next_question=%d",batch,pending[0]+1)
 
+def combined_forum_result(db,parent,child,now):
+    # Join by account, never by display name. Only votes on confirmed polls count.
+    rows=db.execute("""WITH eligible AS (
+       SELECT v.user_id,v.name,v.correct,v.elapsed_ms,v.job_id,v.position
+       FROM scheduled_quiz_votes v JOIN scheduled_quiz_items i
+       ON i.job_id=v.job_id AND i.occurrence=v.occurrence AND i.position=v.position
+       WHERE v.job_id IN (?,?) AND v.occurrence=0 AND i.status='sent'
+       AND i.poll_id IS NOT NULL AND v.position BETWEEN 0 AND 29
+    ), tally AS (
+       SELECT user_id,SUM(CASE WHEN job_id=? THEN correct ELSE 0 END) first_score,
+       SUM(CASE WHEN job_id=? THEN correct ELSE 0 END) second_score,
+       SUM(correct) score,SUM(CASE WHEN correct=1 THEN elapsed_ms ELSE 0 END) speed
+       FROM eligible GROUP BY user_id
+    )
+    SELECT (SELECT name FROM eligible e WHERE e.user_id=t.user_id
+            ORDER BY CASE WHEN e.job_id=? THEN 1 ELSE 0 END DESC,e.position DESC LIMIT 1) AS name,
+           first_score,second_score,score FROM tally t
+    ORDER BY score DESC,speed ASC,user_id ASC LIMIT 10""",(parent,child,parent,child,child)).fetchall()
+    lines=["🏆 <b>الترتيب العام | تحدّي الأبطال</b> 🏆",f"🗓️ <b>{riyadh_datetime(now)}</b>","━━━━━━━━━━━━━━","نتائج المسابقتين مجتمعتين | ٦٠ سؤالًا",""]
+    medals=["🏆 <b>المركز الأول</b>","🥈 <b>المركز الثاني</b>","🥉 <b>المركز الثالث</b>"]
+    for i,r in enumerate(rows,1):
+        name=html.escape(str(r["name"] or "مشارك")[:100]);score=int(r["score"]);first=int(r["first_score"]);second=int(r["second_score"])
+        if i==4:lines.append("━━━━━━━━━━━━━━")
+        rank=medals[i-1] if i<=3 else f"{i}."
+        lines.append(f"{rank} | <b>{name}</b>\n   الأولى {first}/30 | الثانية {second}/30\n   <b>{score}/60 | {score/60*100:.1f}٪</b>")
+    if not rows:lines.append("لم تُسجَّل إجابات قابلة للترتيب.")
+    lines+=["━━━━━━━━━━━━━━","🎉 ألف مبروك للأوائل، وشكرًا لجميع المشاركين على حماسهم وتفاعلهم!","🛡️ <b>برعاية وتنظيم بوت درع القروبات | حماية وخدمات</b>","👑 <b>تحت إشراف وإدارة قروبات الابتكار</b>"]
+    return "\n".join(lines),len(rows)
+
+async def publish_combined_forum_once(path,bot,owner,now=None):
+    """Owner requested the combined percentage ranking in the forum only."""
+    now=int(time.time() if now is None else now)
+    if not owner or now>=int(datetime(2027,1,2,6,0,tzinfo=timezone.utc).timestamp()):return
+    parent="44756a5b-bb8e-4582-9662-500a3c5f67c2"
+    child="baf765dd-1bec-40f1-b6f7-c5ac22007ce8"
+    op=str(uuid.uuid5(uuid.NAMESPACE_URL,"durr-forum-combined-results-2027-01-02-0058"))
+    with connection(path) as db:
+        if db.execute("SELECT 1 FROM scheduled_quiz_oneoffs WHERE key=?",(op,)).fetchone():return
+        jobs=db.execute("SELECT id,chat_id,status FROM scheduled_quiz_jobs WHERE owner_id=? AND id IN (?,?)",(owner,parent,child)).fetchall()
+        if len(jobs)!=2 or any(j["status"]!="complete" for j in jobs) or jobs[0]["chat_id"]!=jobs[1]["chat_id"]:return
+        chat=jobs[0]["chat_id"]
+        if not allowed_group(db,chat) or not scope_allowed(db,chat):return
+        if not db.execute("SELECT 1 FROM scheduled_quiz_chains WHERE parent_id=? AND child_id=?",(parent,child)).fetchone():return
+        for ident in (parent,child):
+            count=db.execute("SELECT COUNT(*) FROM scheduled_quiz_items WHERE job_id=? AND occurrence=0 AND position BETWEEN 0 AND 29 AND status='sent' AND poll_id IS NOT NULL",(ident,)).fetchone()[0]
+            result=db.execute("SELECT 1 FROM scheduled_quiz_items WHERE job_id=? AND occurrence=0 AND position=30 AND status='sent' AND message_id IS NOT NULL",(ident,)).fetchone()
+            if count!=30 or not result:return
+        body,count=combined_forum_result(db,parent,child,now)
+    try:
+        member=await bot.get_chat_member(chat,owner)
+        if getattr(member,"status","")!="creator":return
+    except Exception:
+        log.warning("Scheduled quiz combined results owner check unavailable");return
+    with connection(path,True) as db:
+        if db.execute("SELECT 1 FROM scheduled_quiz_oneoffs WHERE key=?",(op,)).fetchone():return
+        db.execute("INSERT INTO scheduled_quiz_oneoffs VALUES(?,?)",(op,"sending"))
+    try:
+        msg=await bot.send_message(chat_id=chat,text=body,parse_mode="HTML",disable_web_page_preview=True)
+        if not getattr(msg,"message_id",None):raise RuntimeError("missing confirmation")
+        status="sent"
+        log.info("Scheduled quiz combined results confirmed: ranks=%d",count)
+    except Exception:
+        status="uncertain"
+        log.warning("Scheduled quiz combined results delivery unconfirmed")
+    with connection(path,True) as db:
+        db.execute("UPDATE scheduled_quiz_oneoffs SET status=? WHERE key=?",(status,op))
+
 async def worker(app,path,owner):
     # Only startup/replacement recovery; all claimed sends belong to this single worker.
     recover(path)
@@ -838,6 +905,7 @@ async def worker(app,path,owner):
     await announce_forum_pause_once(path,app.bot,owner)
     resume_forum_once(path,owner)
     recover_second_owner_once(path,owner)
+    await publish_combined_forum_once(path,app.bot,owner)
     while True:
         try:await send_one(path,app.bot,owner)
         except asyncio.CancelledError:raise
