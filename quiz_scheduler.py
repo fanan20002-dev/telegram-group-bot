@@ -727,10 +727,47 @@ def pause_forum_once(path,owner):
             delivered=db.execute("SELECT COUNT(*) FROM scheduled_quiz_items WHERE job_id=? AND status='sent' AND position>=0 AND poll_id IS NOT NULL",(batch,)).fetchone()[0]
             log.info("Scheduled quiz owner pause confirmed: batch=%s delivered=%d",batch,delivered)
 
+async def announce_forum_pause_once(path,bot,owner,now=None):
+    """Send the owner-requested pause notice once, only after the hold is durable."""
+    now=int(time.time() if now is None else now)
+    if not owner or now>=int(datetime(2027,1,2,0,0,tzinfo=timezone.utc).timestamp()):return
+    parent="44756a5b-bb8e-4582-9662-500a3c5f67c2"
+    child="baf765dd-1bec-40f1-b6f7-c5ac22007ce8"
+    operation=str(uuid.uuid5(uuid.NAMESPACE_URL,"durr-forum-owner-pause-notice-2027-01-02-0007"))
+    with connection(path) as db:
+        rows=db.execute("SELECT id,status,chat_id FROM scheduled_quiz_jobs WHERE owner_id=? AND id IN (?,?)",(owner,parent,child)).fetchall()
+        if not rows or not any(r["status"] in ("attention","cancelled") for r in rows):return
+        if any(r["status"] in ("active","waiting") for r in rows):return
+        chats={r["chat_id"] for r in rows}
+        if len(chats)!=1:return
+        chat=chats.pop()
+        if not allowed_group(db,chat) or not scope_allowed(db,chat):return
+        if db.execute("SELECT 1 FROM scheduled_quiz_oneoffs WHERE key=?",(operation,)).fetchone():return
+    try:
+        member=await bot.get_chat_member(chat,owner)
+        if getattr(member,"status","")!="creator":return
+    except Exception:
+        log.warning("Scheduled quiz owner pause notice reviewer unavailable");return
+    with connection(path,True) as db:
+        if db.execute("SELECT 1 FROM scheduled_quiz_oneoffs WHERE key=?",(operation,)).fetchone():return
+        if db.execute("SELECT 1 FROM scheduled_quiz_jobs WHERE id IN (?,?) AND status IN ('active','waiting')",(parent,child)).fetchone():return
+        db.execute("INSERT INTO scheduled_quiz_oneoffs VALUES(?,?)",(operation,"sending"))
+    try:
+        msg=await bot.send_message(chat_id=chat,text="📢 تم إيقاف المسابقة مؤقتًا لعدم اكتمال العدد المطلوب من المشاركين. نلتقي بكم في تحدٍّ جديد عند استئنافها، وشكرًا لحماسكم ومشاركتكم.")
+        if not getattr(msg,"message_id",None):raise RuntimeError("missing confirmation")
+        status="sent"
+        log.info("Scheduled quiz owner pause notice confirmed")
+    except Exception:
+        status="uncertain"
+        log.warning("Scheduled quiz owner pause notice not confirmed")
+    with connection(path,True) as db:
+        db.execute("UPDATE scheduled_quiz_oneoffs SET status=? WHERE key=?",(status,operation))
+
 async def worker(app,path,owner):
     # Only startup/replacement recovery; all claimed sends belong to this single worker.
     recover(path)
     pause_forum_once(path,owner)
+    await announce_forum_pause_once(path,app.bot,owner)
     while True:
         try:await send_one(path,app.bot,owner)
         except asyncio.CancelledError:raise
