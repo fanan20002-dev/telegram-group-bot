@@ -7,6 +7,8 @@ import asyncio
 from contextlib import contextmanager, closing
 from datetime import datetime, timezone
 import inspect
+import html
+import unicodedata
 import hashlib
 from urllib.parse import urlparse
 import json
@@ -40,6 +42,8 @@ CREATE TABLE IF NOT EXISTS scheduled_quiz_items(
  PRIMARY KEY(job_id,occurrence,position)
 );
 CREATE TABLE IF NOT EXISTS scheduled_quiz_oneoffs(key TEXT PRIMARY KEY,status TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS scheduled_quiz_scope(singleton INTEGER PRIMARY KEY CHECK(singleton=1),chat_id INTEGER);
+CREATE TABLE IF NOT EXISTS scheduled_quiz_announcements(job_id TEXT PRIMARY KEY,caption TEXT NOT NULL,photo TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS scheduled_quiz_votes(
  job_id TEXT NOT NULL, occurrence INTEGER NOT NULL, position INTEGER NOT NULL,
  user_id INTEGER NOT NULL, name TEXT NOT NULL, correct INTEGER NOT NULL,
@@ -101,11 +105,22 @@ def allowed_group(db, chat):
     return db.execute("""SELECT w.title FROM watched_groups w JOIN external_group_control e ON e.chat_id=w.chat_id
                          WHERE w.chat_id=? AND e.is_external=0 AND e.enabled=1 AND e.is_member=1""",(chat,)).fetchone()
 
+def scope_allowed(db,chat):
+    row=db.execute("SELECT chat_id FROM scheduled_quiz_scope WHERE singleton=1").fetchone()
+    return row is None or (row[0] is not None and int(row[0])==int(chat))
+
+def enable_forum_scope(db):
+    # This release is explicitly requested to limit scheduled contests to one forum.
+    # Fail closed until its identity and creator are verified, preserve prior records.
+    db.execute("INSERT OR IGNORE INTO scheduled_quiz_scope(singleton,chat_id) VALUES(1,NULL)")
+    db.commit()
+
 def catalog(path,owner):
     with connection(path) as db:
         groups=[{"id":str(r[0]),"title":r[1]} for r in db.execute("""SELECT w.chat_id,COALESCE(NULLIF(w.title,''),'قروب داخلي')
                  FROM watched_groups w JOIN external_group_control e ON e.chat_id=w.chat_id
                  WHERE e.is_external=0 AND e.enabled=1 AND e.is_member=1 ORDER BY w.title LIMIT 500""")]
+        groups=[g for g in groups if scope_allowed(db,int(g["id"]))]
         jobs=[]
         for row in db.execute("""SELECT j.id,j.title,j.chat_id,j.interval_sec,j.days,j.start_at,j.status,w.title group_title
           FROM scheduled_quiz_jobs j LEFT JOIN watched_groups w ON w.chat_id=j.chat_id
@@ -117,7 +132,7 @@ def catalog(path,owner):
             jobs.append(job)
         return {"groups":groups,"jobs":jobs,"preset":preset()}
 
-def create(path,owner,body,now=None):
+def create(path,owner,body,now=None,approved_announcement=None):
     now=int(time.time() if now is None else now)
     request_id=body.get("request_id")
     if not isinstance(request_id,str) or not re.fullmatch(r"[a-f0-9-]{36}",request_id):raise ValueError("معرّف الطلب غير صالح.")
@@ -140,7 +155,7 @@ def create(path,owner,body,now=None):
         if prev:
             if prev["owner_id"]!=owner:raise PermissionError
             return {"ok":True,"id":prev["id"],"already":True}
-        if not owner or not allowed_group(db,chat):raise PermissionError
+        if not owner or not allowed_group(db,chat) or not scope_allowed(db,chat):raise PermissionError
         if db.execute("SELECT 1 FROM scheduled_quiz_jobs WHERE chat_id=? AND status IN ('active','attention')",(chat,)).fetchone():
             raise ValueError("لهذا القروب جدولة قائمة؛ أوقفها أولًا.")
         if db.execute("SELECT COUNT(*) FROM scheduled_quiz_jobs WHERE status IN ('active','attention')").fetchone()[0]>=8:
@@ -148,6 +163,11 @@ def create(path,owner,body,now=None):
         ident=str(uuid.uuid4())
         db.execute("INSERT INTO scheduled_quiz_jobs VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                    (ident,request_id,owner,chat,title.strip(),json.dumps(questions,ensure_ascii=False),interval,days,start,"active",now))
+        if approved_announcement is not None:
+            caption,photo=approved_announcement
+            if not announcement or photo!="forum_midnight_announcement.jpg" or not isinstance(caption,str) or len(caption)>900 or not (PRESET.parent/photo).is_file():
+                raise ValueError("الإعلان المعتمد غير متاح.")
+            db.execute("INSERT INTO scheduled_quiz_announcements VALUES(?,?,?)",(ident,caption,photo))
         db.executemany("INSERT INTO scheduled_quiz_items(job_id,occurrence,position,due_at,status) VALUES(?,?,?,?,'queued')",
                        ((ident,d,k,start+d*86400+(0 if k==-1 else (k+int(announcement))*interval+(5 if k==len(questions) else 0))) for d in range(days) for k in range(-1 if announcement else 0,len(questions)+1)))
         return {"ok":True,"id":ident}
@@ -186,13 +206,13 @@ def claim(path,owner,now):
         if not db.execute("""SELECT 1 FROM scheduled_quiz_items i JOIN scheduled_quiz_jobs j ON j.id=i.job_id
             WHERE i.status='queued' AND j.status='active' AND i.due_at<=? LIMIT 1""",(now,)).fetchone():return None
     with connection(path,True) as db:
-        row=db.execute("""SELECT i.*,j.owner_id,j.chat_id,j.title,j.questions,j.interval_sec,j.status job_status
-            FROM scheduled_quiz_items i JOIN scheduled_quiz_jobs j ON j.id=i.job_id
+        row=db.execute("""SELECT i.*,j.owner_id,j.chat_id,j.title,j.questions,j.interval_sec,j.status job_status,a.caption custom_caption,a.photo custom_photo
+            FROM scheduled_quiz_items i JOIN scheduled_quiz_jobs j ON j.id=i.job_id LEFT JOIN scheduled_quiz_announcements a ON a.job_id=j.id
             WHERE i.status='queued' AND j.status='active' AND i.due_at<=?
             ORDER BY i.due_at,i.job_id,i.occurrence,i.position LIMIT 1""",(now,)).fetchone()
         if not row:return None
         key=(row["job_id"],row["occurrence"],row["position"])
-        if row["owner_id"]!=owner or not allowed_group(db,row["chat_id"]):
+        if row["owner_id"]!=owner or not allowed_group(db,row["chat_id"]) or not scope_allowed(db,row["chat_id"]):
             db.execute("UPDATE scheduled_quiz_jobs SET status='attention' WHERE id=?",(row["job_id"],))
             db.execute("UPDATE scheduled_quiz_items SET status='failed',error='القروب غير مخول حاليًا' WHERE job_id=? AND occurrence=? AND position=?",key)
             log.warning("Scheduled quiz stopped: batch=%s position=%s eligibility_or_late",row["job_id"],row["position"])
@@ -208,7 +228,7 @@ def claim(path,owner,now):
 def still_active(path,item,owner):
     with connection(path) as db:
         r=db.execute("SELECT status,owner_id FROM scheduled_quiz_jobs WHERE id=?",(item["job_id"],)).fetchone()
-        return bool(r and r[0]=="active" and r[1]==owner and allowed_group(db,item["chat_id"]))
+        return bool(r and r[0]=="active" and r[1]==owner and allowed_group(db,item["chat_id"]) and scope_allowed(db,item["chat_id"]))
 
 def finish(path,item,status,now,error="",poll_id=None,message_id=None,retry=None):
     key=(item["job_id"],item["occurrence"],item["position"])
@@ -319,7 +339,13 @@ async def send_one(path,bot,owner,now=None):
                     message_text+="\n".join(f"{n}. {r['name']} — {r['score']}/{len(qs)}" for n,r in enumerate(top,1))
                     message_text+="\n\n🎉 مبروك للأوائل وشكرًا لجميع المشاركين."
                 else:message_text+="لم تُسجّل أي إجابات للمسابقة."
-            message=await bot.send_message(chat_id=item["chat_id"],text=message_text)
+            if item["position"]==-1 and item.get("custom_photo")=="forum_midnight_announcement.jpg":
+                caption=html.escape(item["custom_caption"])
+                caption=re.sub(r"\*\*([^*]+)\*\*",r"<b>\1</b>",caption)
+                with open(PRESET.parent/item["custom_photo"],"rb") as photo:
+                    message=await bot.send_photo(chat_id=item["chat_id"],photo=photo,caption=caption,parse_mode="HTML")
+            else:
+                message=await bot.send_message(chat_id=item["chat_id"],text=message_text)
             mid=getattr(message,"message_id",None)
             if not mid:raise RuntimeError("missing announcement confirmation")
             finish(path,item,"sent",max(now,math.ceil(time.time())),message_id=mid)
@@ -383,7 +409,10 @@ async def worker(app,path,owner):
         except sqlite3.Error:delay=5
         await asyncio.sleep(delay)
 
-def resolve_test_group(conn, fingerprint):
+def title_key(value):
+    return " ".join("".join(c if unicodedata.category(c)[0] in ("L","N") else " " for c in str(value or "")).split()).replace("ة","ه")
+
+def resolve_test_group(conn, fingerprint, expected_title="تجربه"):
     """Match the owner's supplied invite without storing or logging the raw link.
     If unavailable in the bot's link directory, accept only one exact title across
     known active groups, provided that group is internal. Never guess another group.
@@ -409,7 +438,7 @@ def resolve_test_group(conn, fingerprint):
         chat=next(iter(matches))
         return chat if allowed_group(conn,chat) else None
     def title_matches(value):
-        return int(" ".join(str(value or "").split()).replace("ة","ه")=="تجربه")
+        return int(title_key(value)==title_key(expected_title))
     conn.create_function("scheduled_test_title_matches",1,title_matches)
     names=conn.execute("""SELECT DISTINCT e.chat_id,e.is_external FROM external_group_control e
         LEFT JOIN watched_groups w ON w.chat_id=e.chat_id
@@ -508,6 +537,55 @@ async def end_test_once(path,bot,owner,now=None):
     with connection(path,True) as conn:
         conn.execute("UPDATE scheduled_quiz_oneoffs SET status=? WHERE key=?",(status,operation))
     return status
+
+FORUM_ANNOUNCEMENT_APPROVED = False
+FORUM_START = int(datetime(2027,1,1,21,0,tzinfo=timezone.utc).timestamp())
+FORUM_CAPTION = (
+    "🏆 **تحدّي الأبطال | مسابقة ثقافية** 🏆\n━━━━━━━━━━━━━━\n"
+    "هل أنت مستعد لاختبار معلوماتك؟\n\n"
+    "📚 **٣٠ سؤالًا متنوعًا**\n⏱️ **٣٠ ثانية لكل سؤال**\n"
+    "🎖️ **تكريم أصحاب المراكز الخمسة الأولى**\n\n"
+    "📍 ملتقى الابتكار الطلابي\n🕛 **الساعة 12:00 ص | منتصف الليل**\n"
+    "السبت 02/01/2027م\n\n"
+    "🔥 المعرفة سرعة، والتحدي للأذكياء!\n━━━━━━━━━━━━━━\n"
+    "🛡️ درع القروبات | حماية وخدمات\n\n"
+    "المشاركة غير مجهولة؛ تُعلن أسماء الأوائل. يبدأ أول سؤال بعد ٣٠ ثانية."
+)
+
+async def bind_forum_and_register(path,bot,owner,now=None):
+    """Owner confined scheduled competitions to the single Innovation Forum."""
+    now=int(time.time() if now is None else now)
+    if not owner:return "no_owner"
+    with connection(path,True) as conn:
+        conn.execute("INSERT OR IGNORE INTO scheduled_quiz_scope(singleton,chat_id) VALUES(1,NULL)")
+        row=conn.execute("SELECT chat_id FROM scheduled_quiz_scope WHERE singleton=1").fetchone()
+        chat=row[0] if row[0] is not None else resolve_test_group(conn,
+                "aa44ae9756ee008e278c2fa6100576332c53e00926cca1e0c5c0da4d20f91747",
+                "ملتقى الابتكار الطلابي👥")
+        if chat is None or not allowed_group(conn,chat):return "no_unique_internal_forum"
+    try:
+        creator=await bot.get_chat_member(chat,owner)
+        if getattr(creator,"status","")!="creator":return "forum_owner_unverified"
+        bot_member=await bot.get_chat_member(chat,bot.id)
+        if getattr(bot_member,"status","") not in ("administrator","creator"):return "forum_bot_not_admin"
+    except Exception:return "forum_verification_unavailable"
+    with connection(path,True) as conn:
+        if not allowed_group(conn,chat):return "forum_not_active"
+        conn.execute("UPDATE scheduled_quiz_scope SET chat_id=? WHERE singleton=1 AND (chat_id IS NULL OR chat_id=?)",(chat,chat))
+        if not scope_allowed(conn,chat):return "forum_binding_conflict"
+    if not FORUM_ANNOUNCEMENT_APPROVED:return "forum_bound_waiting_approval"
+    key=str(uuid.uuid5(uuid.NAMESPACE_URL,"durr-forum-quiz-2027-01-02-midnight"))
+    with connection(path) as conn:
+        row=conn.execute("SELECT id,status FROM scheduled_quiz_jobs WHERE request_id=? AND owner_id=?",(key,owner)).fetchone()
+        if row:return "forum_midnight_already_"+row["status"]
+    if now+5>FORUM_START:return "forum_midnight_expired"
+    try:
+        result=create(path,owner,{"request_id":key,"chat":str(chat),"title":"تحدّي الأبطال | مسابقة ثقافية",
+            "questions":preset(),"interval":30,"days":1,"start_at":FORUM_START,"announcement":True},now,
+            approved_announcement=(FORUM_CAPTION,"forum_midnight_announcement.jpg"))
+    except (ValueError,PermissionError,sqlite3.Error):return "forum_midnight_blocked"
+    log.info("Scheduled quiz forum midnight registered: batch=%s UTC=%s",result["id"],datetime.fromtimestamp(FORUM_START,timezone.utc).isoformat())
+    return "forum_midnight_scheduled"
 
 def api(path,owner,route,body):
     if route=="catalog":return catalog(path,owner)

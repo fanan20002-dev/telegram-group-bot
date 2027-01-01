@@ -11,10 +11,13 @@ import uuid
 import quiz_scheduler as q
 
 class FakeBot:
-    def __init__(self): self.events=[];self.status="creator";self.fail=None
+    def __init__(self): self.events=[];self.status="creator";self.fail=None;self.id=321
     async def get_chat_member(self,chat,owner):return NS(status=self.status)
     async def send_message(self,**kwargs):
         self.events.append(("message",kwargs))
+        return NS(message_id=len(self.events))
+    async def send_photo(self,**kwargs):
+        self.events.append(("photo",dict(kwargs,photo=kwargs["photo"].read())))
         return NS(message_id=len(self.events))
     async def send_poll(self,correct_option_ids=None,allows_revoting=None,**kwargs):
         if self.fail:raise self.fail
@@ -137,6 +140,31 @@ class Tests(unittest.TestCase):
         self.assertFalse(self.send(bot,self.now+100))
         self.assertEqual(asyncio.run(q.end_test_once(self.path,bot,self.owner,self.now+41)),"already_stopped_results_confirmed")
         self.assertEqual(len(bot.events),3)
+    def test_forum_scope_and_exact_midnight_only_with_approval(self):
+        with q.connection(self.path,True) as db:
+            db.execute("UPDATE watched_groups SET title='ملتقى الابتكار الطلابي👥' WHERE chat_id=-1")
+            db.execute("INSERT INTO watched_groups VALUES(-4,'قروب آخر')")
+            db.execute("INSERT INTO external_group_control VALUES(-4,0,1,1)")
+        with closing(sqlite3.connect(self.path)) as db:q.enable_forum_scope(db)
+        self.assertEqual(q.catalog(self.path,self.owner)["groups"],[])
+        bot=FakeBot()
+        self.assertEqual(asyncio.run(q.bind_forum_and_register(self.path,bot,self.owner,self.now)),"forum_bound_waiting_approval")
+        self.assertEqual(q.catalog(self.path,self.owner)["groups"],[{"id":"-1","title":"ملتقى الابتكار الطلابي👥"}])
+        self.assertEqual(q.catalog(self.path,self.owner)["jobs"],[])
+        with self.assertRaises(PermissionError):q.create(self.path,self.owner,self.body("-4"),self.now)
+        preset_path=Path(self.tmp.name)/"quiz_general_30.json";preset_path.write_text(q.PRESET.read_text())
+        (preset_path.parent/"forum_midnight_announcement.jpg").write_bytes(b"fixture")
+        with patch.object(q,"FORUM_ANNOUNCEMENT_APPROVED",True),patch.object(q,"PRESET",preset_path):
+            self.assertEqual(asyncio.run(q.bind_forum_and_register(self.path,bot,self.owner,self.now)),"forum_midnight_scheduled")
+            self.assertEqual(asyncio.run(q.bind_forum_and_register(self.path,bot,self.owner,self.now)),"forum_midnight_already_active")
+            jobs=q.catalog(self.path,self.owner)["jobs"];self.assertEqual(len(jobs),1)
+            self.assertEqual(jobs[0]["start_at"],q.FORUM_START)
+            self.assertFalse(self.send(bot,q.FORUM_START-1));self.assertTrue(self.send(bot,q.FORUM_START))
+            self.assertEqual(bot.events[-1][0],"photo")
+            self.assertIn("منتصف الليل",bot.events[-1][1]["caption"])
+            self.assertEqual(bot.events[-1][1]["chat_id"],-1)
+            self.assertFalse(self.send(bot,q.FORUM_START+29));self.assertTrue(self.send(bot,q.FORUM_START+30))
+            self.assertEqual(bot.events[-1][0],"poll")
     def test_daily_repeat_and_delayed_next(self):
         body=self.body();body["days"]=2;body["announcement"]=False
         a=q.create(self.path,self.owner,body,self.now);bot=FakeBot()

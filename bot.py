@@ -21116,6 +21116,8 @@ async def scheduled_quiz_worker(app):
         try:
             status=await quiz_scheduler.end_test_once(DB_PATH,app.bot,OWNER_ID)
             log.info("Scheduled quiz test end status: %s",status)
+            forum_status=await quiz_scheduler.bind_forum_and_register(DB_PATH,app.bot,OWNER_ID)
+            log.info("Scheduled quiz forum status: %s",forum_status)
         except Exception:
             log.exception("Scheduled quiz test registration failed")
     await quiz_scheduler.worker(app,DB_PATH,OWNER_ID)
@@ -21915,6 +21917,7 @@ def main():
     from telegram.ext import TypeHandler
     usage_stats.install(db)
     quiz_scheduler.install(db)
+    quiz_scheduler.enable_forum_scope(db)
     group_memory.install(db)
     group_memory.register(app,DB_PATH)
     usage_observer = usage_stats.observer(DB_PATH, set(command_handlers) | set(LOCK_MAP) | {"cancel"}, is_direct_bot_call)
