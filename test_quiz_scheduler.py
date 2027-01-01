@@ -166,11 +166,14 @@ class Tests(unittest.TestCase):
             jobs=q.catalog(self.path,self.owner)["jobs"];self.assertEqual(len(jobs),1)
             self.assertEqual(jobs[0]["start_at"],q.FORUM_START)
             self.assertFalse(self.send(bot,q.FORUM_AFTERNOON_AT-1))
-            self.assertTrue(self.send(bot,q.FORUM_AFTERNOON_AT))
+            with patch.dict("os.environ",{"DURR_FORUM_AFTERNOON_WELCOME_NAME":"🎊 『 عضوة & اختبار 』 🎊"}):
+                self.assertTrue(self.send(bot,q.FORUM_AFTERNOON_AT))
             self.assertEqual(bot.events[-1][0],"message")
             self.assertEqual(bot.events[-1][1]["chat_id"],-1)
             self.assertIn("12:00 ص",bot.events[-1][1]["text"])
             self.assertIn("٩ مساءً",bot.events[-1][1]["text"])
+            self.assertIn("🎊 『 عضوة &amp; اختبار 』 🎊",bot.events[-1][1]["text"])
+            self.assertIn("مساعدةً لمالك ملتقى الابتكار الطلابي",bot.events[-1][1]["text"])
             self.assertEqual(len(bot.events),1)
             self.assertFalse(self.send(bot,q.FORUM_AFTERNOON_AT+1))
             self.assertFalse(self.send(bot,q.FORUM_ANNOUNCE_AT-1));self.assertTrue(self.send(bot,q.FORUM_ANNOUNCE_AT))
@@ -199,11 +202,13 @@ class Tests(unittest.TestCase):
             asset=q.announcement_asset_path(self.path,"forum_midnight_announcement.jpg");asset.parent.mkdir();asset.write_bytes(b"fixture")
             self.assertEqual(asyncio.run(q.bind_forum_and_register(self.path,bot,self.owner,self.now)),"forum_midnight_scheduled")
             jobs=q.catalog(self.path,self.owner)["jobs"];ident=jobs[0]["id"]
-            # Simulate already registered live job before the afternoon revision.
-            with q.connection(self.path,True) as db:db.execute("DELETE FROM scheduled_quiz_items WHERE job_id=? AND position=-3",(ident,))
+            # Simulate the earlier deployed 2 PM reminder before the owner advanced it.
+            with q.connection(self.path,True) as db:db.execute("UPDATE scheduled_quiz_items SET due_at=? WHERE job_id=? AND position=-3",(q.FORUM_AFTERNOON_OLD_AT,ident))
             self.assertEqual(asyncio.run(q.bind_forum_and_register(self.path,bot,self.owner,self.now)),"forum_midnight_already_active")
             self.assertEqual(asyncio.run(q.bind_forum_and_register(self.path,bot,self.owner,self.now)),"forum_midnight_already_active")
             self.assertEqual(len(q.catalog(self.path,self.owner)["jobs"]),1)
+            with q.connection(self.path) as db:
+                self.assertEqual(db.execute("SELECT due_at FROM scheduled_quiz_items WHERE job_id=? AND position=-3",(ident,)).fetchone()[0],q.FORUM_AFTERNOON_AT)
             self.assertEqual(q.claim(self.path,self.owner,q.FORUM_AFTERNOON_AT)["position"],-3)
             q.recover(self.path)
             self.assertFalse(self.send(bot,q.FORUM_AFTERNOON_AT+1))
