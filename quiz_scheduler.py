@@ -584,8 +584,16 @@ async def send_one(path,bot,owner,now=None):
             text=("📣 <b>تنبيه | ملتقى الابتكار الطلابي</b>\n"
                   "استعدوا الليلة لمسابقتَي تحدّي الأبطال! 🏆\n"
                   "المسابقة الأولى الساعة <b>12:00 ص</b> (منتصف الليل)، والثانية بعدها بـ١٠ دقائق من انتهاء الأولى.\n"
-                  "انتظروا الإعلان الكامل الساعة ٩ مساءً، وبالتوفيق للجميع.\n\n"
-                  "🛡️ درع القروبات | حماية وخدمات")
+                  "انتظروا الإعلان الكامل الساعة ٩ مساءً، وبالتوفيق للجميع.\n\n")
+            # The owner's selected group-only name is in private service configuration,
+            # not in the public GitHub repository.
+            welcome_name=os.environ.get("DURR_FORUM_AFTERNOON_WELCOME_NAME","").strip()
+            if welcome_name and len(welcome_name)<=80:
+                text+=("✨ <b>تهنئة وترحيب</b>\n"
+                       f"نبارك للأخت <b>{html.escape(welcome_name)}</b> "
+                       "صدور قرار تعيينها مساعدةً لمالك ملتقى الابتكار الطلابي. "
+                       "نسعد بانضمامها لفريق الإدارة، ونتمنى لها التوفيق والسداد في مهامها الجديدة. 🌷\n\n")
+            text+="🛡️ درع القروبات | حماية وخدمات"
             message=await bot.send_message(chat_id=item["chat_id"],text=text,parse_mode="HTML",disable_web_page_preview=True)
             mid=getattr(message,"message_id",None)
             if not mid:raise RuntimeError("missing reminder confirmation")
@@ -892,7 +900,8 @@ async def bind_forum_and_register(path,bot,owner,now=None):
         row=conn.execute("SELECT id,status FROM scheduled_quiz_jobs WHERE request_id=? AND owner_id=?",(key,owner)).fetchone()
     if row:
         reminder=register_afternoon_reminder(path,owner,chat,key,now)
-        log.info("Scheduled quiz afternoon reminder status: %s",reminder)
+        log.info("Scheduled quiz afternoon reminder status: %s; welcome_configured=%s",reminder,
+                 bool(0<len(os.environ.get("DURR_FORUM_AFTERNOON_WELCOME_NAME","").strip())<=80))
         return "forum_midnight_already_"+row["status"]
     if now+5>FORUM_ANNOUNCE_AT:return "forum_announcement_window_expired"
     try:
