@@ -35,3 +35,18 @@ def test_internal_only_and_never_retry_uncertain():
         assert dict(conn.execute("SELECT chat_id,status FROM staff_hierarchy_receipts"))=={-6:"skipped",-2:"unknown",-1:"sent"}
     with patch.object(h,"now",return_value=h.START+timedelta(minutes=1)),patch.dict(h.os.environ,{"DURR_INTERNAL_STAFF_HIERARCHY_BODY":"<b>Test private body</b>"}),patch.object(h.asyncio,"sleep",AsyncMock()):
         asyncio.run(run())
+
+
+def test_correct_heading_edits_existing_only():
+    async def run():
+        conn=db();b=Bot();b.edit_message_text=AsyncMock(return_value=N(message_id=5))
+        await h._publish(b,conn)
+        assert len(b.sent)==2
+        await h.edit_heading(b,conn);await h.edit_heading(b,conn)
+        assert len(b.sent)==2
+        b.edit_message_text.assert_awaited_once()
+        assert b.edit_message_text.await_args.kwargs["chat_id"]==-1
+        assert b.edit_message_text.await_args.kwargs["message_id"]==5
+        assert "<b>المشرف العام</b>" in b.edit_message_text.await_args.kwargs["text"]
+    with patch.object(h,"now",return_value=h.START+timedelta(minutes=1)),patch.dict(h.os.environ,{"DURR_INTERNAL_STAFF_HIERARCHY_BODY":"<b>المشرف العام</b>"}),patch.object(h.asyncio,"sleep",AsyncMock()):
+        asyncio.run(run())
