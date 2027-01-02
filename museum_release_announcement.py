@@ -75,6 +75,10 @@ async def publish(bot, db):
         from staff_thanks_notice import publish as publish_staff_thanks
         await publish_staff_thanks(bot, db)
 
+    if _dt(2027,1,2,8,13,tzinfo=timezone.utc) <= _utc() < _dt(2027,1,2,9,30,tzinfo=timezone.utc):
+        from academic_news_announcement import publish_month
+        await publish_month(bot, db)
+
 
 async def _publish(bot, db):
     if _utc() >= EXPIRES:
