@@ -50,3 +50,20 @@ def test_correct_heading_edits_existing_only():
         assert "<b>المشرف العام</b>" in b.edit_message_text.await_args.kwargs["text"]
     with patch.object(h,"now",return_value=h.START+timedelta(minutes=1)),patch.dict(h.os.environ,{"DURR_INTERNAL_STAFF_HIERARCHY_BODY":"<b>المشرف العام</b>"}),patch.object(h.asyncio,"sleep",AsyncMock()):
         asyncio.run(run())
+
+    
+def test_new_roster_revision_edits_previously_corrected_post():
+    async def run():
+        conn=db();b=Bot();b.edit_message_text=AsyncMock(return_value=N(message_id=5))
+        await h._publish(b,conn)
+        conn.execute("CREATE TABLE staff_hierarchy_edit_receipts(run TEXT,chat_id INTEGER,status TEXT,PRIMARY KEY(run,chat_id))")
+        conn.execute("INSERT INTO staff_hierarchy_edit_receipts VALUES('staff-hierarchy-heading-20270102T111729Z',-1,'edited')")
+        conn.commit()
+        await h.edit_heading(b,conn);await h.edit_heading(b,conn)
+        assert len(b.sent)==2
+        b.edit_message_text.assert_awaited_once()
+        assert b.edit_message_text.await_args.kwargs["message_id"]==5
+        assert dict(conn.execute("SELECT run,status FROM staff_hierarchy_edit_receipts WHERE chat_id=-1"))=={
+            "staff-hierarchy-heading-20270102T111729Z":"edited",h.EDIT_RUN:"edited"}
+    with patch.object(h,"now",return_value=h.START+timedelta(minutes=1)),patch.dict(h.os.environ,{"DURR_INTERNAL_STAFF_HIERARCHY_BODY":"<b>المشرف العام</b>\nTest roster revision"}),patch.object(h.asyncio,"sleep",AsyncMock()):
+        asyncio.run(run())
