@@ -1492,6 +1492,25 @@ def is_deputy_owner(uid):
     ).fetchone())
 
 
+def can_view_owner_usage(uid):
+    """Aggregate global usage: primary owner or a current deputy explicitly granted by that owner."""
+    if is_owner(uid):
+        return True
+    return is_deputy_owner(uid) and bool(db.execute(
+        "SELECT 1 FROM staff_capabilities WHERE user_id=? AND capability='owner_usage_weekly' AND chat_id=0 AND granted_by=? LIMIT 1",
+        (uid,OWNER_ID)).fetchone())
+
+
+def owner_usage_access_markup():
+    rows=[]
+    for target,name,username in db.execute("SELECT user_id,display_name,username FROM deputy_owners ORDER BY user_id").fetchall()[:50]:
+        granted=can_view_owner_usage(target)
+        label=(name or ("@"+username if username else "نائب المالك"))[:55]
+        rows.append([InlineKeyboardButton(("✅ " if granted else "⬜ ")+label,callback_data=f"owner_usage_grant:{target}:{0 if granted else 1}")])
+    rows.append([InlineKeyboardButton("⬅️ الإحصائية",callback_data="owner_usage_weekly")])
+    return InlineKeyboardMarkup(rows)
+
+
 def is_delegated_owner(uid):
     """المالك المفوّض فقط؛ نائب المالك رتبة مستقلة ولا يرث صلاحيات المفوّض تلقائيًا."""
     return is_owner(uid) or bool(db.execute(
@@ -3356,6 +3375,8 @@ def panel_markup(uid):
             deputy_rows.append([InlineKeyboardButton("━━ 📊 المتابعة والتقارير ━━", callback_data="noop")])
         if deputy_allowed("stats"):
             deputy_rows.append([InlineKeyboardButton("📊 الإحصائيات", callback_data="statistics")])
+        if can_view_owner_usage(uid):
+            deputy_rows.append([InlineKeyboardButton("📊 إحصائية مستخدمي البوت", callback_data="owner_usage_weekly")])
         if deputy_allowed("logs"):
             deputy_rows.append([InlineKeyboardButton("📋 سجل المخالفات والعمليات", callback_data="logs")])
         if deputy_allowed("stats"):
@@ -3489,6 +3510,7 @@ def panel_markup(uid):
          InlineKeyboardButton("🔓 فتح الرسائل", callback_data="allmsg_open:unlock")],
 
         [InlineKeyboardButton("━━ 📊 المتابعة والتقارير ━━", callback_data="noop")],
+        [InlineKeyboardButton("📊 إحصائية مستخدمي البوت", callback_data="owner_usage_weekly")],
         [InlineKeyboardButton("📊 الإحصائيات", callback_data="statistics"),
          InlineKeyboardButton("📋 سجل المخالفات والعمليات", callback_data="logs")],
         [InlineKeyboardButton("🩺 صحة البوت", callback_data="health"),
@@ -17224,6 +17246,7 @@ async def _callback_impl(update, context):
         if target_uid == OWNER_ID:
             await safe_callback_answer(q, "لا يمكن عزل المالك الأساسي.", show_alert=True); return
         db.execute("DELETE FROM deputy_owners WHERE user_id=?", (target_uid,))
+        db.execute("DELETE FROM staff_capabilities WHERE user_id=? AND capability='owner_usage_weekly'",(target_uid,))
         db.execute("DELETE FROM staff_capabilities WHERE user_id=?", (target_uid,))
         db.execute("DELETE FROM staff_capability_denials WHERE user_id=?", (target_uid,))
         db.commit()
@@ -19297,6 +19320,46 @@ async def _callback_impl(update, context):
 
 
 
+    if data == "owner_usage_weekly":
+        chat=update.effective_chat
+        if not can_view_owner_usage(uid) or not chat or chat.type != ChatType.PRIVATE or chat.id != uid:
+            await safe_callback_answer(q, "هذه الإحصائية للمالك أو النائب المخوّل في الخاص فقط.", show_alert=True)
+            return
+        try:
+            snapshot=await asyncio.to_thread(usage_stats.weekly_snapshot, DB_PATH)
+            report=usage_stats.owner_report(snapshot)
+        except Exception:
+            report="تعذر تحميل إحصائية الاستخدام مؤقتًا."
+        rows=[[InlineKeyboardButton("🔄 عرض آخر إحصائية", callback_data="owner_usage_weekly")]]
+        if is_owner(uid):
+            rows.append([InlineKeyboardButton("🔐 صلاحية اطلاع النائب",callback_data="owner_usage_access")])
+        rows.append([InlineKeyboardButton("⬅️ الرئيسية", callback_data="home")])
+        await q.edit_message_text(report, reply_markup=InlineKeyboardMarkup(rows))
+        return
+
+    if data == "owner_usage_access" or data.startswith("owner_usage_grant:"):
+        chat=update.effective_chat
+        if not is_owner(uid) or not chat or chat.type != ChatType.PRIVATE or chat.id != uid:
+            await safe_callback_answer(q,"منح وسحب هذه الصلاحية للمالك الأساسي في الخاص فقط.",show_alert=True)
+            return
+        if data.startswith("owner_usage_grant:"):
+            try:
+                _,target_raw,value=data.split(":")
+                target=int(target_raw)
+                if target==OWNER_ID or not is_deputy_owner(target) or value not in ("0","1"):
+                    raise ValueError()
+            except (ValueError,TypeError):
+                await safe_callback_answer(q,"النائب أو الطلب غير صالح.",show_alert=True);return
+            if value=="1":
+                db.execute("INSERT OR REPLACE INTO staff_capabilities(user_id,capability,chat_id,granted_by,granted_at) VALUES(?,?,?,?,?)",
+                           (target,"owner_usage_weekly",0,uid,now()))
+            else:
+                db.execute("DELETE FROM staff_capabilities WHERE user_id=? AND capability='owner_usage_weekly' AND chat_id=0",(target,))
+            db.commit()
+            log_action(0,uid,"owner_usage_permission_changed",f"target={target}; grant={value}")
+        await q.edit_message_text("🔐 صلاحية الاطلاع على إحصائية مستخدمي البوت\nالمالك فقط يمنح أو يسحب هذه الصلاحية عن النائب. اضغط اسمه للتبديل.",reply_markup=owner_usage_access_markup())
+        return
+
     if data == "statistics":
         if not (is_owner(uid) or is_delegated_owner(uid) or is_general_manager(uid) or is_protection_manager(uid) or can_use_capability(uid, "stats")):
             await q.edit_message_text("⛔ ليس لديك صلاحية الإحصائيات."); return
@@ -21062,6 +21125,10 @@ async def daily_system_audit_worker(app):
         repairs = []
         status = "ok"
         try:
+            try:
+                await asyncio.to_thread(usage_stats.weekly_snapshot, DB_PATH)
+            except Exception:
+                log.warning("Weekly usage snapshot deferred")
             # SQLite integrity and safe maintenance.
             integrity_rows = db.execute("PRAGMA quick_check").fetchall()
             integrity = [str(row[0]) for row in integrity_rows]

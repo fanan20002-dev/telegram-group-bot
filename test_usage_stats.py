@@ -86,3 +86,65 @@ class UsageTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+
+def test_weekly_scope_snapshot_deduplicates_and_preserves_history():
+    import tempfile
+    with tempfile.TemporaryDirectory() as folder:
+        path=str(Path(folder)/'usage.sqlite')
+        with sqlite3.connect(path) as db:
+            db.executescript("CREATE TABLE external_group_control(chat_id INTEGER PRIMARY KEY,is_external INTEGER,is_member INTEGER,enabled INTEGER); INSERT INTO external_group_control VALUES(-1,0,1,1),(-2,1,1,1),(-3,1,1,0),(-4,1,1,1);")
+            stats.install(db)
+        for uid in (1,2,3,4):stats.visit(path,uid)
+        for uid,kind,cid in [(1,'private',1),(1,'group',-1),(1,'group',-2),(1,'group',-4),(2,'group',-2),(3,'group',-3),(3,'group',-999),(4,'private',4),(4,'private',4)]:
+            stats.remember_scope(path,uid,kind,cid)
+        t=2000000000
+        s=stats.weekly_snapshot(path,t)
+        assert (s['total'],s['private'],s['internal'],s['external'],s['external_groups'])==(4,2,1,2,2)
+        stats.visit(path,5);stats.remember_scope(path,5,'group',-2)
+        assert stats.weekly_snapshot(path,t+1)==s
+        new=stats.weekly_snapshot(path,t+stats.WEEK)
+        assert (new['total'],new['external'])==(5,3)
+        assert new['checked_at']==t+stats.WEEK
+        report=stats.owner_report(new);assert 'القروبات الخارجية: 3' in report and '█' in report
+        assert 'مخطط' not in report or 'القروبات' in report
+
+
+def test_owner_usage_callback_private_gate():
+    import ast
+    source=Path("bot.py").read_text()
+    tree=ast.parse(source)
+    fn=next(x for x in tree.body if isinstance(x,ast.AsyncFunctionDef) and x.name=="_callback_impl")
+    branch=next(x for x in fn.body if isinstance(x,ast.If) and ast.unparse(x.test)=='data == "owner_usage_weekly"'.replace('"',"'"))
+    stub=ast.parse("async def invoke(update,q,uid,data):\n    pass\n").body[0]
+    stub.body=[branch]
+    ast.fix_missing_locations(stub)
+    seen=[]
+    async def answer(q,*a,**kw):seen.append("blocked")
+    async def edit(text,**kw):seen.append(text)
+    async def to_thread(fn,*a):return {"fixture":True}
+    ns={"ChatType":SimpleNamespace(PRIVATE="private"),"is_owner":lambda u:u==123,"can_view_owner_usage":lambda u:u in (123,456),"safe_callback_answer":answer,
+        "usage_stats":SimpleNamespace(weekly_snapshot=lambda p:{},owner_report=lambda s:"aggregate only"),
+        "asyncio":SimpleNamespace(to_thread=to_thread),"DB_PATH":"unused",
+        "InlineKeyboardMarkup":lambda x:x,"InlineKeyboardButton":lambda *a,**kw:(a,kw)}
+    exec(compile(ast.Module(body=[stub],type_ignores=[]),"fixture","exec"),ns)
+    for uid,kind,cid,expected in [(222,"private",222,"blocked"),(123,"group",-1,"blocked"),(123,"private",222,"blocked"),(123,"private",123,"aggregate only"),(456,"private",456,"aggregate only"),(456,"group",-1,"blocked")]:
+        asyncio.run(ns["invoke"](SimpleNamespace(effective_chat=SimpleNamespace(type=kind,id=cid)),SimpleNamespace(edit_message_text=edit),uid,"owner_usage_weekly"))
+        assert seen[-1]==expected
+
+
+def test_usage_grant_requires_current_deputy_and_primary_owner():
+    import ast
+    tree=ast.parse(Path("bot.py").read_text())
+    fn=next(x for x in tree.body if isinstance(x,ast.FunctionDef) and x.name=="can_view_owner_usage")
+    db=sqlite3.connect(":memory:")
+    db.executescript("CREATE TABLE staff_capabilities(user_id INTEGER, capability TEXT, chat_id INTEGER, granted_by INTEGER); INSERT INTO staff_capabilities VALUES(456,'owner_usage_weekly',0,123),(789,'owner_usage_weekly',0,999),(222,'stats',0,123),(333,'owner_usage_weekly',-1,123);")
+    deputies={456,789,222,333}
+    ns={"db":db,"OWNER_ID":123,"is_owner":lambda u:u==123,"is_deputy_owner":lambda u:u in deputies}
+    exec(compile(ast.Module(body=[fn],type_ignores=[]),"fixture","exec"),ns)
+    assert ns["can_view_owner_usage"](123)
+    assert ns["can_view_owner_usage"](456)
+    for u in (789,222,333,444):assert not ns["can_view_owner_usage"](u)
+    deputies.remove(456)
+    assert not ns["can_view_owner_usage"](456)
+    db.close()

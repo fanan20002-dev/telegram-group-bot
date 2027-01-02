@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163b35">
+<title>ذاكر بذكاء | درع القروبات</title>
+<link rel="stylesheet" href="/apps/navigation.css?v=1"><link rel="stylesheet" href="/study/style.css?v=1">
+<script defer src="https://telegram.org/js/telegram-web-app.js"></script><script defer src="/apps/navigation.js?v=1"></script>
+<script defer src="/study/engine.js?v=1"></script><script defer src="/study/main.js?v=1"></script>
+</head>
+<body><main class="shell">
+<nav class="apps-nav"><a class="apps-back" href="/apps/" data-apps-back><span aria-hidden="true">→</span> العودة للتطبيقات</a></nav>
+<header class="hero"><div><small>درع القروبات • أدوات الطالب</small><h1>🧠 ذاكر بذكاء</h1><p>معلوماتك، بطاقاتك، وتقدّمك في مكان واحد.</p></div><span class="badge">على جهازك</span></header>
+<div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+<section class="stats" aria-label="تقدّمي"><article><span>بطاقاتي</span><b id="total">٠</b></article><article><span>مراجعة اليوم</span><b id="due">٠</b></article><article><span>إتقاني</span><b id="accuracy">—</b></article></section>
+<nav class="tabs" aria-label="الأقسام"><button data-view="home" aria-selected="true">الرئيسية</button><button data-view="create" aria-selected="false">إضافة</button><button data-view="cards" aria-selected="false">البطاقات</button><button data-view="progress" aria-selected="false">التقدّم</button></nav>
+<section data-panel="home" id="homePanel">
+<div class="panel"><h2>📚 مجموعاتي</h2><label for="deck">اختر المادة أو المجموعة</label><select id="deck"></select><div class="row"><button id="deckAdd" class="secondary">＋ مجموعة جديدة</button><button id="deckRename" class="secondary">تعديل الاسم</button><button id="deckDelete" class="danger">حذف المجموعة</button></div><div id="deckEditor" hidden><label for="deckName">اسم المجموعة</label><input id="deckName" maxlength="80"><div class="row"><button id="deckSave" class="primary">حفظ</button><button id="deckCancel">إلغاء</button></div></div></div>
+<div class="panel emphasis"><h2>جاهز للمراجعة؟</h2><p id="deckInfo"></p><div class="row"><button id="review" class="primary">مراجعة المستحقّة</button><button id="allReview">مراجعة الكل</button></div><button id="quiz" class="gold wide">اختبر نفسك • اختيارات</button><p class="muted">الأسئلة مولّدة من بطاقاتك فقط. لا تُرسل ملاحظاتك إلى خادم البوت.</p></div>
+<div class="panel"><h2>كيف تبدأ؟</h2><ol><li>أنشئ مجموعة باسم المادة.</li><li>الصق الملخص أو أضف سؤالًا وجوابًا.</li><li>راجع البطاقات واقبلها، ثم اختبر نفسك.</li></ol></div>
+</section>
+<section data-panel="create" hidden>
+<div class="panel"><h2>✍️ بطاقة جديدة</h2><p class="muted">تُضاف إلى المجموعة المختارة في الرئيسية.</p><label for="question">السؤال أو المصطلح</label><textarea id="question" maxlength="400" rows="2" dir="auto"></textarea><label for="answer">الجواب</label><textarea id="answer" maxlength="1200" rows="3" dir="auto"></textarea><button id="addCard" class="primary wide">حفظ البطاقة</button></div>
+<div class="panel"><h2>📋 حوّل ملخصك إلى بطاقات</h2><p>الصق نصًّا، أو اكتب كل سطر بصيغة «المصطلح: التعريف» أو «السؤال؟ | الجواب».</p><textarea id="summary" maxlength="24000" rows="8" placeholder="مثال: البناء الضوئي: عملية يصنع فيها النبات غذاءه." dir="auto"></textarea><button id="generate" class="primary wide">إنشاء مسوّدة البطاقات</button><p class="muted">المعالجة محلية: تُستخرج التعريفات والأسئلة الناقصة من النص نفسه، وليست إجابات مولّدة بالذكاء الاصطناعي. راجع المسوّدة قبل اعتمادها.</p><div id="drafts"></div><button id="saveDrafts" class="gold wide" hidden>اعتماد البطاقات المحددة</button></div></section>
+<section data-panel="cards" hidden><div class="panel"><h2>بطاقات المجموعة</h2><label for="search">بحث في السؤال والجواب</label><input id="search" type="search" maxlength="150"><div id="cards"></div></div></section>
+<section data-panel="progress" hidden>
+<div class="panel"><h2>📈 تقدّمك</h2><div id="progress"></div><p class="muted">البطاقات التي تخطئ فيها تعود للمراجعة سريعًا. المتقنة تتباعد مواعيدها تدريجيًا.</p><button id="calendar" class="gold wide">إضافة تذكير مراجعة إلى تقويم الجوال</button><small>يفتح ملف تقويم قابل للاستيراد. لا إشعارات من سيرفر البوت.</small></div>
+<div class="panel"><h2>🔐 حفظ بياناتي</h2><p>تُحفظ محليًا في هذا المتصفح وعلى هذا الجهاز. حذف بيانات المتصفح أو تغيير الجهاز قد يفقدها، لذلك احتفظ بنسخة احتياطية.</p><button id="export" class="primary wide">تنزيل نسخة احتياطية</button><label class="filebtn" for="import">استيراد نسخة احتياطية</label><input id="import" type="file" accept=".json,application/json"><p id="offline" class="muted"></p></div></section>
+<section data-panel="session" hidden><div class="panel"><div class="row"><b id="sessionTitle">المراجعة</b><span id="position"></span></div><progress id="bar" max="1" value="0"></progress><div class="flash"><small id="cardHint"></small><h2 id="prompt" dir="auto"></h2><p id="revealAnswer" dir="auto" hidden></p></div><div id="choices"></div><button id="reveal" class="primary wide">إظهار الجواب</button><div id="grades" class="row" hidden><button data-grade="0" class="danger">أحتاج مراجعة</button><button data-grade="1">صعب</button><button data-grade="2" class="gold">أتقنتها</button></div><p id="feedback" role="status"></p><button id="advance" class="primary wide" hidden>التالي</button><button id="retryWrong" class="gold wide" hidden>إعادة الأخطاء</button><button id="stop" class="secondary wide">العودة للرئيسية</button></div></section>
+<footer>ذاكر بذكاء • خصوصيتك أولًا • دون اشتراك إضافي</footer>
+</main></body></html>

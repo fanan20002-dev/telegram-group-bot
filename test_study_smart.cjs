@@ -1,0 +1,13 @@
+'use strict';
+const assert=require('node:assert/strict'),E=require('./study_smart_engine.js');
+const now=1760000000000;
+let raw=E.empty(),a=E.newCard('default','ما معنى تعلم؟','اكتساب المعرفة',now);
+assert.equal(E.stats([a],now).due,1);let b=E.answer(a,2,now);
+assert.equal(b.stage,1);assert.equal(b.due,now+E.DAY);b=E.answer(b,2,now);assert.equal(b.due,now+3*E.DAY);b=E.answer(b,0,now);assert.equal(b.stage,0);assert.equal(b.due,now+600000);
+assert.equal(E.stats([b],now).accuracy,67);
+const q=E.extract('التمثيل الضوئي: يصنع النبات غذاءه\nما لون السماء؟\nالجواب: أزرق\nالماء يتكون من الهيدروجين والأكسجين.\nما هو الاختبار؟ | التحقق');
+assert.equal(q[0].a,'يصنع النبات غذاءه');assert.equal(q[1].a,'أزرق');assert(q[2].q.includes('_____'));assert(q[3].q.endsWith('؟'));assert(q[3].a==='التحقق');
+const c=E.newCard('default','س','ص',now);assert.equal(E.choices(a,[a,c],()=>0).length,2);assert.equal(E.choices(a,[a]).length,0);
+raw.cards=[a,c];assert.deepEqual(E.cleanState(raw),raw);assert.throws(()=>E.cleanState({...raw,cards:[a,a]}));assert.throws(()=>E.cleanState({...raw,cards:[{...a,deck:'unknown'}]}));
+assert(E.extract('سطر قصير').length===0);
+console.log('PASS local parsing, spaced repetition, unique multiple choices, bounded safe import, statistics');
