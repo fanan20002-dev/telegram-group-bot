@@ -174,3 +174,16 @@ def test_fast_reply_before_heavy_pipeline_and_per_user_cooldown():
     db.execute("UPDATE auto_reply_settings SET enabled=0 WHERE chat_id=-1")
     asyncio.run(invoke(4,"تقويم جامعي",106));assert len(calls)==2
     db.close()
+
+
+def test_diagnostic_disambiguates_by_known_rule_and_never_enables_external():
+    from datetime import datetime,timezone
+    now=datetime(2027,1,2,9,35,tzinfo=timezone.utc)
+    db=database()
+    db.execute("UPDATE external_group_control SET title='تجربه' WHERE chat_id=-2")
+    w.save_rule(db,-2,"تقويم جامعي","add","محتوى")
+    db.execute("UPDATE auto_reply_settings SET enabled=0 WHERE chat_id=-2");db.commit()
+    result=w.diagnose_test_reply_once(db,now)
+    assert "scope=external" in result and "local_on=False" in result and "repair=none" in result
+    assert db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=-2").fetchone()[0]==0
+    db.close()
