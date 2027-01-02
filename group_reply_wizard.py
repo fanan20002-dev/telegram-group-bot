@@ -69,7 +69,7 @@ def render(text,values):
 def save_rule(db,chat_id,trigger,mode,text="",items=None):
     if not valid_trigger(trigger):raise ValueError("اسم الرد غير صالح.")
     match=find_trigger(db,chat_id,trigger)
-    if mode=="add" and match:raise ValueError("هذا الاسم محفوظ بالفعل. استخدم «تعديل رد».")
+    if mode=="add" and match:raise ValueError("هذا الاسم محفوظ بالفعل. استخدم تعديل رد.")
     if mode=="edit" and not match:raise ValueError("لم أجد اسم الرد للتعديل.")
     if mode=="add" and db.execute("SELECT COUNT(*) FROM auto_replies WHERE chat_id=?",(chat_id,)).fetchone()[0]>=MAX_RULES:
         raise ValueError("بلغ القروب الحد الأقصى للردود.")
@@ -102,6 +102,18 @@ def list_rows(db,chat_id):
 def describe(reply,raw):
     label=media_label(raw)
     return ("["+label+"] "+(reply or "")[:120]).strip() if label else (reply or "")[:120]
+
+def confirmation(db,chat_id,trigger,mode):
+    row=db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=?",(chat_id,)).fetchone()
+    scope=db.execute("SELECT is_external FROM external_group_control WHERE chat_id=?",(chat_id,)).fetchone()
+    global_row=db.execute("SELECT enabled FROM owner_global_feature_controls WHERE scope=? AND feature='auto_replies'",
+                          ("external" if scope and scope[0] else "internal",)).fetchone()
+    first="✅ تمت "+("عملية التعديل" if mode=="edit" else "الإضافة")+"."
+    if global_row and not global_row[0]:
+        return first+"\nالرد محفوظ، لكن الردود الآلية متوقفة على مستوى القروبات من المالك."
+    if not row or not row[0]:
+        return first+"\nالرد محفوظ، لكن الردود الآلية متوقفة في هذا القروب. فعّلها بأمر /autoreplies_on."
+    return first+"\nاكتب "+trigger+" لتجربة الرد."
 
 async def deliver(msg,reply,raw,values):
     if not raw:
@@ -179,11 +191,11 @@ class Wizard:
             return False
         if state.step=="trigger":
             if not valid_trigger(text):
-                await msg.reply_text("أرسل اسمًا نصيًا صحيحًا للرد، أو اكتب «إلغاء رد».");return True
+                await msg.reply_text("أرسل اسمًا نصيًا صحيحًا للرد، أو اكتب إلغاء رد.");return True
             try:found=find_trigger(db,chat.id,text)
             except ValueError as exc:await msg.reply_text(str(exc));return True
             if state.mode=="add" and found:
-                self._drop(key);await msg.reply_text("هذا الاسم محفوظ. استخدم «تعديل رد» لتغييره.");return True
+                self._drop(key);await msg.reply_text("هذا الاسم محفوظ. استخدم تعديل رد لتغييره.");return True
             if state.mode in ("edit","delete") and not found:
                 self._drop(key);await msg.reply_text("لم أجد ردًا بهذا الاسم.");return True
             if state.mode=="delete":
@@ -211,7 +223,7 @@ class Wizard:
                     if self.pending.get(key) is not state or state.generation!=generation:return
                     saved=save_rule(db,chat.id,state.trigger,state.mode,items=[x[1] for x in sorted(state.album.items())])
                     self._drop(key);on_change(chat.id,user.id,"edited" if state.mode=="edit" else "added",saved)
-                    await msg.reply_text("✅ تمت "+("عملية التعديل" if state.mode=="edit" else "الإضافة")+f".\nاكتب «{saved}» لتجربة الرد عندما تكون الردود الآلية مفعّلة.")
+                    await msg.reply_text(confirmation(db,chat.id,saved,state.mode))
                 except asyncio.CancelledError:raise
                 except ValueError as exc:self._drop(key);await msg.reply_text(str(exc))
                 except Exception: self._drop(key);LOG.warning("Group reply album save failed");await msg.reply_text("تعذر حفظ الألبوم، حاول مرة أخرى.")
@@ -225,5 +237,37 @@ class Wizard:
         except ValueError as exc:self._drop(key);await msg.reply_text(str(exc));return True
         except Exception:self._drop(key);LOG.warning("Group reply save failed");await msg.reply_text("تعذر حفظ الرد، حاول مرة أخرى.");return True
         self._drop(key);on_change(chat.id,user.id,"edited" if state.mode=="edit" else "added",saved)
-        await msg.reply_text("✅ تمت "+("عملية التعديل" if state.mode=="edit" else "الإضافة")+f".\nاكتب «{saved}» لتجربة الرد عندما تكون الردود الآلية مفعّلة.")
+        await msg.reply_text(confirmation(db,chat.id,saved,state.mode))
         return True
+
+
+def diagnose_test_reply_once(db,now=None):
+    """Owner-reported test group only; no messages or raw content. Preserve global off switches."""
+    from datetime import datetime,timezone
+    now=now or datetime.now(timezone.utc)
+    if not datetime(2027,1,2,9,27,tzinfo=timezone.utc)<=now<datetime(2027,1,2,10,30,tzinfo=timezone.utc):
+        return "expired"
+    rows=db.execute("""SELECT w.chat_id,COALESCE(NULLIF(e.title,''),w.title)
+        FROM watched_groups w JOIN external_group_control e ON e.chat_id=w.chat_id
+        WHERE e.is_external=0 AND e.enabled=1 AND e.is_member=1""").fetchall()
+    groups=[cid for cid,title in rows if normalize(title) in ("تجربه","تجربة")]
+    if len(groups)!=1:return "test_group_not_unique"
+    cid=groups[0]
+    rules=db.execute("SELECT trigger_text,enabled,exact_match,LENGTH(reply_text),LENGTH(payload_json) FROM auto_replies WHERE chat_id=?",(cid,)).fetchall()
+    found=[r for r in rules if normalize(r[0])==normalize("تقويم جامعي")]
+    if len(found)!=1:return "test_rule_not_unique"
+    _,enabled,exact,text_len,payload_len=found[0]
+    local=db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=?",(cid,)).fetchone()
+    global_row=db.execute("SELECT enabled FROM owner_global_feature_controls WHERE scope='internal' AND feature='auto_replies'").fetchone()
+    global_on=bool(not global_row or global_row[0]);local_on=bool(local and local[0])
+    repair="none"
+    if enabled and exact and (text_len or payload_len) and not local_on and global_on:
+        db.execute("CREATE TABLE IF NOT EXISTS group_reply_repair_runs(key TEXT PRIMARY KEY)")
+        claim=db.execute("INSERT OR IGNORE INTO group_reply_repair_runs VALUES('test-reply-20270102')")
+        if claim.rowcount==1:
+            db.execute("INSERT INTO auto_reply_settings(chat_id,enabled) VALUES(?,1) ON CONFLICT(chat_id) DO UPDATE SET enabled=1",(cid,))
+            db.commit()
+            repair="test_local_enabled"
+        else:
+            db.commit();repair="already_attempted"
+    return f"rule_enabled={bool(enabled)} exact={bool(exact)} content_present={bool(text_len or payload_len)} local_on={local_on} global_on={global_on} repair={repair}"

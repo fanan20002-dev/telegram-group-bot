@@ -11,6 +11,14 @@ def database():
     db=sqlite3.connect(":memory:")
     db.execute("CREATE TABLE auto_replies(chat_id INTEGER,trigger_text TEXT,reply_text TEXT,enabled INTEGER DEFAULT 1,PRIMARY KEY(chat_id,trigger_text))")
     db.execute("INSERT INTO auto_replies VALUES(-1,'قديم','نص قديم',1)")
+    db.executescript("""CREATE TABLE auto_reply_settings(chat_id INTEGER PRIMARY KEY,enabled INTEGER);
+        INSERT INTO auto_reply_settings VALUES(-1,1),(-2,1);
+        CREATE TABLE external_group_control(chat_id INTEGER PRIMARY KEY,is_external INTEGER,enabled INTEGER,is_member INTEGER,title TEXT);
+        INSERT INTO external_group_control VALUES(-1,0,1,1,'تجربه'),(-2,1,1,1,'خارجي');
+        CREATE TABLE watched_groups(chat_id INTEGER PRIMARY KEY,title TEXT);
+        INSERT INTO watched_groups VALUES(-1,'تجربه');
+        CREATE TABLE owner_global_feature_controls(scope TEXT,feature TEXT,enabled INTEGER);
+        INSERT INTO owner_global_feature_controls VALUES('internal','auto_replies',1),('external','auto_replies',1);""")
     db.commit();w.install(db);w.install(db);return db
 
 class Msg:
@@ -44,7 +52,7 @@ async def scenario():
     assert not (await send("كتاب",cid=-2))[1]
     await send("كِتاب")
     m,result=await send(photo=[N(file_id="photo_small"),N(file_id="photo_big")],caption="مرحبًا #الاسم")
-    assert result and "تمت الإضافة" in m.out[0][1]
+    assert result and "تمت الإضافة" in m.out[0][1] and "«" not in m.out[0][1]
     row=db.execute("SELECT trigger_text,reply_text,payload_json,exact_match FROM auto_replies WHERE chat_id=-1 AND exact_match=1").fetchone()
     assert row[0]=="كِتاب" and row[3]==1
     data=json.loads(row[2]);assert data["items"][0]["file_id"]=="photo_big"
@@ -116,3 +124,53 @@ def test_exact_new_rules_and_legacy_matching():
     assert w.matches("كتاب",w.normalize("هذا كتاب جديد"),False)
     assert not w.matches("بوت","يا بوت",False,False)
     assert w.matches("بوت","يا بوت",False,True)
+
+
+def test_reported_test_rule_scoped_repair_and_confirmation():
+    from datetime import datetime,timezone
+    db=database();w.save_rule(db,-1,"تقويم جامعي","add","محتوى")
+    db.execute("UPDATE auto_reply_settings SET enabled=0");db.commit()
+    now=datetime(2027,1,2,9,30,tzinfo=timezone.utc)
+    assert "متوقفة في هذا القروب" in w.confirmation(db,-1,"تقويم جامعي","add")
+    result=w.diagnose_test_reply_once(db,now)
+    assert "repair=test_local_enabled" in result
+    assert db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=-1").fetchone()[0]==1
+    assert db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=-2").fetchone()[0]==0
+    db.execute("UPDATE auto_reply_settings SET enabled=0 WHERE chat_id=-1");db.commit()
+    assert "already_attempted" in w.diagnose_test_reply_once(db,now)
+    assert db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=-1").fetchone()[0]==0
+    db.execute("UPDATE owner_global_feature_controls SET enabled=0 WHERE scope='internal'");db.commit()
+    assert "global_on=False" in w.diagnose_test_reply_once(db,now)
+    assert "متوقفة على مستوى" in w.confirmation(db,-1,"تقويم جامعي","add")
+    db.close()
+
+
+def test_fast_reply_before_heavy_pipeline_and_per_user_cooldown():
+    tree=ast.parse(Path("bot.py").read_text())
+    f=next(x for x in tree.body if isinstance(x,ast.AsyncFunctionDef) and x.name=="fast_exact_group_reply")
+    db=database();w.save_rule(db,-1,"تقويم جامعي","add","محتوى")
+    calls=[]
+    async def deliver(msg,reply,raw,values):calls.append((msg.from_user.id,reply))
+    def rules(cid):
+        return [("تقويم جامعي","محتوى","تقويم جامعي")] if cid==-1 else []
+    ns={"db":db,"ChatType":N(GROUP="group",SUPERGROUP="supergroup"),"time":__import__("time"),"message_has_link":lambda m:False,"detect_abusive_language":lambda s:False,
+        "group_media_policy":N(innovation_group=lambda *_:False),"normalize_auto_reply":w.normalize,
+        "prepared_auto_reply_rules":rules,"_auto_reply_rules_cache":{-1:(0,None,{"تقويم جامعي":("",True)})},
+        "group_reply_wizard":N(matches=w.matches,deliver=deliver),"owner_global_control_enabled":lambda *_:True,
+        "_auto_reply_last":{},"dynamic_reply_values":lambda *_:{},
+        "log":N(warning=lambda *_:None,info=lambda *_:None)}
+    exec(compile(ast.Module(body=[f],type_ignores=[]),"fast","exec"),ns)
+    async def invoke(uid,text,update_id,cid=-1):
+        msg=Msg(text);msg.from_user=N(id=uid,is_bot=False);ctx=N()
+        await ns["fast_exact_group_reply"](N(message=msg,effective_chat=N(id=cid,type="group"),effective_user=msg.from_user,update_id=update_id),ctx)
+        return ctx
+    c=asyncio.run(invoke(1,"تقويم جامعي",101))
+    assert c._durr_exact_reply_update_id==101 and calls==[(1,"محتوى")]
+    c=asyncio.run(invoke(2,"تقويم جامعي",102))
+    assert c._durr_exact_reply_update_id==102 and calls[-1]==(2,"محتوى")
+    asyncio.run(invoke(2,"تقويم جامعي",103));assert len(calls)==2
+    asyncio.run(invoke(3,"هذا تقويم جامعي",104));assert len(calls)==2
+    asyncio.run(invoke(3,"تقويم جامعي",105,-2));assert len(calls)==2
+    db.execute("UPDATE auto_reply_settings SET enabled=0 WHERE chat_id=-1")
+    asyncio.run(invoke(4,"تقويم جامعي",106));assert len(calls)==2
+    db.close()
