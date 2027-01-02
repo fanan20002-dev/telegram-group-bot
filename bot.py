@@ -26,6 +26,7 @@ import moderation_register
 import backup_security
 import admin_site
 import academy_owner
+import group_reply_wizard
 import quiz_scheduler
 from collections import defaultdict, deque
 from datetime import datetime, timezone, timedelta
@@ -757,6 +758,8 @@ db.execute("""CREATE TABLE IF NOT EXISTS auto_replies(
     chat_id INTEGER NOT NULL, trigger_text TEXT NOT NULL, reply_text TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(chat_id, trigger_text)
 )""")
+group_reply_wizard.install(db)
+_group_reply_wizard = group_reply_wizard.Wizard()
 # Additive tables for owner-approved daily motivational content. Existing tables are untouched.
 db.execute("""CREATE TABLE IF NOT EXISTS motivation_drafts(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1061,12 +1064,24 @@ def prepared_auto_reply_rules(chat_id):
     if cached and current - cached[0] < _AUTO_REPLY_RULES_TTL:
         return cached[1]
     rows = db.execute(
-        "SELECT trigger_text,reply_text FROM auto_replies WHERE chat_id=? AND enabled=1 ORDER BY LENGTH(trigger_text) DESC",
+        "SELECT trigger_text,reply_text,payload_json,exact_match FROM auto_replies WHERE chat_id=? AND enabled=1 ORDER BY exact_match DESC,LENGTH(trigger_text) DESC",
         (chat_id,),
     ).fetchall()
-    rules = tuple((trigger, reply, normalize_auto_reply(trigger)) for trigger, reply in rows)
-    _auto_reply_rules_cache[int(chat_id)] = (current, rules)
+    rules = tuple((trigger, reply, normalize_auto_reply(trigger)) for trigger, reply, _payload, _exact in rows)
+    payloads = {trigger: (payload, bool(exact)) for trigger, _reply, payload, exact in rows}
+    _auto_reply_rules_cache[int(chat_id)] = (current, rules, payloads)
     return rules
+
+
+def has_enabled_exact_reply(chat_id,text):
+    if not text:return False
+    normalized=normalize_auto_reply(text)
+    rules=prepared_auto_reply_rules(chat_id)
+    payloads=_auto_reply_rules_cache.get(int(chat_id),(None,None,{}))[2]
+    if not any(payloads.get(trigger,("",False))[1] and needle==normalized for trigger,_reply,needle in rules):
+        return False
+    row=db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=?",(chat_id,)).fetchone()
+    return bool(row and row[0] and owner_global_control_enabled(chat_id,"auto_replies"))
 
 
 def is_direct_bot_call(message_text, bot_username="", *, normalized=None):
@@ -1136,7 +1151,7 @@ def ensure_auto_replies(chat_id):
         # Remove only exact built-in templates; never delete user-created replies.
         for trigger, reply in DEFAULT_AUTO_REPLIES:
             cursor = db.execute(
-                "DELETE FROM auto_replies WHERE chat_id=? AND trigger_text=? AND reply_text=?",
+                "DELETE FROM auto_replies WHERE chat_id=? AND trigger_text=? AND reply_text=? AND payload_json='' AND exact_match=0",
                 (chat_id, trigger, reply)
             )
             changed = changed or cursor.rowcount > 0
@@ -1164,6 +1179,86 @@ async def can_manage_group_auto_replies(bot, uid, chat_id):
     # A local "مدير عام" appointed inside this group acts as the owner's deputy for replies.
     return status == "administrator" and group_role(int(chat_id), int(uid)) == "مدير عام"
 
+async def can_manage_group_reply_content(bot,uid,chat_id):
+    """Reply authoring is separate from toggling group-wide features."""
+    row=db.execute("SELECT is_external,enabled,is_member FROM external_group_control WHERE chat_id=?",(int(chat_id),)).fetchone()
+    if not row or not row[1] or not row[2]:return False
+    try:
+        member=await bot.get_chat_member(chat_id=int(chat_id),user_id=int(uid))
+        status=str(getattr(member,"status",""))
+    except Exception:return False
+    if status not in ("creator","administrator","member") and not (status=="restricted" and getattr(member,"is_member",False)):
+        return False
+    native_admin=status in ("creator","administrator")
+    local_role=group_role(int(chat_id),int(uid)) in GROUP_ROLE_PERMISSIONS
+    if row[0]:
+        # No global bot staff grant can authorize an external group's private reply set.
+        return bool(native_admin or local_role or external_owner_can(uid,chat_id,"settings"))
+    if is_owner(uid) or native_admin or local_role:return True
+    if is_deputy_owner(uid):return can_use_capability(uid,"settings",chat_id)
+    return bool(is_general_manager(uid) or is_protection_manager(uid) or can_use_capability(uid,"settings",chat_id))
+
+
+async def group_reply_content_allowed(bot,uid,chat_id,msg):
+    if local_moderation_exemption(uid,chat_id) or await is_telegram_group_admin(bot,uid,chat_id):
+        return True
+    settings=get_settings(chat_id)
+    if not member_can_post_media(uid,chat_id):
+        if group_media_policy.innovation_group(db,chat_id):
+            reasons=["رابط"] if settings.get("links") and message_has_link(msg) else []
+        else:
+            reasons=group_media_policy.content_reasons(msg,settings,message_has_link)
+            if settings.get("audio") and (getattr(msg,"audio",None) or getattr(msg,"voice",None)):reasons.append("صوت")
+            if settings.get("files") and (getattr(msg,"document",None) or getattr(msg,"animation",None)):reasons.append("ملف")
+            if settings.get("stickers") and getattr(msg,"sticker",None):reasons.append("ملصق")
+            if settings.get("gif") and getattr(msg,"animation",None):reasons.append("متحركة")
+            if settings.get("username") and has_tag(getattr(msg,"text",None) or getattr(msg,"caption",None)):reasons.append("معرف")
+            entities=list(getattr(msg,"entities",None) or [])+list(getattr(msg,"caption_entities",None) or [])
+            if settings.get("tag") and any(getattr(e,"type","") in ("mention","text_mention") for e in entities):reasons.append("تاق")
+            if settings.get("markdown") and any(str(getattr(e,"type","")).lower() in ("bold","italic","underline","strikethrough","spoiler","code","pre","blockquote","expandable_blockquote") for e in entities):reasons.append("تنسيق")
+        if reasons:return False
+    return bool(group_media_policy.innovation_group(db,chat_id) or not detect_abusive_language(getattr(msg,"text",None) or getattr(msg,"caption",None) or ""))
+
+
+def group_reply_changed(chat_id,uid,event,trigger):
+    _auto_reply_rules_cache.pop(int(chat_id),None)
+    log_action(chat_id,uid,"auto_reply_"+event,trigger)
+
+
+async def group_reply_input(update,context):
+    if await _group_reply_wizard.handle(update,context,db,can_manage_group_reply_content,
+                                        group_reply_content_allowed,group_reply_changed,ensure_auto_replies):
+        raise ApplicationHandlerStop
+
+
+def dynamic_reply_values(msg,chat_id,reply,raw):
+    # Only the current message and current group's own counters. Never expose IDs.
+    combined=(reply or "")+(raw or "")
+    sender=msg.from_user
+    target=getattr(getattr(msg,"reply_to_message",None),"from_user",None) or sender
+    def username(u):return "@"+u.username if getattr(u,"username",None) else "بدون اسم مستخدم"
+    values={"#الاسم":getattr(sender,"full_name",None) or "عضو","#اليوزر":username(sender),
+            "#يوزره":username(target),"#الايدي":"غير متاح في القروب","#الآيدي":"غير متاح في القروب"}
+    if "#الرتبه" in combined or "#الرتبة" in combined:
+        role=group_role(chat_id,sender.id) or ("مالك البوت" if is_owner(sender.id) else "عضو")
+        values.update({"#الرتبه":role,"#الرتبة":role})
+    if "#النقاط" in combined:
+        row=db.execute("SELECT points FROM member_reputation WHERE chat_id=? AND user_id=?",(chat_id,sender.id)).fetchone()
+        values["#النقاط"]=int(row[0]) if row else 0
+    if "#الرسائل" in combined or "#التعديل" in combined:
+        permitted=owner_global_control_enabled(chat_id,"stats") and group_feature_enabled(chat_id,"stats_enabled")
+        if permitted:
+            if "#الرسائل" in combined:
+                row=db.execute("SELECT message_count FROM member_activity WHERE chat_id=? AND user_id=?",(chat_id,sender.id)).fetchone()
+                values["#الرسائل"]=(int(row[0]) if row else 0)+1
+            if "#التعديل" in combined:
+                row=db.execute("SELECT edit_count FROM group_reply_edits WHERE chat_id=? AND user_id=?",(chat_id,sender.id)).fetchone()
+                values["#التعديل"]=int(row[0]) if row else 0
+        else:
+            values["#الرسائل"]=values["#التعديل"]="الإحصائيات متوقفة"
+    return values
+
+
 async def auto_replies_on(update, context):
     user = update.effective_user
     chat_id = update.effective_chat.id if update.effective_chat else 0
@@ -1187,22 +1282,24 @@ async def auto_replies_off(update, context):
     await update.effective_message.reply_text("⏸️ تم إيقاف الردود الآلية في هذا القروب.")
 
 async def auto_replies_list(update, context):
-    if not await require_admin(update): return
+    if not update.effective_chat or update.effective_chat.type not in (ChatType.GROUP,ChatType.SUPERGROUP) or not update.effective_user: return
     chat_id = update.effective_chat.id
-    if not await can_manage_group_auto_replies(context.bot, update.effective_user.id, chat_id):
+    if not await can_manage_group_reply_content(context.bot, update.effective_user.id, chat_id):
         await update.effective_message.reply_text("⛔ لا تملك صلاحية إدارة ردود هذا القروب."); return
     ensure_auto_replies(chat_id)
     state = db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=?", (chat_id,)).fetchone()
-    rows = db.execute("SELECT trigger_text,reply_text,enabled FROM auto_replies WHERE chat_id=? ORDER BY trigger_text", (chat_id,)).fetchall()
+    rows = group_reply_wizard.list_rows(db,chat_id)
     lines = ["🤖 الردود الآلية: " + ("مفعّلة" if state and state[0] else "متوقفة"), ""]
-    lines.extend(f"{'✅' if enabled else '⏸️'} {trigger} ← {reply}" for trigger,reply,enabled in rows)
+    lines.extend(f"{'✅' if enabled else '⏸️'} {trigger} ← {group_reply_wizard.describe(reply,raw)}" for trigger,reply,enabled,raw in rows)
     lines += ["", "تشغيل: /autoreplies_on | إيقاف: /autoreplies_off", "إضافة: /addreply كلمة | الرد"]
     await update.effective_message.reply_text("\n".join(lines)[:3900])
 
 async def add_auto_reply(update, context):
-    if not await require_admin(update): return
-    if not await can_manage_group_auto_replies(context.bot, update.effective_user.id, update.effective_chat.id):
+    if not update.effective_chat or update.effective_chat.type not in (ChatType.GROUP,ChatType.SUPERGROUP) or not update.effective_user:return
+    if not await can_manage_group_reply_content(context.bot, update.effective_user.id, update.effective_chat.id):
         await update.effective_message.reply_text("⛔ لا تملك صلاحية إضافة ردود لهذا القروب."); return
+    if not await group_reply_content_allowed(context.bot,update.effective_user.id,update.effective_chat.id,update.effective_message):
+        await update.effective_message.reply_text("⛔ المحتوى غير مسموح وفق صلاحيات النشر.");return
     raw = (update.effective_message.text or "").partition(" ")[2].strip()
     if "|" not in raw:
         await update.effective_message.reply_text("استخدم: /addreply كلمة أو عبارة | الرد التلقائي"); return
@@ -1211,13 +1308,14 @@ async def add_auto_reply(update, context):
         await update.effective_message.reply_text("❌ تأكد من كتابة العبارة والرد، وبحد أقصى 100 حرف للعبارة و1000 للرد."); return
     chat_id = update.effective_chat.id
     ensure_auto_replies(chat_id)
-    db.execute("INSERT INTO auto_replies(chat_id,trigger_text,reply_text,enabled) VALUES(?,?,?,1) ON CONFLICT(chat_id,trigger_text) DO UPDATE SET reply_text=excluded.reply_text,enabled=1", (chat_id, trigger, reply)); db.commit()
+    db.execute("INSERT INTO auto_replies(chat_id,trigger_text,reply_text,enabled) VALUES(?,?,?,1) ON CONFLICT(chat_id,trigger_text) DO UPDATE SET reply_text=excluded.reply_text,enabled=1,payload_json='',exact_match=0", (chat_id, trigger, reply)); db.commit()
+    _auto_reply_rules_cache.pop(chat_id,None)
     log_action(chat_id, update.effective_user.id, "auto_reply_added", trigger)
     await update.effective_message.reply_text(f"✅ تم حفظ الرد الآلي.\n🗣️ العبارة: {trigger}\n💬 الرد: {reply}")
 
 async def delete_auto_reply(update, context):
-    if not await require_admin(update): return
-    if not await can_manage_group_auto_replies(context.bot, update.effective_user.id, update.effective_chat.id):
+    if not update.effective_chat or update.effective_chat.type not in (ChatType.GROUP,ChatType.SUPERGROUP) or not update.effective_user:return
+    if not await can_manage_group_reply_content(context.bot, update.effective_user.id, update.effective_chat.id):
         await update.effective_message.reply_text("⛔ لا تملك صلاحية حذف ردود هذا القروب."); return
     trigger = " ".join(context.args).strip()
     if not trigger:
@@ -1225,6 +1323,7 @@ async def delete_auto_reply(update, context):
     chat_id = update.effective_chat.id
     cur = db.execute("DELETE FROM auto_replies WHERE chat_id=? AND trigger_text=?", (chat_id, trigger)); db.commit()
     if cur.rowcount:
+        _auto_reply_rules_cache.pop(chat_id,None)
         log_action(chat_id, update.effective_user.id, "auto_reply_deleted", trigger)
         await update.effective_message.reply_text("🗑️ تم حذف الرد الآلي.")
     else: await update.effective_message.reply_text("لم أجد عبارة مطابقة. استخدم /autoreplies لعرض الردود.")
@@ -4595,7 +4694,7 @@ async def help_cmd(update, context):
         "📚 /memory — ذاكرة القروب. للحفظ أو الاقتراح ردّ بـ «احفظ».\n"
         "🏠 /panel — لوحة التحكم من الخاص (للمصرح لهم)\n"
         "🛡️ من الخاص: اختر القروب ثم غيّر إعدادات الحماية.\n"
-        "💬 ردود القروب الخارجية: /autoreplies /addreply العبارة | الرد /delreply العبارة (للمالك أو المدير العام المعيّن).\n"
+        "💬 ردود القروب: اضف رد، تعديل رد، حذف رد، الردود (للمخوّلين في القروب).\n"
         "🔨 من الخاص: اختر القروب ثم نفّذ الحظر والكتم والطرد والحذف والتثبيت برقم المستخدم أو الرسالة.\n"
         "🆔 /id — عرض رقم حسابك\n"
         "🆔 /idgroup — عرض رقم المجموعة\n"
@@ -6005,7 +6104,9 @@ async def ArabicTextCommand(update, context):
     if update.effective_chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
         return
     text = (update.effective_message.text or "").strip().lower()
-    if await member_services.handle_text(update, context):
+    # An explicitly saved exact reply (e.g. "تقويم") takes precedence over
+    # generic member-service aliases, but not over administrative commands below.
+    if not has_enabled_exact_reply(update.effective_chat.id,text) and await member_services.handle_text(update, context):
         await usage_stats.track(update, DB_PATH)
         return
     # Reply with the sender's actual registered role when they ask in a group.
@@ -6700,22 +6801,27 @@ async def message_filter(update, context):
             normalized = normalize_auto_reply(msg.text)
             bot_username = getattr(context.bot, "username", "") or ""
             direct_call = is_direct_bot_call(msg.text, bot_username, normalized=normalized)
-            for trigger, reply, needle in prepared_auto_reply_rules(chat.id):
-                if not needle:
-                    continue
-                # The short nickname must only fire when the bot is directly addressed.
-                if needle == "بوت" and not direct_call:
-                    continue
-                if needle in normalized:
-                    key = (chat.id, trigger)
-                    now_ts = time.monotonic()
-                    if now_ts - _auto_reply_last.get(key, -1e9) >= _AUTO_REPLY_COOLDOWN_SECONDS:
-                        try:
-                            await msg.reply_text(reply)
-                            _auto_reply_last[key] = now_ts
-                        except Exception as exc:
-                            log.warning("تعذر إرسال الرد الآلي في %s: %s", chat.id, exc)
-                    break
+            rules=prepared_auto_reply_rules(chat.id)
+            payloads=_auto_reply_rules_cache.get(int(chat.id),(None,None,{}))[2]
+            for trigger,reply,needle in rules:
+                if not needle:continue
+                raw,exact=payloads.get(trigger,("",False))
+                if not group_reply_wizard.matches(needle,normalized,exact,direct_call):continue
+                key=(chat.id,trigger,uid) if exact else (chat.id,trigger)
+                now_ts=time.monotonic()
+                cooldown=3 if exact else _AUTO_REPLY_COOLDOWN_SECONDS
+                if now_ts-_auto_reply_last.get(key,-1e9)>=cooldown:
+                    try:
+                        values=dynamic_reply_values(msg,chat.id,reply,raw) if "#" in (reply or "")+(raw or "") else {}
+                        await group_reply_wizard.deliver(msg,reply,raw,values)
+                        _auto_reply_last[key]=now_ts
+                        if len(_auto_reply_last)>8192:
+                            for k,v in list(_auto_reply_last.items()):
+                                if now_ts-v>30:_auto_reply_last.pop(k,None)
+                            while len(_auto_reply_last)>8192:_auto_reply_last.pop(next(iter(_auto_reply_last)))
+                    except Exception as exc:
+                        log.warning("Group auto reply delivery failed: %s",type(exc).__name__)
+                break
     # The Bot API cannot read old chat history; retain IDs of messages observed while running.
     recent_message_ids[chat.id].append(msg.message_id)
     if msg.from_user and not msg.from_user.is_bot:
@@ -6997,6 +7103,9 @@ async def edited_filter(update, context):
     external_info = external_group_info(chat.id)
     if external_info and external_info[0] and not external_group_active(chat.id):
         return
+    if not getattr(msg,"sender_chat",None) and owner_global_control_enabled(chat.id,"stats") and group_feature_enabled(chat.id,"stats_enabled"):
+        db.execute("INSERT INTO group_reply_edits(chat_id,user_id,edit_count) VALUES(?,?,1) ON CONFLICT(chat_id,user_id) DO UPDATE SET edit_count=edit_count+1",(chat.id,uid))
+        db.commit()
     exempt = local_moderation_exemption(uid, chat.id)
     if not exempt:
         try:
@@ -18470,7 +18579,7 @@ async def _callback_impl(update, context):
         except ValueError: await safe_callback_answer(q, "رقم القروب غير صحيح.", show_alert=True); return
         ensure_auto_replies(chat_id)
         state = db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=?", (chat_id,)).fetchone()
-        rules = db.execute("SELECT trigger_text,reply_text,enabled FROM auto_replies WHERE chat_id=? ORDER BY trigger_text", (chat_id,)).fetchall()
+        rules = db.execute("SELECT trigger_text,CASE WHEN payload_json<>'' THEN '[وسائط] '||reply_text ELSE reply_text END,enabled FROM auto_replies WHERE chat_id=? ORDER BY trigger_text", (chat_id,)).fetchall()
         title_row = db.execute("SELECT title FROM watched_groups WHERE chat_id=?", (chat_id,)).fetchone()
         title = title_row[0] if title_row else str(chat_id)
         lines = [f"💬 الردود الآلية — {title}", f"الحالة العامة: {'🟢 مفعّلة' if state and state[0] else '⏸️ متوقفة'}", ""]
@@ -18511,7 +18620,7 @@ async def _callback_impl(update, context):
         context.user_data.pop("owner_ar_delete_choices", None)
         state = db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=?", (chat_id,)).fetchone()
         title_row = db.execute("SELECT title FROM watched_groups WHERE chat_id=?", (chat_id,)).fetchone(); title=title_row[0] if title_row else str(chat_id)
-        rules = db.execute("SELECT trigger_text,reply_text,enabled FROM auto_replies WHERE chat_id=? ORDER BY trigger_text", (chat_id,)).fetchall()
+        rules = db.execute("SELECT trigger_text,CASE WHEN payload_json<>'' THEN '[وسائط] '||reply_text ELSE reply_text END,enabled FROM auto_replies WHERE chat_id=? ORDER BY trigger_text", (chat_id,)).fetchall()
         lines=[f"💬 الردود الآلية — {title}", f"الحالة العامة: {'🟢 مفعّلة' if state and state[0] else '⏸️ متوقفة'}", ""] + [f"{'✅' if en else '⏸️'} {tr} ← {rep}" for tr,rep,en in rules[:35]]
         _, buttons=owner_autoreply_group_markup(chat_id)
         await q.edit_message_text("\n".join(lines)[:3500], reply_markup=InlineKeyboardMarkup(buttons)); return
@@ -18547,7 +18656,7 @@ async def _callback_impl(update, context):
             ).fetchone()
             actual_enabled = bool(state and int(state[0]))
             rules = db.execute(
-                "SELECT trigger_text,reply_text,enabled FROM auto_replies "
+                "SELECT trigger_text,CASE WHEN payload_json<>'' THEN '[وسائط] '||reply_text ELSE reply_text END,enabled FROM auto_replies "
                 "WHERE chat_id=? ORDER BY trigger_text", (chat_id,)
             ).fetchall()
             lines = [
@@ -20109,7 +20218,7 @@ def owner_autoreply_groups_markup(groups):
     return InlineKeyboardMarkup(rows)
 
 def owner_autoreply_group_markup(chat_id):
-    rows = db.execute("SELECT trigger_text,reply_text,enabled FROM auto_replies WHERE chat_id=? ORDER BY trigger_text", (chat_id,)).fetchall()
+    rows = db.execute("SELECT trigger_text,CASE WHEN payload_json<>'' THEN '[وسائط] '||reply_text ELSE reply_text END,enabled FROM auto_replies WHERE chat_id=? ORDER BY trigger_text", (chat_id,)).fetchall()
     buttons = [
         [InlineKeyboardButton("➕ إضافة رد جديد", callback_data=f"owner_ar_add:{chat_id}")],
         [InlineKeyboardButton("✏️ تعديل رد موجود", callback_data=f"owner_ar_edit:{chat_id}")],
@@ -20182,7 +20291,7 @@ async def owner_autoreply_text_handler(update, context):
             ensure_auto_replies(group_id)
             db.execute(
                 "INSERT INTO auto_replies(chat_id,trigger_text,reply_text,enabled) VALUES(?,?,?,1) "
-                "ON CONFLICT(chat_id,trigger_text) DO UPDATE SET reply_text=excluded.reply_text,enabled=1",
+                "ON CONFLICT(chat_id,trigger_text) DO UPDATE SET reply_text=excluded.reply_text,enabled=1,payload_json='',exact_match=0",
                 (group_id, trigger, reply))
             db.execute("UPDATE auto_reply_settings SET enabled=1 WHERE chat_id=?", (group_id,))
             log_action(group_id, update.effective_user.id, "auto_reply_added" if action == "add_all" else "auto_reply_edited", trigger)
@@ -20211,11 +20320,11 @@ async def owner_autoreply_text_handler(update, context):
             context.user_data.pop("owner_autoreply_state", None)
             return
         if matched and action == "edit":
-            db.execute("UPDATE auto_replies SET reply_text=?,enabled=1 WHERE chat_id=? AND trigger_text=?", (reply, chat_id, matched))
+            db.execute("UPDATE auto_replies SET reply_text=?,enabled=1,payload_json='',exact_match=0 WHERE chat_id=? AND trigger_text=?", (reply, chat_id, matched))
             trigger = matched
             event = "auto_reply_edited"
         else:
-            db.execute("INSERT INTO auto_replies(chat_id,trigger_text,reply_text,enabled) VALUES(?,?,?,1) ON CONFLICT(chat_id,trigger_text) DO UPDATE SET reply_text=excluded.reply_text,enabled=1", (chat_id, trigger, reply))
+            db.execute("INSERT INTO auto_replies(chat_id,trigger_text,reply_text,enabled) VALUES(?,?,?,1) ON CONFLICT(chat_id,trigger_text) DO UPDATE SET reply_text=excluded.reply_text,enabled=1,payload_json='',exact_match=0", (chat_id, trigger, reply))
             event = "auto_reply_added"
         db.execute("INSERT OR IGNORE INTO auto_reply_settings(chat_id,enabled) VALUES(?,1)", (chat_id,))
         db.execute("UPDATE auto_reply_settings SET enabled=1 WHERE chat_id=?", (chat_id,))
@@ -22082,6 +22191,8 @@ def main():
     app.add_handler(CommandHandler("cancel", student_private_input, filters=filters.ChatType.PRIVATE), group=-20)
     app.add_handler(CommandHandler("cancel", cancel_owner_autoreply), group=-2)
     app.add_handler(MessageHandler(filters.ChatType.GROUPS & ~filters.COMMAND, enforce_chat_text_lock), group=-10)
+    app.add_handler(MessageHandler(filters.ChatType.GROUPS & filters.UpdateType.MESSAGE & ~filters.COMMAND, group_reply_input), group=-9)
+    app.add_handler(CommandHandler("cancel",group_reply_input,filters=filters.ChatType.GROUPS),group=-9)
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, lock_all_groups_text), group=-6)
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & ~filters.COMMAND, process_private_workflows), group=-5)
     app.add_handler(MessageHandler(filters.ChatType.GROUPS & filters.TEXT & ~filters.COMMAND, music_search_group_handler), group=-5)
