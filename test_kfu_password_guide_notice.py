@@ -45,7 +45,13 @@ def test_album_only_verified_test_group_and_once():
         await g._publish(bot,db,1);await g._publish(bot,db,1)
         assert [x[0] for x in bot.calls]==["album","text"]
         assert {x[1]["chat_id"] for x in bot.calls}=={-9}
-        assert len(bot.calls[0][1]["media"])==3
+        media=bot.calls[0][1]["media"]
+        assert len(media)==3
+        from telegram.request._requestparameter import RequestParameter
+        import json
+        param=RequestParameter.from_input("media",media)
+        assert len(param.multipart_data)==3
+        assert all(item["media"].startswith("attach://") for item in json.loads(param.json_value))
         assert "درع القروبات" in bot.calls[1][1]["text"]
         assert bot.calls[1][1]["reply_markup"].inline_keyboard[0][0].url.endswith("?start=apps")
         assert db.execute("SELECT album_status,album_count,text_status FROM kfu_guide_test_receipts").fetchone()==("sent",3,"sent")
@@ -61,5 +67,19 @@ def test_refuse_external_wrong_title_and_uncertain_never_retry():
         await g._publish(bot,db,1);await g._publish(bot,db,1)
         assert [x[0] for x in bot.calls]==["album"]
         assert db.execute("SELECT album_status,text_status FROM kfu_guide_test_receipts").fetchone()==("unknown","pending")
+    with patch.object(g,"now",return_value=g.START+timedelta(minutes=2)),patch.object(g,"load_images",return_value=[b"a",b"b",b"c"]):
+        asyncio.run(run())
+
+
+def test_retry_only_prior_definitively_rejected_album():
+    async def run():
+        db=fixture();bot=Bot()
+        db.execute("""CREATE TABLE kfu_guide_test_receipts(
+            run TEXT PRIMARY KEY,chat_id INTEGER NOT NULL,album_status TEXT NOT NULL,text_status TEXT NOT NULL,
+            album_count INTEGER DEFAULT 0,text_message_id INTEGER)""")
+        db.execute("INSERT INTO kfu_guide_test_receipts(run,chat_id,album_status,text_status) VALUES(?,?,'failed','pending')",(g.RUN,-9));db.commit()
+        await g._publish(bot,db,1);await g._publish(bot,db,1)
+        assert [x[0] for x in bot.calls]==["album","text"]
+        assert db.execute("SELECT album_status,album_count,text_status,album_retry_used FROM kfu_guide_test_receipts").fetchone()==("sent",3,"sent",1)
     with patch.object(g,"now",return_value=g.START+timedelta(minutes=2)),patch.object(g,"load_images",return_value=[b"a",b"b",b"c"]):
         asyncio.run(run())

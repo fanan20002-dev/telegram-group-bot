@@ -129,11 +129,17 @@ async def _publish(bot,db,owner):
         LOG.warning("KFU guide test publication: test group not verified");return
     db.execute("""CREATE TABLE IF NOT EXISTS kfu_guide_test_receipts(
         run TEXT PRIMARY KEY,chat_id INTEGER NOT NULL,album_status TEXT NOT NULL,text_status TEXT NOT NULL,
-        album_count INTEGER DEFAULT 0,text_message_id INTEGER)""")
+        album_count INTEGER DEFAULT 0,text_message_id INTEGER,album_retry_used INTEGER DEFAULT 0)""")
+    if "album_retry_used" not in {r[1] for r in db.execute("PRAGMA table_info(kfu_guide_test_receipts)")} :
+        db.execute("ALTER TABLE kfu_guide_test_receipts ADD COLUMN album_retry_used INTEGER NOT NULL DEFAULT 0")
     db.execute("INSERT OR IGNORE INTO kfu_guide_test_receipts(run,chat_id,album_status,text_status) VALUES(?,?,'pending','pending')",(RUN,cid))
     # A previous uncertain send is never repeated across restart.
     db.execute("UPDATE kfu_guide_test_receipts SET album_status='unknown' WHERE run=? AND album_status='sending'",(RUN,))
-    db.execute("UPDATE kfu_guide_test_receipts SET text_status='unknown' WHERE run=? AND text_status='sending'",(RUN,));db.commit()
+    db.execute("UPDATE kfu_guide_test_receipts SET text_status='unknown' WHERE run=? AND text_status='sending'",(RUN,))
+    # Earlier album Telegram rejected definitively with zero confirmed images.
+    # The multipart field omitted attach://. Retry once with correct references.
+    db.execute("UPDATE kfu_guide_test_receipts SET album_status='pending',album_retry_used=1 WHERE run=? AND album_status='failed' AND album_count=0 AND album_retry_used=0",(RUN,))
+    db.commit()
     row=receipt(db)
     if row[0]!=cid:return
     if row[1]=="pending":
@@ -143,11 +149,13 @@ async def _publish(bot,db,owner):
         db.commit()
         status="unknown";count=0
         try:
-            media=[InputMediaPhoto(media=InputFile(data,filename=f"guide-{i}.png"),caption="🎓 بعد تفعيل الأرقام الجامعية | الدليل المصور" if i==1 else None) for i,data in enumerate(pictures,1)]
+            media=[InputMediaPhoto(media=InputFile(data,filename=f"guide-{i}.png",attach=True),caption="🎓 بعد تفعيل الأرقام الجامعية | الدليل المصور" if i==1 else None) for i,data in enumerate(pictures,1)]
             messages=await call(bot.send_media_group,chat_id=cid,media=media)
             count=len([m for m in messages if getattr(m,"message_id",0)])
             if count==3:status="sent"
-        except (BadRequest,Forbidden,RetryAfter):status="failed"
+        except (BadRequest,Forbidden,RetryAfter) as exc:
+            status="failed"
+            LOG.warning("KFU guide test album rejected: %s: %s",type(exc).__name__,str(exc)[:160])
         except Exception:pass
         db.execute("UPDATE kfu_guide_test_receipts SET album_status=?,album_count=? WHERE run=?",(status,count,RUN));db.commit()
         LOG.info("KFU guide test album status=%s confirmed_images=%s",status,count)
