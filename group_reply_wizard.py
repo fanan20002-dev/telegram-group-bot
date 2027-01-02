@@ -247,21 +247,33 @@ def diagnose_test_reply_once(db,now=None):
     now=now or datetime.now(timezone.utc)
     if not datetime(2027,1,2,9,27,tzinfo=timezone.utc)<=now<datetime(2027,1,2,10,30,tzinfo=timezone.utc):
         return "expired"
-    rows=db.execute("""SELECT w.chat_id,COALESCE(NULLIF(e.title,''),w.title)
-        FROM watched_groups w JOIN external_group_control e ON e.chat_id=w.chat_id
-        WHERE e.is_external=0 AND e.enabled=1 AND e.is_member=1""").fetchall()
-    groups=[cid for cid,title in rows if normalize(title) in ("تجربه","تجربة")]
-    if len(groups)!=1:return "test_group_not_unique"
-    cid=groups[0]
-    rules=db.execute("SELECT trigger_text,enabled,exact_match,LENGTH(reply_text),LENGTH(payload_json) FROM auto_replies WHERE chat_id=?",(cid,)).fetchall()
-    found=[r for r in rules if normalize(r[0])==normalize("تقويم جامعي")]
-    if len(found)!=1:return "test_rule_not_unique"
+    # The reported keyword disambiguates groups named تجربة; the existing
+    # test quiz job is an additional verified binding, never a guessed ID.
+    rows=db.execute("""SELECT e.chat_id,e.is_external,e.title,w.title
+        FROM external_group_control e LEFT JOIN watched_groups w ON w.chat_id=e.chat_id
+        WHERE e.enabled=1 AND e.is_member=1""").fetchall()
+    titled={cid:scope for cid,scope,title,old_title in rows
+            if any(normalize(t) in ("تجربه","تجربة") for t in (title,old_title) if t)}
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='scheduled_quiz_jobs'").fetchone():
+        past=db.execute("SELECT chat_id FROM scheduled_quiz_jobs WHERE id=?",("4c299f22-bbe6-4e78-9e63-1ed238983fe7",)).fetchone()
+        if past:
+            for cid,scope,_title,_old in rows:
+                if cid==past[0]:titled[cid]=scope
+    matches=[]
+    for cid,scope in titled.items():
+        found=[r for r in db.execute("SELECT trigger_text,enabled,exact_match,LENGTH(reply_text),LENGTH(payload_json) FROM auto_replies WHERE chat_id=?",(cid,)).fetchall()
+               if normalize(r[0])==normalize("تقويم جامعي") and r[2]]
+        if len(found)==1:matches.append((cid,scope,found[0]))
+    if len(matches)!=1:return f"test_rule_not_unique named_candidates={len(titled)} exact_candidates={len(matches)}"
+    cid,scope,rule=matches[0]
+    found=[rule]
     _,enabled,exact,text_len,payload_len=found[0]
     local=db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=?",(cid,)).fetchone()
-    global_row=db.execute("SELECT enabled FROM owner_global_feature_controls WHERE scope='internal' AND feature='auto_replies'").fetchone()
+    global_row=db.execute("SELECT enabled FROM owner_global_feature_controls WHERE scope=? AND feature='auto_replies'",
+                         ("external" if scope else "internal",)).fetchone()
     global_on=bool(not global_row or global_row[0]);local_on=bool(local and local[0])
     repair="none"
-    if enabled and exact and (text_len or payload_len) and not local_on and global_on:
+    if not scope and enabled and exact and (text_len or payload_len) and not local_on and global_on:
         db.execute("CREATE TABLE IF NOT EXISTS group_reply_repair_runs(key TEXT PRIMARY KEY)")
         claim=db.execute("INSERT OR IGNORE INTO group_reply_repair_runs VALUES('test-reply-20270102')")
         if claim.rowcount==1:
@@ -270,4 +282,4 @@ def diagnose_test_reply_once(db,now=None):
             repair="test_local_enabled"
         else:
             db.commit();repair="already_attempted"
-    return f"rule_enabled={bool(enabled)} exact={bool(exact)} content_present={bool(text_len or payload_len)} local_on={local_on} global_on={global_on} repair={repair}"
+    return f"scope={'external' if scope else 'internal'} rule_enabled={bool(enabled)} exact={bool(exact)} content_present={bool(text_len or payload_len)} local_on={local_on} global_on={global_on} repair={repair}"
