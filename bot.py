@@ -914,11 +914,17 @@ def owner_global_control_enabled(chat_id, feature):
 
 
 def owner_global_control_state(scope, feature):
+    if feature=="saved_replies":
+        return group_reply_wizard.saved_scope_enabled(db,scope)
     row = db.execute("SELECT enabled FROM owner_global_feature_controls WHERE scope=? AND feature=?", (scope,feature)).fetchone()
     return bool(row[0]) if row else True
 
 
 def set_owner_global_control(scope, feature, enabled, uid):
+    if feature=="saved_replies":
+        if not is_owner(uid):raise PermissionError("owner required")
+        group_reply_wizard.set_saved_scope(db,scope,enabled)
+        return
     if scope not in {"internal", "external"} or feature not in {"stats", "auto_replies"}:
         raise ValueError("invalid owner global control")
     db.execute("INSERT INTO owner_global_feature_controls(scope,feature,enabled,updated_at,updated_by) VALUES(?,?,?,?,?) "
@@ -1080,8 +1086,7 @@ def has_enabled_exact_reply(chat_id,text):
     payloads=_auto_reply_rules_cache.get(int(chat_id),(None,None,{}))[2]
     if not any(payloads.get(trigger,("",False))[1] and needle==normalized for trigger,_reply,needle in rules):
         return False
-    row=db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=?",(chat_id,)).fetchone()
-    return bool(row and row[0] and owner_global_control_enabled(chat_id,"auto_replies"))
+    return group_reply_wizard.saved_enabled(db,chat_id)
 
 
 def is_direct_bot_call(message_text, bot_username="", *, normalized=None):
@@ -1225,7 +1230,34 @@ def group_reply_changed(chat_id,uid,event,trigger):
     log_action(chat_id,uid,"auto_reply_"+event,trigger)
 
 
+async def saved_replies_group_switch(update,context,enabled):
+    chat=update.effective_chat;user=update.effective_user;msg=update.effective_message
+    if not chat or not user or user.is_bot or not msg or chat.type not in (ChatType.GROUP,ChatType.SUPERGROUP):return
+    row=db.execute("SELECT is_external,enabled,is_member FROM external_group_control WHERE chat_id=?",(chat.id,)).fetchone()
+    if not row or not row[1] or not row[2]:
+        await msg.reply_text("القروب غير مفعّل.");return
+    if not row[0]:
+        allowed=is_owner(user.id)
+    else:
+        try:
+            member=await context.bot.get_chat_member(chat_id=chat.id,user_id=user.id)
+            allowed=member.status=="creator" or (member.status=="administrator" and group_role(chat.id,user.id)=="مدير عام")
+        except Exception:allowed=False
+    if not allowed:
+        await msg.reply_text("⛔ تشغيل وإيقاف الردود المحفوظة من صلاحية المالك أو المدير العام المخوّل في القروب الخارجي.");return
+    group_reply_wizard.set_saved_group(db,chat.id,enabled)
+    log_action(chat.id,user.id,"saved_replies","enabled" if enabled else "disabled")
+    if enabled and not group_reply_wizard.saved_enabled(db,chat.id):
+        await msg.reply_text("تم تفعيل الردود المحفوظة لهذا القروب، لكن مفتاحها العام متوقف لدى مالك البوت.")
+    else:await msg.reply_text("✅ تم تشغيل الردود المحفوظة." if enabled else "⏸️ تم إيقاف الردود المحفوظة.")
+
+
 async def group_reply_input(update,context):
+    msg=getattr(update,"message",None)
+    command=group_reply_wizard.normalize(getattr(msg,"text","") or "")
+    if command in {"تشغيل الردود المحفوظه","تشغيل الردود المحفوظة","ايقاف الردود المحفوظه","ايقاف الردود المحفوظة"} and msg and not getattr(msg,"sender_chat",None):
+        await saved_replies_group_switch(update,context,command.startswith("تشغيل"))
+        raise ApplicationHandlerStop
     if await _group_reply_wizard.handle(update,context,db,can_manage_group_reply_content,
                                         group_reply_content_allowed,group_reply_changed,ensure_auto_replies):
         raise ApplicationHandlerStop
@@ -1249,8 +1281,7 @@ async def fast_exact_group_reply(update,context):
         return
     rule_scope=db.execute("SELECT enabled,is_member FROM external_group_control WHERE chat_id=?",(chat.id,)).fetchone()
     if not rule_scope or not rule_scope[0] or not rule_scope[1]:return
-    enabled=db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=?",(chat.id,)).fetchone()
-    if not enabled or not enabled[0] or not owner_global_control_enabled(chat.id,"auto_replies"):
+    if not group_reply_wizard.saved_enabled(db,chat.id):
         return
     # Mark this update, rather than a user/session, so the normal dispatcher
     # does not send the exact response a second time. Analytics/moderation
@@ -6842,15 +6873,19 @@ async def message_filter(update, context):
             and getattr(context,"_durr_exact_reply_update_id",None)!=getattr(update,"update_id",-1)):
         ensure_auto_replies(chat.id)
         enabled_row = db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=?", (chat.id,)).fetchone()
-        if enabled_row and enabled_row[0] and owner_global_control_enabled(chat.id, "auto_replies"):
-            normalized = normalize_auto_reply(msg.text)
+        legacy_on=bool(enabled_row and enabled_row[0] and owner_global_control_enabled(chat.id,"auto_replies"))
+        normalized=normalize_auto_reply(msg.text)
+        rules=prepared_auto_reply_rules(chat.id)
+        payloads=_auto_reply_rules_cache.get(int(chat.id),(None,None,{}))[2]
+        exact_candidate=any(payloads.get(trigger,("",False))[1] and needle==normalized for trigger,_reply,needle in rules)
+        saved_on=bool(exact_candidate and group_reply_wizard.saved_enabled(db,chat.id))
+        if legacy_on or saved_on:
             bot_username = getattr(context.bot, "username", "") or ""
             direct_call = is_direct_bot_call(msg.text, bot_username, normalized=normalized)
-            rules=prepared_auto_reply_rules(chat.id)
-            payloads=_auto_reply_rules_cache.get(int(chat.id),(None,None,{}))[2]
             for trigger,reply,needle in rules:
                 if not needle:continue
                 raw,exact=payloads.get(trigger,("",False))
+                if (exact and not saved_on) or (not exact and not legacy_on):continue
                 if not group_reply_wizard.matches(needle,normalized,exact,direct_call):continue
                 key=(chat.id,trigger,uid) if exact else (chat.id,trigger)
                 now_ts=time.monotonic()
@@ -16305,6 +16340,8 @@ async def _callback_impl(update, context):
             [InlineKeyboardButton(f"🌐 إحصائيات القروبات الخارجية: {_status('external','stats')}", callback_data="owner_global_flip:external:stats")],
             [InlineKeyboardButton(f"💬 الردود الآلية للقروبات الداخلية: {_status('internal','auto_replies')}", callback_data="owner_global_flip:internal:auto_replies")],
             [InlineKeyboardButton(f"🌐💬 الردود الآلية للقروبات الخارجية: {_status('external','auto_replies')}", callback_data="owner_global_flip:external:auto_replies")],
+            [InlineKeyboardButton(f"📚 الردود المحفوظة الداخلية: {_status('internal','saved_replies')}",callback_data="owner_global_flip:internal:saved_replies")],
+            [InlineKeyboardButton(f"🌐 الردود المحفوظة الخارجية: {_status('external','saved_replies')}",callback_data="owner_global_flip:external:saved_replies")],
             [InlineKeyboardButton("⬅️ لوحة المالك", callback_data="home")],
         ]
         await q.edit_message_text("🎛️ التحكم الجماعي — المالك الأساسي فقط\n\nكل مفتاح يؤثر على مجموعته المحددة، ولا يحذف بيانات الإحصائيات أو إعدادات الردود.", reply_markup=InlineKeyboardMarkup(rows)); return
@@ -16314,12 +16351,12 @@ async def _callback_impl(update, context):
             await safe_callback_answer(q, "هذه الإعدادات للمالك الأساسي فقط.", show_alert=True); return
         try:
             _, scope, feature = data.split(":",2)
-            if scope not in {"internal","external"} or feature not in {"stats","auto_replies"}: raise ValueError()
+            if scope not in {"internal","external"} or feature not in {"stats","auto_replies","saved_replies"}: raise ValueError()
         except ValueError:
             await safe_callback_answer(q, "إعداد غير صحيح.", show_alert=True); return
         enabled = not owner_global_control_state(scope,feature)
         set_owner_global_control(scope,feature,enabled,uid)
-        labels = {("internal","stats"):"إحصائيات القروبات الداخلية",("external","stats"):"إحصائيات القروبات الخارجية",("internal","auto_replies"):"الردود الآلية للقروبات الداخلية",("external","auto_replies"):"الردود الآلية للقروبات الخارجية"}
+        labels = {("internal","stats"):"إحصائيات القروبات الداخلية",("external","stats"):"إحصائيات القروبات الخارجية",("internal","auto_replies"):"الردود الآلية للقروبات الداخلية",("external","auto_replies"):"الردود الآلية للقروبات الخارجية",("internal","saved_replies"):"الردود المحفوظة الداخلية",("external","saved_replies"):"الردود المحفوظة الخارجية"}
         await safe_callback_answer(q, f"تم {'تشغيل' if enabled else 'إيقاف'} {labels[(scope,feature)]}.", show_alert=True)
         def _status(scope, feature): return "🟢 مفعّل" if owner_global_control_state(scope,feature) else "⏸️ متوقف"
         rows = [
@@ -16327,6 +16364,8 @@ async def _callback_impl(update, context):
             [InlineKeyboardButton(f"🌐 إحصائيات القروبات الخارجية: {_status('external','stats')}", callback_data="owner_global_flip:external:stats")],
             [InlineKeyboardButton(f"💬 الردود الآلية للقروبات الداخلية: {_status('internal','auto_replies')}", callback_data="owner_global_flip:internal:auto_replies")],
             [InlineKeyboardButton(f"🌐💬 الردود الآلية للقروبات الخارجية: {_status('external','auto_replies')}", callback_data="owner_global_flip:external:auto_replies")],
+            [InlineKeyboardButton(f"📚 الردود المحفوظة الداخلية: {_status('internal','saved_replies')}",callback_data="owner_global_flip:internal:saved_replies")],
+            [InlineKeyboardButton(f"🌐 الردود المحفوظة الخارجية: {_status('external','saved_replies')}",callback_data="owner_global_flip:external:saved_replies")],
             [InlineKeyboardButton("⬅️ لوحة المالك", callback_data="home")],
         ]
         await q.edit_message_text("🎛️ التحكم الجماعي — المالك الأساسي فقط\n\nكل مفتاح يؤثر على مجموعته المحددة، ولا يحذف بيانات الإحصائيات أو إعدادات الردود.", reply_markup=InlineKeyboardMarkup(rows)); return

@@ -126,22 +126,24 @@ def test_exact_new_rules_and_legacy_matching():
     assert w.matches("بوت","يا بوت",False,True)
 
 
-def test_reported_test_rule_scoped_repair_and_confirmation():
+def test_saved_scope_independent_and_confirmation():
     from datetime import datetime,timezone
     db=database();w.save_rule(db,-1,"تقويم جامعي","add","محتوى")
-    db.execute("UPDATE auto_reply_settings SET enabled=0");db.commit()
-    now=datetime(2027,1,2,9,30,tzinfo=timezone.utc)
-    assert "متوقفة في هذا القروب" in w.confirmation(db,-1,"تقويم جامعي","add")
-    result=w.diagnose_test_reply_once(db,now)
-    assert "repair=test_local_enabled" in result
-    assert db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=-1").fetchone()[0]==1
-    assert db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=-2").fetchone()[0]==0
-    db.execute("UPDATE auto_reply_settings SET enabled=0 WHERE chat_id=-1");db.commit()
-    assert "already_attempted" in w.diagnose_test_reply_once(db,now)
-    assert db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=-1").fetchone()[0]==0
+    db.execute("UPDATE auto_reply_settings SET enabled=0")
     db.execute("UPDATE owner_global_feature_controls SET enabled=0 WHERE scope='internal'");db.commit()
-    assert "global_on=False" in w.diagnose_test_reply_once(db,now)
+    now=datetime(2027,1,2,9,30,tzinfo=timezone.utc)
+    assert w.saved_enabled(db,-1)
+    assert "اكتب تقويم جامعي لتجربة الرد" in w.confirmation(db,-1,"تقويم جامعي","add")
+    result=w.diagnose_test_reply_once(db,now)
+    assert "legacy_global=False" in result and "saved_enabled=True" in result
+    assert db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=-1").fetchone()[0]==0
+    w.set_saved_scope(db,"internal",False);assert not w.saved_enabled(db,-1) and w.saved_enabled(db,-2)
     assert "متوقفة على مستوى" in w.confirmation(db,-1,"تقويم جامعي","add")
+    w.set_saved_scope(db,"internal",True);w.set_saved_group(db,-1,False)
+    assert not w.saved_enabled(db,-1) and w.saved_enabled(db,-2)
+    assert "متوقفة في هذا القروب" in w.confirmation(db,-1,"تقويم جامعي","add")
+    w.install(db);assert not w.saved_enabled(db,-1)
+    w.set_saved_group(db,-1,True);assert w.saved_enabled(db,-1)
     db.close()
 
 
@@ -156,7 +158,7 @@ def test_fast_reply_before_heavy_pipeline_and_per_user_cooldown():
     ns={"db":db,"ChatType":N(GROUP="group",SUPERGROUP="supergroup"),"time":__import__("time"),"message_has_link":lambda m:False,"detect_abusive_language":lambda s:False,
         "group_media_policy":N(innovation_group=lambda *_:False),"normalize_auto_reply":w.normalize,
         "prepared_auto_reply_rules":rules,"_auto_reply_rules_cache":{-1:(0,None,{"تقويم جامعي":("",True)})},
-        "group_reply_wizard":N(matches=w.matches,deliver=deliver),"owner_global_control_enabled":lambda *_:True,
+        "group_reply_wizard":N(matches=w.matches,deliver=deliver,saved_enabled=w.saved_enabled),"owner_global_control_enabled":lambda *_:True,
         "_auto_reply_last":{},"dynamic_reply_values":lambda *_:{},
         "log":N(warning=lambda *_:None,info=lambda *_:None)}
     exec(compile(ast.Module(body=[f],type_ignores=[]),"fast","exec"),ns)
@@ -172,7 +174,10 @@ def test_fast_reply_before_heavy_pipeline_and_per_user_cooldown():
     asyncio.run(invoke(3,"هذا تقويم جامعي",104));assert len(calls)==2
     asyncio.run(invoke(3,"تقويم جامعي",105,-2));assert len(calls)==2
     db.execute("UPDATE auto_reply_settings SET enabled=0 WHERE chat_id=-1")
-    asyncio.run(invoke(4,"تقويم جامعي",106));assert len(calls)==2
+    db.execute("UPDATE owner_global_feature_controls SET enabled=0 WHERE scope='internal'");db.commit()
+    asyncio.run(invoke(4,"تقويم جامعي",106));assert len(calls)==3
+    w.set_saved_scope(db,"internal",False)
+    asyncio.run(invoke(5,"تقويم جامعي",107));assert len(calls)==3
     db.close()
 
 
@@ -184,6 +189,6 @@ def test_diagnostic_disambiguates_by_known_rule_and_never_enables_external():
     w.save_rule(db,-2,"تقويم جامعي","add","محتوى")
     db.execute("UPDATE auto_reply_settings SET enabled=0 WHERE chat_id=-2");db.commit()
     result=w.diagnose_test_reply_once(db,now)
-    assert "scope=external" in result and "local_on=False" in result and "repair=none" in result
+    assert "scope=external" in result and "legacy_local=False" in result and "saved_enabled=True" in result
     assert db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=-2").fetchone()[0]==0
     db.close()
