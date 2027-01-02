@@ -5,11 +5,14 @@ from pathlib import Path
 from zipfile import ZipFile
 import asyncio
 import logging
+import hashlib
+from urllib.parse import urlparse
 import os
 from telegram import InputFile, InputMediaPhoto, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import BadRequest, Forbidden, RetryAfter
 from cryptography.fernet import Fernet
 from quiz_scheduler import title_key
+import group_reply_wizard
 
 LOG=logging.getLogger("groupbot.kfu_password_guide")
 RUN="kfu-password-guide-test-20270102T103640Z"
@@ -42,9 +45,27 @@ def active():
     return START<=now()<END
 
 def resolve(db,owner):
-    row=db.execute("SELECT chat_id FROM scheduled_quiz_jobs WHERE id=? AND owner_id=?",(TEST_BATCH,owner)).fetchone()
-    if not row:return None
-    cid=int(row[0])
+    # The just-verified saved-reply test is the most recent binding to the user's
+    # actual test group; it disambiguates repeated group titles using the
+    # confirmed keyword and previous test-quiz registration.
+    target=group_reply_wizard.test_reply_target(db,now())
+    proven=int(target[0]) if target and target[1]==0 else None
+    # The user supplied this exact invite again at 13:43. Only its digest is retained.
+    fingerprint="55f6559e6ba6d8a71baa672c2d540b19035b8e02241e1b489f35e71e82db2e7d"
+    matched=set()
+    for table in ("group_link_directory","managed_join_invite_links"):
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():continue
+        restriction=" WHERE active=1" if table=="managed_join_invite_links" else ""
+        for cid,link in db.execute(f"SELECT chat_id,invite_link FROM {table}"+restriction):
+            if not link:continue
+            u=urlparse(str(link).strip())
+            if u.hostname not in ("t.me","telegram.me"):continue
+            token=u.path.rstrip("/").split("/")[-1]
+            if u.path.startswith("/joinchat/"):token="+"+token
+            if hashlib.sha256(token.encode()).hexdigest()==fingerprint:matched.add(int(cid))
+    if matched and (len(matched)!=1 or (proven is not None and proven not in matched)):return None
+    cid=next(iter(matched)) if matched else proven
+    if cid is None:return None
     row=db.execute("""SELECT e.title,w.title FROM external_group_control e
         JOIN watched_groups w ON w.chat_id=e.chat_id
         WHERE e.chat_id=? AND e.is_external=0 AND e.enabled=1 AND e.is_member=1""",(cid,)).fetchone()
@@ -80,8 +101,14 @@ async def verify(bot,db,owner,cid,me):
         chat=await call(bot.get_chat,chat_id=cid)
         bm=await call(bot.get_chat_member,chat_id=cid,user_id=me.id)
         om=await call(bot.get_chat_member,chat_id=cid,user_id=owner)
-        return bool(chat.type in ("group","supergroup") and title_key(chat.title)=="تجربه"
-                    and bm.status in ("administrator","creator") and om.status=="creator" and resolve(db,owner)==cid)
+        # The primary bot owner explicitly authorized posting via their bot in
+        # this verified internal test group. Require their current membership
+        # and the bot's actual admin rights, not Telegram creator status.
+        same_title=chat.type in ("group","supergroup") and title_key(chat.title)=="تجربه"
+        owner_present=om.status in ("creator","administrator","member") or (om.status=="restricted" and getattr(om,"is_member",False))
+        bot_admin=bm.status in ("administrator","creator")
+        LOG.info("KFU guide test verified title=%s bot_admin=%s owner_present=%s",same_title,bot_admin,owner_present)
+        return bool(same_title and bot_admin and owner_present and resolve(db,owner)==cid)
     except Exception:return False
 
 def receipt(db):
