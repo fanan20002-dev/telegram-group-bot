@@ -79,6 +79,9 @@ async def publish(bot, db):
         from academic_news_announcement import publish_month
         await publish_month(bot, db)
 
+    from staff_hierarchy_notice import publish as publish_staff_hierarchy
+    await publish_staff_hierarchy(bot, db)
+
 
 async def _publish(bot, db):
     if _utc() >= EXPIRES:
