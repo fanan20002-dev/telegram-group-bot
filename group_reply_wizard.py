@@ -97,7 +97,7 @@ TOKENS=re.compile(r"#(?:الاسم|اليوزر|يوزره|الرسائل|الر
 def render(text,values):
     return TOKENS.sub(lambda m: str(values.get(m[0],"غير متاح")),text or "")
 
-def save_rule(db,chat_id,trigger,mode,text="",items=None):
+def save_rule(db,chat_id,trigger,mode,text="",items=None,*,commit=True):
     if not valid_trigger(trigger):raise ValueError("اسم الرد غير صالح.")
     match=find_trigger(db,chat_id,trigger)
     if mode=="add" and match:raise ValueError("هذا الاسم محفوظ بالفعل. استخدم تعديل رد.")
@@ -119,7 +119,7 @@ def save_rule(db,chat_id,trigger,mode,text="",items=None):
         db.execute("UPDATE auto_replies SET reply_text=?,payload_json=?,exact_match=1,enabled=1 WHERE chat_id=? AND trigger_text=?",(text,raw,chat_id,chosen))
     else:
         db.execute("INSERT INTO auto_replies(chat_id,trigger_text,reply_text,enabled,payload_json,exact_match) VALUES(?,?,?,1,?,1)",(chat_id,chosen,text,raw))
-    db.commit()
+    if commit:db.commit()
     return chosen
 
 def media_label(raw):
