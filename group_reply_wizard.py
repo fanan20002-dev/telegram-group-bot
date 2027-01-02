@@ -26,7 +26,36 @@ def install(db):
     db.execute("""CREATE TABLE IF NOT EXISTS group_reply_edits(
         chat_id INTEGER NOT NULL,user_id INTEGER NOT NULL,edit_count INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY(chat_id,user_id)) WITHOUT ROWID""")
+    db.execute("""CREATE TABLE IF NOT EXISTS saved_reply_scope_controls(
+        scope TEXT PRIMARY KEY CHECK(scope IN ('internal','external')),enabled INTEGER NOT NULL DEFAULT 1)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS saved_reply_group_controls(
+        chat_id INTEGER PRIMARY KEY,enabled INTEGER NOT NULL DEFAULT 1)""")
+    for scope in ("internal","external"):
+        db.execute("INSERT OR IGNORE INTO saved_reply_scope_controls VALUES(?,1)",(scope,))
     db.commit()
+
+def saved_scope_enabled(db,scope):
+    if scope not in ("internal","external"):return False
+    row=db.execute("SELECT enabled FROM saved_reply_scope_controls WHERE scope=?",(scope,)).fetchone()
+    return bool(row and row[0])
+
+def set_saved_scope(db,scope,enabled):
+    if scope not in ("internal","external"):raise ValueError("invalid scope")
+    db.execute("INSERT INTO saved_reply_scope_controls VALUES(?,?) ON CONFLICT(scope) DO UPDATE SET enabled=excluded.enabled",(scope,int(bool(enabled))))
+    db.commit()
+
+def saved_group_enabled(db,chat_id):
+    row=db.execute("SELECT enabled FROM saved_reply_group_controls WHERE chat_id=?",(chat_id,)).fetchone()
+    return bool(row[0]) if row else True
+
+def set_saved_group(db,chat_id,enabled):
+    db.execute("INSERT INTO saved_reply_group_controls VALUES(?,?) ON CONFLICT(chat_id) DO UPDATE SET enabled=excluded.enabled",(chat_id,int(bool(enabled))))
+    db.commit()
+
+def saved_enabled(db,chat_id):
+    row=db.execute("SELECT is_external,enabled,is_member FROM external_group_control WHERE chat_id=?",(chat_id,)).fetchone()
+    if not row or not row[1] or not row[2]:return False
+    return saved_scope_enabled(db,"external" if row[0] else "internal") and saved_group_enabled(db,chat_id)
 
 def normalize(text):
     text=(text or "").strip().lower()
@@ -104,15 +133,13 @@ def describe(reply,raw):
     return ("["+label+"] "+(reply or "")[:120]).strip() if label else (reply or "")[:120]
 
 def confirmation(db,chat_id,trigger,mode):
-    row=db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=?",(chat_id,)).fetchone()
-    scope=db.execute("SELECT is_external FROM external_group_control WHERE chat_id=?",(chat_id,)).fetchone()
-    global_row=db.execute("SELECT enabled FROM owner_global_feature_controls WHERE scope=? AND feature='auto_replies'",
-                          ("external" if scope and scope[0] else "internal",)).fetchone()
+    row=db.execute("SELECT is_external FROM external_group_control WHERE chat_id=?",(chat_id,)).fetchone()
+    scope="external" if row and row[0] else "internal"
     first="✅ تمت "+("عملية التعديل" if mode=="edit" else "الإضافة")+"."
-    if global_row and not global_row[0]:
-        return first+"\nالرد محفوظ، لكن الردود الآلية متوقفة على مستوى القروبات من المالك."
-    if not row or not row[0]:
-        return first+"\nالرد محفوظ، لكن الردود الآلية متوقفة في هذا القروب. فعّلها بأمر /autoreplies_on."
+    if not saved_scope_enabled(db,scope):
+        return first+"\nالرد محفوظ، لكن الردود المحفوظة متوقفة على مستوى القروبات من المالك."
+    if not saved_group_enabled(db,chat_id):
+        return first+"\nالرد محفوظ، لكن الردود المحفوظة متوقفة في هذا القروب. اطلب تشغيلها من الإدارة."
     return first+"\nاكتب "+trigger+" لتجربة الرد."
 
 async def deliver(msg,reply,raw,values):
@@ -272,14 +299,5 @@ def diagnose_test_reply_once(db,now=None):
     global_row=db.execute("SELECT enabled FROM owner_global_feature_controls WHERE scope=? AND feature='auto_replies'",
                          ("external" if scope else "internal",)).fetchone()
     global_on=bool(not global_row or global_row[0]);local_on=bool(local and local[0])
-    repair="none"
-    if not scope and enabled and exact and (text_len or payload_len) and not local_on and global_on:
-        db.execute("CREATE TABLE IF NOT EXISTS group_reply_repair_runs(key TEXT PRIMARY KEY)")
-        claim=db.execute("INSERT OR IGNORE INTO group_reply_repair_runs VALUES('test-reply-20270102')")
-        if claim.rowcount==1:
-            db.execute("INSERT INTO auto_reply_settings(chat_id,enabled) VALUES(?,1) ON CONFLICT(chat_id) DO UPDATE SET enabled=1",(cid,))
-            db.commit()
-            repair="test_local_enabled"
-        else:
-            db.commit();repair="already_attempted"
-    return f"scope={'external' if scope else 'internal'} rule_enabled={bool(enabled)} exact={bool(exact)} content_present={bool(text_len or payload_len)} local_on={local_on} global_on={global_on} repair={repair}"
+    current=saved_enabled(db,cid)
+    return f"scope={'external' if scope else 'internal'} rule_enabled={bool(enabled)} exact={bool(exact)} content_present={bool(text_len or payload_len)} legacy_local={local_on} legacy_global={global_on} saved_enabled={current}"
