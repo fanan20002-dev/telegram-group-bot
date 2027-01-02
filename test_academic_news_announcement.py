@@ -83,3 +83,42 @@ def test_numeric_update_only_prior_confirmed_messages(monkeypatch, caplog):
 
     assert "🏫 <b>اختيار مراكز الاختبارات النهائية</b>" in module.ANNOUNCEMENT
     assert "▪️ <b>" not in module.ANNOUNCEMENT
+
+
+def test_month_announcement_is_new_one_off_not_prior_edit(monkeypatch,caplog):
+    monkeypatch.setattr(module,"_utc",lambda:datetime(2027,1,2,8,20,tzinfo=timezone.utc))
+    db=sqlite3.connect(":memory:")
+    db.executescript("""
+    CREATE TABLE watched_groups(chat_id INTEGER PRIMARY KEY);
+    INSERT INTO watched_groups VALUES(-1),(-3);
+    CREATE TABLE external_group_control(chat_id INTEGER PRIMARY KEY,is_external INTEGER,is_member INTEGER,enabled INTEGER);
+    INSERT INTO external_group_control VALUES(-1,0,1,1),(-2,1,1,1),(-3,0,1,0),(-4,1,1,1);
+    CREATE TABLE bot_ad_manual_runs(ad_date TEXT PRIMARY KEY,claimed_at TEXT NOT NULL);
+    CREATE TABLE academic_news_receipts(run_key TEXT NOT NULL,chat_id INTEGER NOT NULL,status TEXT NOT NULL,message_id INTEGER,PRIMARY KEY(run_key,chat_id)) WITHOUT ROWID;
+    """)
+    db.execute("INSERT INTO bot_ad_manual_runs VALUES(?,?)",(module.CAMPAIGN_ID,"historical"))
+    db.execute("INSERT INTO academic_news_receipts VALUES(?,?,?,?)",(module.CAMPAIGN_ID,-1,"sent",99))
+    db.commit()
+    opened=[]
+    class Bot:
+        async def get_me(self):return SimpleNamespace(id=222,username="khaled211_bot")
+        async def get_chat_member(self,chat_id,user_id):
+            return SimpleNamespace(status="member" if chat_id==-4 else "administrator")
+        async def send_message(self,**kw):
+            opened.append(kw["chat_id"])
+            assert kw["text"]==module.MONTH_ANNOUNCEMENT
+            assert kw["parse_mode"]=="HTML"
+            assert "تم التدقيق" not in kw["text"]
+            assert "درع القروبات" in kw["text"] and "التطبيقات التفاعلية" in kw["text"]
+            assert "14/02/2027" in kw["text"] and "07/09/1448" in kw["text"]
+            assert len(kw["text"])<4096
+            return SimpleNamespace(message_id=11)
+    caplog.set_level(logging.INFO,logger=module.LOG.name)
+    asyncio.run(module.publish_month(Bot(),db))
+    asyncio.run(module.publish_month(Bot(),db))
+    assert opened==[-2,-1]
+    assert "intended=3 inside=1 outside=1 failed=0 unknown=0 skipped=1" in caplog.text
+    assert db.execute("SELECT status,message_id FROM academic_news_receipts WHERE run_key=?",(module.CAMPAIGN_ID,)).fetchall()==[("sent",99)]
+    monkeypatch.setattr(module,"_utc",lambda:module.MONTH_EXPIRES)
+    asyncio.run(module.publish_month(Bot(),db))
+    assert opened==[-2,-1]
