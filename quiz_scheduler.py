@@ -292,6 +292,21 @@ def still_active(path,item,owner):
         r=db.execute("SELECT status,owner_id FROM scheduled_quiz_jobs WHERE id=?",(item["job_id"],)).fetchone()
         return bool(r and r[0]=="active" and r[1]==owner and allowed_group(db,item["chat_id"]) and scope_allowed(db,item["chat_id"]))
 
+def shift_pending_timeline(db,job_id,occurrence,delta):
+    """Shift one occurrence, preserving later daily start times unless they overlap."""
+    if delta<=0:return
+    groups=db.execute("""SELECT occurrence,MIN(due_at) first_due,MAX(due_at) last_due
+        FROM scheduled_quiz_items WHERE job_id=? AND status='queued' AND occurrence>=?
+        GROUP BY occurrence ORDER BY occurrence""",(job_id,occurrence)).fetchall()
+    previous_end=None
+    for group in groups:
+        shift=delta if group["occurrence"]==occurrence else max(0,previous_end+5-group["first_due"])
+        if shift:
+            db.execute("""UPDATE scheduled_quiz_items SET due_at=due_at+?
+                WHERE job_id=? AND occurrence=? AND status='queued'""",(shift,job_id,group["occurrence"]))
+        previous_end=group["last_due"]+shift
+
+
 def finish(path,item,status,now,error="",poll_id=None,message_id=None,retry=None):
     key=(item["job_id"],item["occurrence"],item["position"])
     with connection(path,True) as db:
@@ -301,7 +316,19 @@ def finish(path,item,status,now,error="",poll_id=None,message_id=None,retry=None
             # RetryAfter means Telegram explicitly refused this request.
             if job[0]!="active":status="cancelled";retry=None
             else:
-                db.execute("UPDATE scheduled_quiz_items SET status='queued',due_at=?,error='' WHERE job_id=? AND occurrence=? AND position=? AND status='sending'",(now+retry,*key))
+                retry_at=now+retry
+                # Keep subsequent sends behind this explicitly refused request.
+                # Shift only when its retry would overlap their original schedule.
+                following=db.execute("""SELECT occurrence,position,due_at FROM scheduled_quiz_items
+                    WHERE job_id=? AND status='queued' ORDER BY occurrence,due_at,position LIMIT 1""",(item["job_id"],)).fetchone()
+                if following:
+                    qcount=len(json.loads(item["questions"]))
+                    gap=item["interval_sec"]+(5 if following["position"]==qcount else 0)
+                    if item["position"]==qcount:gap=5
+                    if item["position"] in (-3,-2):gap=1
+                    delta=max(0,retry_at+gap-following["due_at"])
+                    shift_pending_timeline(db,item["job_id"],following["occurrence"],delta)
+                db.execute("UPDATE scheduled_quiz_items SET status='queued',due_at=?,error='' WHERE job_id=? AND occurrence=? AND position=? AND status='sending'",(retry_at,*key))
                 return
         db.execute("""UPDATE scheduled_quiz_items SET status=?,error=?,poll_id=?,message_id=?,sent_at=?
           WHERE job_id=? AND occurrence=? AND position=? AND status='sending'""",
@@ -312,7 +339,7 @@ def finish(path,item,status,now,error="",poll_id=None,message_id=None,retry=None
             db.execute("UPDATE scheduled_quiz_jobs SET status='attention' WHERE id=?",(item["job_id"],))
         if status=="sent" and job[0]=="active":
             following=db.execute("""SELECT occurrence,position,due_at FROM scheduled_quiz_items WHERE job_id=? AND status='queued'
-                ORDER BY occurrence,position LIMIT 1""",(item["job_id"],)).fetchone()
+                ORDER BY occurrence,due_at,position LIMIT 1""",(item["job_id"],)).fetchone()
             if following:
                 # Ensure actual sends are separated, even if an earlier request was delayed.
                 qcount=len(json.loads(item["questions"]))
@@ -325,8 +352,7 @@ def finish(path,item,status,now,error="",poll_id=None,message_id=None,retry=None
                 # Shift the queued timeline as a unit so delaying one question cannot
                 # allow a later scheduled question to overtake it.
                 delta=due-following["due_at"]
-                if delta>0:
-                    db.execute("UPDATE scheduled_quiz_items SET due_at=due_at+? WHERE job_id=? AND status='queued'",(delta,item["job_id"]))
+                shift_pending_timeline(db,item["job_id"],following["occurrence"],delta)
             else:
                 db.execute("UPDATE scheduled_quiz_jobs SET status='complete' WHERE id=?",(item["job_id"],))
                 activate_waiting_chain(db,item["job_id"],now)
