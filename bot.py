@@ -1229,6 +1229,48 @@ async def group_reply_input(update,context):
     if await _group_reply_wizard.handle(update,context,db,can_manage_group_reply_content,
                                         group_reply_content_allowed,group_reply_changed,ensure_auto_replies):
         raise ApplicationHandlerStop
+    await fast_exact_group_reply(update,context)
+
+
+async def fast_exact_group_reply(update,context):
+    msg=getattr(update,"message",None);chat=update.effective_chat;user=update.effective_user
+    if not msg or not chat or not user or user.is_bot or getattr(msg,"sender_chat",None) or not msg.text or msg.text.startswith("/"):
+        return
+    if chat.type not in (ChatType.GROUP,ChatType.SUPERGROUP):return
+    normalized=normalize_auto_reply(msg.text)
+    rules=prepared_auto_reply_rules(chat.id)
+    payloads=_auto_reply_rules_cache.get(int(chat.id),(None,None,{}))[2]
+    found=next(((trigger,reply,payloads[trigger][0]) for trigger,reply,needle in rules
+        if payloads.get(trigger,("",False))[1] and group_reply_wizard.matches(needle,normalized,True)),None)
+    if not found:return
+    # Do not bypass moderation on link-containing or abusive keywords; the
+    # regular message pipeline will still inspect those messages.
+    if message_has_link(msg) or (detect_abusive_language(msg.text) and not group_media_policy.innovation_group(db,chat.id)):
+        return
+    rule_scope=db.execute("SELECT enabled,is_member FROM external_group_control WHERE chat_id=?",(chat.id,)).fetchone()
+    if not rule_scope or not rule_scope[0] or not rule_scope[1]:return
+    enabled=db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=?",(chat.id,)).fetchone()
+    if not enabled or not enabled[0] or not owner_global_control_enabled(chat.id,"auto_replies"):
+        return
+    # Mark this update, rather than a user/session, so the normal dispatcher
+    # does not send the exact response a second time. Analytics/moderation
+    # continue below in the existing message handler.
+    context._durr_exact_reply_update_id=getattr(update,"update_id",-1)
+    trigger,reply,raw=found
+    key=(chat.id,trigger,user.id);stamp=time.monotonic()
+    if stamp-_auto_reply_last.get(key,-1e9)<3:return
+    try:
+        values=dynamic_reply_values(msg,chat.id,reply,raw) if "#" in (reply or "")+(raw or "") else {}
+        await group_reply_wizard.deliver(msg,reply,raw,values)
+        _auto_reply_last[key]=stamp
+        log.info("Group exact reply confirmed")
+        if len(_auto_reply_last)>8192:
+            for k,v in list(_auto_reply_last.items()):
+                if stamp-v>30:_auto_reply_last.pop(k,None)
+            while len(_auto_reply_last)>8192:_auto_reply_last.pop(next(iter(_auto_reply_last)))
+    except Exception as exc:
+        # No duplicate retry when Telegram delivery is uncertain.
+        log.warning("Group exact reply delivery failed: %s",type(exc).__name__)
 
 
 def dynamic_reply_values(msg,chat_id,reply,raw):
@@ -6106,7 +6148,9 @@ async def ArabicTextCommand(update, context):
     text = (update.effective_message.text or "").strip().lower()
     # An explicitly saved exact reply (e.g. "تقويم") takes precedence over
     # generic member-service aliases, but not over administrative commands below.
-    if not has_enabled_exact_reply(update.effective_chat.id,text) and await member_services.handle_text(update, context):
+    if (getattr(context,"_durr_exact_reply_update_id",None)!=getattr(update,"update_id",-1)
+            and not has_enabled_exact_reply(update.effective_chat.id,text)
+            and await member_services.handle_text(update, context)):
         await usage_stats.track(update, DB_PATH)
         return
     # Reply with the sender's actual registered role when they ask in a group.
@@ -6794,7 +6838,8 @@ async def message_filter(update, context):
                 db.execute("INSERT INTO member_points_events(chat_id,user_id,points,event_type,awarded_by,reason,created_at) VALUES(?,?,1,'message_activity',0,'مشاركة نصية مع فترة تهدئة',?)", (chat.id, uid, now()))
         db.commit()
     # الردود الآلية: تهيئة الردود الافتراضية مرة واحدة لكل قروب، مع تهدئة لمنع الإزعاج.
-    if msg.from_user and not msg.from_user.is_bot and msg.text and not msg.text.startswith("/"):
+    if (msg.from_user and not msg.from_user.is_bot and msg.text and not msg.text.startswith("/")
+            and getattr(context,"_durr_exact_reply_update_id",None)!=getattr(update,"update_id",-1)):
         ensure_auto_replies(chat.id)
         enabled_row = db.execute("SELECT enabled FROM auto_reply_settings WHERE chat_id=?", (chat.id,)).fetchone()
         if enabled_row and enabled_row[0] and owner_global_control_enabled(chat.id, "auto_replies"):
@@ -21400,6 +21445,10 @@ async def post_init(app):
         db.execute("SELECT 1").fetchone()
         HEALTH_RUNTIME_READY = bool(OWNER_ID)
         if HEALTH_RUNTIME_READY and (identity.username or "").lower() == "khaled211_bot":
+            try:
+                log.info("Test group reply diagnostic: %s",group_reply_wizard.diagnose_test_reply_once(db))
+            except Exception as exc:
+                log.warning("Test group reply diagnostic unavailable: %s",type(exc).__name__)
             if _innovation_chat_id:
                 try:
                     info = await app.bot.get_chat(_innovation_chat_id)
