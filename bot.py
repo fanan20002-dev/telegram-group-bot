@@ -1057,11 +1057,7 @@ def split_mentions_for_telegram(mentions, header="#all\n", max_chars=3900):
 
 
 def normalize_auto_reply(text):
-    text = (text or "").strip().lower()
-    text = re.sub(r"[\u064b-\u065f\u0670ـ]", "", text)
-    text = text.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ى", "ي")
-    text = re.sub(r"[^\w\s]", " ", text, flags=re.UNICODE)
-    return re.sub(r"\s+", " ", text).strip()
+    return group_reply_wizard.normalize(text)
 
 def prepared_auto_reply_rules(chat_id):
     """Normalize stored phrases once per short cache window, not per message."""
@@ -1266,7 +1262,7 @@ async def group_reply_input(update,context):
 
 async def fast_exact_group_reply(update,context):
     msg=getattr(update,"message",None);chat=update.effective_chat;user=update.effective_user
-    if not msg or not chat or not user or user.is_bot or getattr(msg,"sender_chat",None) or not msg.text or msg.text.startswith("/"):
+    if not msg or not chat or not msg.text or msg.text.startswith("/"):
         return
     if chat.type not in (ChatType.GROUP,ChatType.SUPERGROUP):return
     normalized=normalize_auto_reply(msg.text)
@@ -1275,32 +1271,37 @@ async def fast_exact_group_reply(update,context):
     found=next(((trigger,reply,payloads[trigger][0]) for trigger,reply,needle in rules
         if payloads.get(trigger,("",False))[1] and group_reply_wizard.matches(needle,normalized,True)),None)
     if not found:return
-    # Do not bypass moderation on link-containing or abusive keywords; the
-    # regular message pipeline will still inspect those messages.
+    # Anonymous administrators send as their own group; Telegram supplies the
+    # synthetic GroupAnonymousBot user. Retrieval is public, never authorization
+    # to create/edit/delete. Do not expose individual stats for anonymous senders.
+    sender_chat=getattr(msg,"sender_chat",None)
+    anonymous=bool(sender_chat and getattr(sender_chat,"id",None)==chat.id)
+    if not anonymous and (not user or user.is_bot or sender_chat):
+        log.info("Group exact reply skipped: ineligible sender")
+        return
     if message_has_link(msg) or (detect_abusive_language(msg.text) and not group_media_policy.innovation_group(db,chat.id)):
+        log.info("Group exact reply skipped: protected content")
         return
-    rule_scope=db.execute("SELECT enabled,is_member FROM external_group_control WHERE chat_id=?",(chat.id,)).fetchone()
-    if not rule_scope or not rule_scope[0] or not rule_scope[1]:return
     if not group_reply_wizard.saved_enabled(db,chat.id):
+        log.info("Group exact reply skipped: disabled scope")
         return
-    # Mark this update, rather than a user/session, so the normal dispatcher
-    # does not send the exact response a second time. Analytics/moderation
-    # continue below in the existing message handler.
     context._durr_exact_reply_update_id=getattr(update,"update_id",-1)
     trigger,reply,raw=found
-    key=(chat.id,trigger,user.id);stamp=time.monotonic()
-    if stamp-_auto_reply_last.get(key,-1e9)<3:return
+    key=(chat.id,trigger,chat.id if anonymous else user.id);stamp=time.monotonic()
+    if stamp-_auto_reply_last.get(key,-1e9)<3:
+        log.info("Group exact reply skipped: cooldown")
+        return
     try:
-        values=dynamic_reply_values(msg,chat.id,reply,raw) if "#" in (reply or "")+(raw or "") else {}
+        values=({"#الاسم":"مشرف مجهول","#الرتبه":"مشرف","#الرتبة":"مشرف"}
+                if anonymous else dynamic_reply_values(msg,chat.id,reply,raw)) if "#" in (reply or "")+(raw or "") else {}
         await group_reply_wizard.deliver(msg,reply,raw,values)
         _auto_reply_last[key]=stamp
-        log.info("Group exact reply confirmed")
+        log.info("Group exact reply confirmed anonymous=%s",anonymous)
         if len(_auto_reply_last)>8192:
             for k,v in list(_auto_reply_last.items()):
                 if stamp-v>30:_auto_reply_last.pop(k,None)
             while len(_auto_reply_last)>8192:_auto_reply_last.pop(next(iter(_auto_reply_last)))
     except Exception as exc:
-        # No duplicate retry when Telegram delivery is uncertain.
         log.warning("Group exact reply delivery failed: %s",type(exc).__name__)
 
 
@@ -21473,6 +21474,43 @@ async def scheduled_quiz_vote(update,context):
         await asyncio.to_thread(quiz_scheduler.store_vote,DB_PATH,update.poll_answer)
 
 
+async def verify_saved_reply_test_delivery(bot,identity):
+    """One owner-requested live test, scoped solely to the reported test group."""
+    from datetime import datetime,timezone
+    now_utc=datetime.now(timezone.utc)
+    if not datetime(2027,1,2,10,6,tzinfo=timezone.utc)<=now_utc<datetime(2027,1,2,12,0,tzinfo=timezone.utc):
+        return
+    target=group_reply_wizard.test_reply_target(db,now_utc)
+    if not target:
+        log.warning("Saved reply live test: target not uniquely resolved")
+        return
+    cid,scope,rule=target
+    _,enabled,exact,reply,raw=rule
+    try:
+        info=await bot.get_chat(cid)
+        membership=await bot.get_chat_member(cid,identity.id)
+        log.info("Saved reply live test: title_match=%s status=%s privacy_disabled=%s enabled=%s payload_chars=%s",
+                 group_reply_wizard.normalize(info.title) in ("تجربه","تجربة"),membership.status,
+                 bool(getattr(identity,"can_read_all_group_messages",False)),
+                 group_reply_wizard.saved_enabled(db,cid),len(reply or ""))
+        if (group_reply_wizard.normalize(info.title) not in ("تجربه","تجربة")
+                or not enabled or not exact or not group_reply_wizard.saved_enabled(db,cid)
+                or raw or not reply or len(reply)>4096):
+            return
+        marker="saved_reply_live_test_20270102"
+        if db.execute("SELECT 1 FROM logs WHERE chat_id=? AND action=? LIMIT 1",(cid,marker)).fetchone():
+            return
+        # Claim before sending; do not repeat on a restart or ambiguous network outcome.
+        db.execute("INSERT INTO logs(chat_id,user_id,action,details,created_at) VALUES(?,?,?,?,?)",
+                   (cid,int(OWNER_ID),marker,"owner requested verification",now()))
+        db.commit()
+        sent=await bot.send_message(chat_id=cid,text=group_reply_wizard.render(reply,{}),
+                                    disable_web_page_preview=True)
+        log.info("Saved reply live test: Telegram confirmed public delivery=%s",bool(sent.message_id))
+    except Exception as exc:
+        log.warning("Saved reply live test: failure=%s",type(exc).__name__)
+
+
 async def post_init(app):
     """Start background workers and publish readiness only after Telegram/SQLite checks."""
     global HEALTH_RUNTIME_READY
@@ -21486,6 +21524,7 @@ async def post_init(app):
         if HEALTH_RUNTIME_READY and (identity.username or "").lower() == "khaled211_bot":
             try:
                 log.info("Test group reply diagnostic: %s",group_reply_wizard.diagnose_test_reply_once(db))
+                await verify_saved_reply_test_delivery(app.bot,identity)
             except Exception as exc:
                 log.warning("Test group reply diagnostic unavailable: %s",type(exc).__name__)
             if _innovation_chat_id:
@@ -22278,6 +22317,16 @@ def main():
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.UpdateType.MESSAGE & ~filters.COMMAND, student_private_input), group=-20)
     app.add_handler(CommandHandler("cancel", student_private_input, filters=filters.ChatType.PRIVATE), group=-20)
     app.add_handler(CommandHandler("cancel", cancel_owner_autoreply), group=-2)
+    async def saved_reply_ingress_probe(update, context):
+        msg=update.message
+        if not msg or not msg.text or normalize_auto_reply(msg.text)!=normalize_auto_reply("تقويم جامعي"):
+            return
+        target=group_reply_wizard.test_reply_target(db)
+        if target and msg.chat.id==target[0]:
+            log.info("Saved reply test ingress: anonymous=%s bot_sender=%s text_lock=%s",
+                     bool(msg.sender_chat and msg.sender_chat.id==msg.chat.id),
+                     bool(msg.from_user and msg.from_user.is_bot),chat_text_lock_enabled(msg.chat.id))
+    app.add_handler(MessageHandler(filters.ChatType.GROUPS & filters.UpdateType.MESSAGE & filters.TEXT, saved_reply_ingress_probe),group=-11)
     app.add_handler(MessageHandler(filters.ChatType.GROUPS & ~filters.COMMAND, enforce_chat_text_lock), group=-10)
     app.add_handler(MessageHandler(filters.ChatType.GROUPS & filters.UpdateType.MESSAGE & ~filters.COMMAND, group_reply_input), group=-9)
     app.add_handler(CommandHandler("cancel",group_reply_input,filters=filters.ChatType.GROUPS),group=-9)
