@@ -16,6 +16,8 @@ def fixture(external=False):
     CREATE TABLE scheduled_quiz_jobs(id TEXT,owner_id INTEGER,chat_id INTEGER);
     CREATE TABLE external_group_control(chat_id INTEGER,is_external INTEGER,enabled INTEGER,is_member INTEGER,title TEXT);
     CREATE TABLE watched_groups(chat_id INTEGER,title TEXT);
+    CREATE TABLE auto_replies(chat_id INTEGER,trigger_text TEXT,enabled INTEGER,exact_match INTEGER,reply_text TEXT,payload_json TEXT);
+    INSERT INTO auto_replies VALUES(-9,'تقويم جامعي',1,1,'نص','');
     INSERT INTO external_group_control VALUES(-9,0,1,1,'تجربه'),(-8,0,1,1,'تجربه'),(-7,1,1,1,'تجربه');
     INSERT INTO watched_groups VALUES(-9,'تجربه'),(-8,'تجربه'),(-7,'تجربه');
     """)
@@ -28,7 +30,7 @@ class Bot:
         self.calls=[];self.fail=fail;self.wrong=wrong
     async def get_me(self):return N(username="khaled211_bot",id=100)
     async def get_chat(self,chat_id):return N(type="supergroup",title="آخر" if self.wrong else "تجربه")
-    async def get_chat_member(self,chat_id,user_id):return N(status="administrator" if user_id==100 else "creator")
+    async def get_chat_member(self,chat_id,user_id):return N(status="administrator" if user_id==100 else "member")
     async def send_media_group(self,**kwargs):
         self.calls.append(("album",kwargs))
         if self.fail:raise TimeoutError
