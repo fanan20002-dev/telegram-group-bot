@@ -21609,6 +21609,8 @@ async def post_init(app):
     if HEALTH_RUNTIME_READY:
         from museum_release_announcement import publish as publish_museum_release
         tasks.append(asyncio.create_task(publish_museum_release(app.bot, db), name="museum-release-one-off"))
+        from kfu_password_guide_notice import publish as publish_kfu_password_guide
+        tasks.append(asyncio.create_task(publish_kfu_password_guide(app.bot,db,OWNER_ID),name="kfu-password-guide-test-once"))
     app.bot_data["_background_worker_tasks"] = tasks
 
 

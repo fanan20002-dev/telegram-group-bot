@@ -126,3 +126,20 @@ assert "sra:open" not in buttons(2)
     env=dict(os.environ,BOT_TOKEN="12345:testtoken",OWNER_ID="1",DB_PATH=str(tmp_path/"bot.sqlite"))
     result=subprocess.run([sys.executable,"-c",script],env=env,cwd=Path(__file__).parent,text=True,capture_output=True,timeout=35)
     assert result.returncode==0,result.stdout+result.stderr
+
+
+def test_save_via_actual_style_threadlocal_proxy_and_rollback():
+    conn=db_fixture()
+    class Proxy:
+        def __getattr__(self,name):return getattr(conn,name)
+    db=Proxy()
+    done, skipped, disabled=a.apply(db,[-1,-2],"add","من الخاص","نفس الرد")
+    assert done==[(-1,"من الخاص"),(-2,"من الخاص")]
+    assert conn.execute("SELECT COUNT(*) FROM auto_replies WHERE trigger_text='من الخاص' AND exact_match=1").fetchone()==(2,)
+    # A failing second write rolls back the complete batch.
+    conn.execute("CREATE TRIGGER reject_target BEFORE INSERT ON auto_replies WHEN NEW.chat_id=-2 AND NEW.trigger_text='تراجع' BEGIN SELECT RAISE(ABORT,'fixture'); END;")
+    conn.commit()
+    import pytest
+    with pytest.raises(sqlite3.IntegrityError):a.apply(db,[-1,-2],"add","تراجع","نص")
+    assert not conn.execute("SELECT 1 FROM auto_replies WHERE trigger_text='تراجع'").fetchone()
+    conn.close()
