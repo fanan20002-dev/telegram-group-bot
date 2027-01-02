@@ -138,7 +138,7 @@ MONTH_ANNOUNCEMENT = """🎓 <b>التقويم الجامعي للدبلوم ع�
 
 ━━━━━━━━━━━━━━
 🛡️ <b>درع القروبات | حماية وخدمات</b>
-📱 جميع المواعيد وتحديثاتها تجدونها في التقويم الجامعي داخل بوت درع القروبات، مع تطبيقات تسهّل رحلتكم الدراسية. اكتشفوها من الزر أدناه."""
+📱 جميع المواعيد وتحديثاتها تجدونها في التقويم الجامعي داخل بوت درع القروبات، مع التطبيقات التفاعلية التي تسهّل رحلتكم الدراسية. اكتشفوها من الزر أدناه."""
 MONTH_BUTTONS = InlineKeyboardMarkup([
     [InlineKeyboardButton("📱 استفد من التطبيقات التفاعلية", url="https://t.me/khaled211_bot?start=apps")],
     [InlineKeyboardButton("📅 التقويم الجامعي الرسمي", url="https://www.kfu.edu.sa/ar/Deans/E-Learning/Documents/Interactive_Calender/calander_1448_term.html")],
