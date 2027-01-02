@@ -1,5 +1,6 @@
 """Private, owner/deputy-only authoring of public exact replies in internal groups."""
 import asyncio
+from contextlib import contextmanager
 import time
 from telegram import InlineKeyboardButton as Button, InlineKeyboardMarkup as Markup
 import group_reply_wizard as rules
@@ -78,11 +79,22 @@ def exact_row(db,cid,trigger):
     return (match,bool(row and row[0]))
 
 
+@contextmanager
+def transaction(db):
+    # Production uses a thread-local SQLite facade; special methods are not forwarded.
+    try:
+        yield
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+
+
 def apply(db,targets,mode,trigger,text="",items=None):
     """Save only targeted groups. Never replace an existing rule on add or touch
     legacy rules on edit/delete. Commit the entire batch once before invalidation."""
     done=[];skips=0;disabled=0
-    with db:
+    with transaction(db):
         for cid in targets:
             try:found=exact_row(db,cid,trigger)
             except ValueError:

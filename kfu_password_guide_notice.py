@@ -1,0 +1,141 @@
+"""Owner-authorized one-time guide album and bot-apps announcement in the test group only."""
+from datetime import datetime, timezone
+from io import BytesIO
+from pathlib import Path
+from zipfile import ZipFile
+import asyncio
+import logging
+import os
+from telegram import InputFile, InputMediaPhoto, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.error import BadRequest, Forbidden, RetryAfter
+from cryptography.fernet import Fernet
+from quiz_scheduler import title_key
+
+LOG=logging.getLogger("groupbot.kfu_password_guide")
+RUN="kfu-password-guide-test-20270102T103640Z"
+TEST_BATCH="4c299f22-bbe6-4e78-9e63-1ed238983fe7"
+START=datetime(2027,1,2,10,36,40,tzinfo=timezone.utc)
+END=datetime(2027,1,2,11,30,tzinfo=timezone.utc)
+ASSET=Path(__file__).with_name("kfu_password_guide_20270102.enc")
+CAPTION="""🎓 <b>بعد تفعيل الأرقام الجامعية</b>
+جامعة الملك فيصل | خطوات إعداد كلمة المرور
+━━━━━━━━━━━━━━
+
+إذا تعذّر دخولك إلى الخدمات الإلكترونية بعد تفعيل رقمك الجامعي، ابدأ بتأسيس كلمة المرور أو تحديثها.
+
+📌 الدليل المصوّر أعلاه يشرح خطوات الدخول إلى النظام وتحديث كلمة المرور والجوال، بالترتيب.
+
+🔗 <a href="https://gate.kfu.edu.sa/">نظام تحديث كلمة المرور والجوال</a>
+
+━━━━━━━━━━━━━━
+🛡️ <b>درع القروبات | حماية وخدمات</b>
+📱 رحلتك الدراسية أسهل مع خدمات الطالب والتقويم الجامعي والتطبيقات التفاعلية. اكتشفها من الزر أدناه!"""
+BUTTONS=InlineKeyboardMarkup([
+    [InlineKeyboardButton("📱 فتح التطبيقات التفاعلية",url="https://t.me/khaled211_bot?start=apps")],
+    [InlineKeyboardButton("🔑 نظام تحديث كلمة المرور والجوال",url="https://gate.kfu.edu.sa/")],
+])
+
+def now():
+    return datetime.now(timezone.utc)
+
+def active():
+    return START<=now()<END
+
+def resolve(db,owner):
+    row=db.execute("SELECT chat_id FROM scheduled_quiz_jobs WHERE id=? AND owner_id=?",(TEST_BATCH,owner)).fetchone()
+    if not row:return None
+    cid=int(row[0])
+    row=db.execute("""SELECT e.title,w.title FROM external_group_control e
+        JOIN watched_groups w ON w.chat_id=e.chat_id
+        WHERE e.chat_id=? AND e.is_external=0 AND e.enabled=1 AND e.is_member=1""",(cid,)).fetchone()
+    if cid>=0 or not row or not any(title_key(t)=="تجربه" for t in row if t):return None
+    return cid
+
+def load_images():
+    encrypted=ASSET.read_bytes()
+    key=os.environ.get("DURR_KFU_GUIDE_TEST_KEY","").strip()
+    if not key:raise ValueError("missing_asset_key")
+    raw=Fernet(key.encode("ascii")).decrypt(encrypted)
+    out=[]
+    with ZipFile(BytesIO(raw)) as z:
+        if sorted(z.namelist())!=["1.png","2.png","3.png"]:raise ValueError("invalid_assets")
+        for i in range(1,4):
+            data=z.read(f"{i}.png")
+            if not data.startswith(b"\x89PNG\r\n\x1a\n") or len(data)>2_000_000:raise ValueError("invalid_image")
+            out.append(data)
+    return out
+
+async def call(fn,**kw):
+    for i in range(3):
+        try:return await fn(**kw)
+        except RetryAfter as exc:
+            delay=exc.retry_after
+            if hasattr(delay,"total_seconds"):delay=delay.total_seconds()
+            if i==2 or delay>45 or now().timestamp()+delay+1>=END.timestamp():raise
+            await asyncio.sleep(float(delay)+1)
+
+async def verify(bot,db,owner,cid,me):
+    if not active() or resolve(db,owner)!=cid:return False
+    try:
+        chat=await call(bot.get_chat,chat_id=cid)
+        bm=await call(bot.get_chat_member,chat_id=cid,user_id=me.id)
+        om=await call(bot.get_chat_member,chat_id=cid,user_id=owner)
+        return bool(chat.type in ("group","supergroup") and title_key(chat.title)=="تجربه"
+                    and bm.status in ("administrator","creator") and om.status=="creator" and resolve(db,owner)==cid)
+    except Exception:return False
+
+def receipt(db):
+    return db.execute("SELECT chat_id,album_status,text_status FROM kfu_guide_test_receipts WHERE run=?",(RUN,)).fetchone()
+
+async def publish(bot,db,owner):
+    if not active():return
+    try:await _publish(bot,db,owner)
+    except Exception as exc:
+        LOG.warning("KFU guide test publication stopped: %s",type(exc).__name__)
+
+async def _publish(bot,db,owner):
+    if not active() or not owner:return
+    me=await bot.get_me()
+    if (me.username or "").lower()!="khaled211_bot":return
+    cid=resolve(db,owner)
+    if not cid or not await verify(bot,db,owner,cid,me):
+        LOG.warning("KFU guide test publication: test group not verified");return
+    db.execute("""CREATE TABLE IF NOT EXISTS kfu_guide_test_receipts(
+        run TEXT PRIMARY KEY,chat_id INTEGER NOT NULL,album_status TEXT NOT NULL,text_status TEXT NOT NULL,
+        album_count INTEGER DEFAULT 0,text_message_id INTEGER)""")
+    db.execute("INSERT OR IGNORE INTO kfu_guide_test_receipts(run,chat_id,album_status,text_status) VALUES(?,?,'pending','pending')",(RUN,cid))
+    # A previous uncertain send is never repeated across restart.
+    db.execute("UPDATE kfu_guide_test_receipts SET album_status='unknown' WHERE run=? AND album_status='sending'",(RUN,))
+    db.execute("UPDATE kfu_guide_test_receipts SET text_status='unknown' WHERE run=? AND text_status='sending'",(RUN,));db.commit()
+    row=receipt(db)
+    if row[0]!=cid:return
+    if row[1]=="pending":
+        pictures=load_images()
+        if not await verify(bot,db,owner,cid,me):return
+        if db.execute("UPDATE kfu_guide_test_receipts SET album_status='sending' WHERE run=? AND album_status='pending'",(RUN,)).rowcount!=1:return
+        db.commit()
+        status="unknown";count=0
+        try:
+            media=[InputMediaPhoto(media=InputFile(data,filename=f"guide-{i}.png"),caption="🎓 بعد تفعيل الأرقام الجامعية | الدليل المصور" if i==1 else None) for i,data in enumerate(pictures,1)]
+            messages=await call(bot.send_media_group,chat_id=cid,media=media)
+            count=len([m for m in messages if getattr(m,"message_id",0)])
+            if count==3:status="sent"
+        except (BadRequest,Forbidden,RetryAfter):status="failed"
+        except Exception:pass
+        db.execute("UPDATE kfu_guide_test_receipts SET album_status=?,album_count=? WHERE run=?",(status,count,RUN));db.commit()
+        LOG.info("KFU guide test album status=%s confirmed_images=%s",status,count)
+    row=receipt(db)
+    if row[1]=="sent" and row[2]=="pending":
+        if not await verify(bot,db,owner,cid,me):return
+        if db.execute("UPDATE kfu_guide_test_receipts SET text_status='sending' WHERE run=? AND text_status='pending'",(RUN,)).rowcount!=1:return
+        db.commit();status="unknown";mid=None
+        try:
+            sent=await call(bot.send_message,chat_id=cid,text=CAPTION,parse_mode="HTML",disable_web_page_preview=True,reply_markup=BUTTONS)
+            mid=getattr(sent,"message_id",None)
+            if mid:status="sent"
+        except (BadRequest,Forbidden,RetryAfter):status="failed"
+        except Exception:pass
+        db.execute("UPDATE kfu_guide_test_receipts SET text_status=?,text_message_id=? WHERE run=?",(status,mid,RUN));db.commit()
+        LOG.info("KFU guide test announcement status=%s",status)
+    summary=db.execute("SELECT album_status,album_count,text_status FROM kfu_guide_test_receipts WHERE run=?",(RUN,)).fetchone()
+    LOG.info("KFU guide test complete album=%s images=%s announcement=%s other_groups=0 pinned=0",*summary)
