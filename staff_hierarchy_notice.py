@@ -88,7 +88,7 @@ async def _publish(bot,db):
              sum(counts.values()),counts.get("sent",0),counts.get("failed",0),counts.get("unknown",0)+counts.get("sending",0),counts.get("skipped",0),counts.get("pending",0))
 
 
-EDIT_RUN="staff-hierarchy-roster-20270102T114650Z"
+EDIT_RUN="staff-hierarchy-roster-20270102T120001Z"
 
 async def edit_heading(bot,db):
     if not active():return
