@@ -5,7 +5,7 @@ try{
  tg?.setBackgroundColor?.('#0b3434')
  tg?.setBottomBarColor?.('#0b3434')
 }catch{}
-const labels=['الساعة','التقويم','أذكار الصباح','أذكار المساء','مواقيت الصلاة','ملاحظاتي','حاسبة المعدل','جدول المتابعة','الطقس','مهام اليوم','حاسبة العمر','تحويل التاريخ','تحويل العملات','تحويل الوحدات','المناسبات والإجازات والرواتب','ختم القرآن','التقويم الجامعي','ذاكرة القروب','بطاقتك','موسوعة درع']
+const labels=['الساعة','التقويم','أذكار الصباح','أذكار المساء','مواقيت الصلاة','ملاحظاتي','حاسبة المعدل','جدول المتابعة','الطقس','مهام اليوم','حاسبة العمر','تحويل التاريخ','تحويل العملات','تحويل الوحدات','المناسبات والإجازات والرواتب','ختم القرآن','التقويم الجامعي','ذاكرة القروب','بطاقتك','موسوعة درع','ذاكر بذكاء']
 const dateFormats=new Map()
 const fmt=(d,opts,lang='ar-SA-u-ca-gregory')=>{
  const key=lang+JSON.stringify(opts)
@@ -58,8 +58,8 @@ async function refreshAcademicNews(){
   paintAcademicNews();
  }catch{}
 }
-const hubOrder=[0,19,...labels.map((_,i)=>i).slice(1,19)]
-const hubIcons=['🕒','📅','🌤️','🌙','🕌','📝','🎓','📚','🌦️','✅','🎂','🗓️','💱','📏','⏳','📖','🎓','📚','🎨','🗺️']
+const hubOrder=[0,19,20,...labels.map((_,i)=>i).slice(1,19)]
+const hubIcons=['🕒','📅','🌤️','🌙','🕌','📝','🎓','📚','🌦️','✅','🎂','🗓️','💱','📏','⏳','📖','🎓','📚','🎨','🗺️','🧠']
 function home(){
  window.scrollTo(0,0)
  screen=-1;version++;tg?.BackButton?.hide();$('home').hidden=true
@@ -83,6 +83,7 @@ function calendar(){
 }
 async function openApp(i){
  window.scrollTo(0,0)
+ if(i===20){location.assign('/study/'+(location.hash.startsWith('#tgWebApp')?location.hash:''));return}
  if(i===19){location.assign('/dir3/?v=20270101-catalog-v2'+(location.hash.startsWith('#tgWebApp')?location.hash:''));return}
  if(i===18){location.assign('/cards/'+location.hash);return}
  if(i===17){location.assign('/memory/'+location.hash);return}
