@@ -293,6 +293,25 @@ class Tests(unittest.TestCase):
         self.assertFalse(self.send(bot,self.now+84));self.assertTrue(self.send(bot,self.now+85))
         self.assertEqual(len(bot.events),3)
         self.assertFalse(self.send(bot,self.now+86404));self.assertTrue(self.send(bot,self.now+86405))
+    def test_retry_after_preserves_question_order_and_interval(self):
+        from telegram.error import RetryAfter
+        body=self.body(questions=q.preset()[:3]);body["announcement"]=False
+        a=q.create(self.path,self.owner,body,self.now)
+        bot=FakeBot();bot.fail=RetryAfter(45)
+        self.assertTrue(self.send(bot,self.now+5))
+        bot.fail=None
+        self.assertFalse(self.send(bot,self.now+35))
+        self.assertTrue(self.send(bot,self.now+51))
+        self.assertIn("1/3",bot.events[-1][1]["question"])
+        self.assertFalse(self.send(bot,self.now+80))
+        self.assertTrue(self.send(bot,self.now+81))
+        self.assertIn("2/3",bot.events[-1][1]["question"])
+        self.assertFalse(self.send(bot,self.now+110))
+        self.assertTrue(self.send(bot,self.now+111))
+        self.assertIn("3/3",bot.events[-1][1]["question"])
+        self.assertFalse(self.send(bot,self.now+145))
+        self.assertTrue(self.send(bot,self.now+146))
+        self.assertEqual(q.detail(self.path,self.owner,a["id"])["status"],"complete")
     def test_invalid_question_and_late_queue(self):
         bad=self.body(questions=[{"question":"a","options":["x","x"],"correct":0}])
         with self.assertRaises(ValueError):q.create(self.path,self.owner,bad,self.now)
