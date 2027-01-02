@@ -30,7 +30,9 @@ async def call(fn,**kwargs):
 
 async def publish(bot,db):
     if not active():return
-    try:await _publish(bot,db)
+    try:
+        await _publish(bot,db)
+        await edit_heading(bot,db)
     except Exception as exc:LOG.error("Staff hierarchy stopped error=%s",type(exc).__name__)
 
 async def _publish(bot,db):
@@ -84,3 +86,44 @@ async def _publish(bot,db):
     counts=dict(db.execute("SELECT status,COUNT(*) FROM staff_hierarchy_receipts WHERE run=? GROUP BY status",(RUN,)))
     LOG.info("Staff hierarchy complete intended=%s internal_sent=%s external_sent=0 failed=%s unknown=%s skipped=%s pending=%s pinned=0",
              sum(counts.values()),counts.get("sent",0),counts.get("failed",0),counts.get("unknown",0)+counts.get("sending",0),counts.get("skipped",0),counts.get("pending",0))
+
+
+EDIT_RUN="staff-hierarchy-heading-20270102T111729Z"
+
+async def edit_heading(bot,db):
+    if not active():return
+    body=os.environ.get("DURR_INTERNAL_STAFF_HIERARCHY_BODY","").strip()
+    if not body or "<b>المشرف العام</b>" not in body or len(body)>4096:return
+    me=await bot.get_me()
+    if (me.username or "").lower()!="khaled211_bot":return
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='staff_hierarchy_receipts'").fetchone():return
+    db.execute("""CREATE TABLE IF NOT EXISTS staff_hierarchy_edit_receipts(
+        run TEXT NOT NULL,chat_id INTEGER NOT NULL,status TEXT NOT NULL,
+        PRIMARY KEY(run,chat_id)) WITHOUT ROWID""")
+    # Only update existing confirmed messages; never post a duplicate.
+    rows=db.execute("SELECT chat_id,message_id FROM staff_hierarchy_receipts WHERE run=? AND status='sent' AND message_id IS NOT NULL ORDER BY chat_id",(RUN,)).fetchall()
+    db.executemany("INSERT OR IGNORE INTO staff_hierarchy_edit_receipts VALUES(?,?,'pending')",[(EDIT_RUN,cid) for cid,mid in rows])
+    db.execute("UPDATE staff_hierarchy_edit_receipts SET status='unknown' WHERE run=? AND status='editing'",(EDIT_RUN,));db.commit()
+    for cid,mid in rows:
+        if not active():break
+        if not db.execute("SELECT 1 FROM staff_hierarchy_edit_receipts WHERE run=? AND chat_id=? AND status='pending'",(EDIT_RUN,cid)).fetchone():continue
+        allowed=False
+        if eligible(db,cid):
+            try:allowed=(await call(bot.get_chat_member,chat_id=cid,user_id=me.id)).status in ("administrator","creator")
+            except Exception:pass
+        if not allowed or not eligible(db,cid):
+            db.execute("UPDATE staff_hierarchy_edit_receipts SET status='skipped' WHERE run=? AND chat_id=?",(EDIT_RUN,cid));db.commit();continue
+        if db.execute("UPDATE staff_hierarchy_edit_receipts SET status='editing' WHERE run=? AND chat_id=? AND status='pending'",(EDIT_RUN,cid)).rowcount!=1:continue
+        db.commit();status="unknown"
+        try:
+            result=await call(bot.edit_message_text,chat_id=cid,message_id=mid,text=body,parse_mode="HTML",disable_web_page_preview=True)
+            if result is True or getattr(result,"message_id",None):status="edited"
+        except BadRequest as exc:
+            status="edited" if "message is not modified" in str(exc).lower() else "failed"
+        except (Forbidden,RetryAfter):status="failed"
+        except Exception:pass
+        db.execute("UPDATE staff_hierarchy_edit_receipts SET status=? WHERE run=? AND chat_id=?",(status,EDIT_RUN,cid));db.commit()
+        await asyncio.sleep(.65)
+    counts=dict(db.execute("SELECT status,COUNT(*) FROM staff_hierarchy_edit_receipts WHERE run=? GROUP BY status",(EDIT_RUN,)))
+    LOG.info("Staff hierarchy heading edit complete intended=%s edited=%s external=0 failed=%s unknown=%s skipped=%s pending=%s",
+             sum(counts.values()),counts.get("edited",0),counts.get("failed",0),counts.get("unknown",0)+counts.get("editing",0),counts.get("skipped",0),counts.get("pending",0))
