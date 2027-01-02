@@ -25,13 +25,14 @@ import group_media_policy
 import moderation_register
 import backup_security
 import admin_site
+import academy_owner
 import quiz_scheduler
 from collections import defaultdict, deque
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ChatPermissions
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ChatPermissions, WebAppInfo
 from telegram.constants import ChatType
 from telegram.error import BadRequest, Forbidden, RetryAfter
 from telegram.ext import (
@@ -3495,6 +3496,7 @@ def panel_markup(uid):
         return InlineKeyboardMarkup(rows)
     # لوحة المالك منظمة إلى أقسام واضحة مع الإبقاء على جميع وجهات الأزرار الحالية.
     owner_rows = [
+        [InlineKeyboardButton("🎓 أكاديمية درع (نسخة المالك)", callback_data="owner_academy_draft")],
         [InlineKeyboardButton("🎮 مركز الألعاب والترفيه", callback_data="ga:list:0")],
         [InlineKeyboardButton("⭐ إحصاءات تقييم البوت", callback_data="bot_rating:owner")],
         [InlineKeyboardButton("━━ 🛡️ الحماية وإدارة القروبات ━━", callback_data="noop")],
@@ -19320,6 +19322,18 @@ async def _callback_impl(update, context):
 
 
 
+    if data == "owner_academy_draft":
+        chat=update.effective_chat
+        if not is_owner(uid) or not chat or chat.type != ChatType.PRIVATE or chat.id != uid:
+            await safe_callback_answer(q,"أكاديمية درع قيد الإعداد، وتفتح للمالك الأساسي في الخاص فقط.",show_alert=True)
+            return
+        await q.edit_message_text("🎓 أكاديمية درع | نسخة المالك\n\nأنشئ التخصصات والمواد والفصول والشرح والكويزات وجرّبها. المحتوى خاص ولا يظهر للأعضاء.",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("🎓 فتح الأكاديمية الخاصة",web_app=WebAppInfo(url=admin_site.base_url()+"/academy-owner/"))],
+                [InlineKeyboardButton("⬅️ الرئيسية",callback_data="home")],
+            ]))
+        return
+
     if data == "owner_usage_weekly":
         chat=update.effective_chat
         if not can_view_owner_usage(uid) or not chat or chat.type != ChatType.PRIVATE or chat.id != uid:
@@ -20279,6 +20293,8 @@ class HealthHandler(BaseHTTPRequestHandler):
         from urllib.parse import urlparse
         path=urlparse(self.path).path
         if admin_site.handle_post(self,path,DB_PATH,OWNER_ID,HEALTH_RUNTIME_READY,STAFF_CAPABILITY_LABELS):return
+        if academy_owner.handle_post(self,path,DB_PATH,OWNER_ID,TOKEN,admin_site.base_url(),
+            member_services.student_services.student_web.verify_init_data,member_services.student_services.student_web.response):return
         if path == "/api/exam-results":
             return exam_card.api(self,member_services.student_services.student_web.verify_init_data,TOKEN)
         if path == "/api/lounge":
@@ -22002,6 +22018,7 @@ import member_services
 import card_studio
 import academic_calendar
 academic_calendar.install(db)
+academy_owner.install(db)
 from exam_results import ExamCard
 exam_card = ExamCard(db, OWNER_ID,
     os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/") or "https://telegram-group-bot-kfba.onrender.com",

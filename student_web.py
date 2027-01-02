@@ -38,6 +38,9 @@ TEXT_FIELDS=("name","major","level")
 SUB_FIELDS=("name","lecture","discussion")
 MASKS={"follow":28,"live":3,"homework":3}
 ASSETS={
+ "/academy-owner/":("academy_owner.html","text/html; charset=utf-8"),
+ "/academy-owner/style.css":("academy_owner.css","text/css; charset=utf-8"),
+ "/academy-owner/main.js":("academy_owner.js","application/javascript; charset=utf-8"),
  "/study/":("study_smart.html","text/html; charset=utf-8"),
  "/study/style.css":("study_smart.css","text/css; charset=utf-8"),
  "/study/engine.js":("study_smart_engine.js","application/javascript; charset=utf-8"),
@@ -370,6 +373,7 @@ def send_private_png(token,uid,photo):
 # Only fixed public application CSS/JS and shared calendar readings use ETags
 # and compression. Never use this path for authenticated JSON or images.
 _PUBLIC_APP_ASSETS = frozenset({
+    "/academy-owner/style.css", "/academy-owner/main.js",
     "/study/style.css", "/study/engine.js", "/study/main.js",
     "/apps/theme.css", "/apps/style.css", "/apps/main.js", "/apps/navigation.css", "/apps/navigation.js",
     "/student/app.css", "/student/app.js", "/academic/style.css", "/academic/main.js",
